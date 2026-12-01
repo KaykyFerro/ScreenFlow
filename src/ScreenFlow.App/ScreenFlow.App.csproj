@@ -34,4 +34,13 @@
     <None Include="$(FFmpegBin)\*.dll" Exclude="$(FFmpegBin)\avformat*.dll;$(FFmpegBin)\avfilter*.dll;$(FFmpegBin)\avdevice*.dll"
           Link="ffmpeg\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <!-- Inclui os avisos de licença e a origem da build LGPL do FFmpeg junto às DLLs redistribuídas. -->
+  <ItemGroup>
+    <None Include="$(FFmpegBin)\..\LICENSE.txt" Link="ffmpeg\LICENSE.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          Condition="Exists('$(FFmpegBin)\..\LICENSE.txt')" />
+    <None Include="$(FFmpegBin)\..\SOURCE.txt" Link="ffmpeg\SOURCE.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          Condition="Exists('$(FFmpegBin)\..\SOURCE.txt')" />
+  </ItemGroup>
 </Project>
