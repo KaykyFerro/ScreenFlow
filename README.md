@@ -291,11 +291,11 @@ Este repositório não possui um arquivo LICENSE na raiz. Portanto, não presuma
 
 | Componente | Uso no ScreenFlow | Licença / observação |
 |---|---|---|
-| FFmpeg 7.1 (build compartilhada BtbN) | Encode e decode de áudio/vídeo | LGPL; as DLLs são distribuídas sem modificação e acompanhadas da licença correspondente |
+| FFmpeg 7.1 (build compartilhada BtbN) | Encode e decode de áudio/vídeo | LGPL; DLLs sem modificação. A publicação inclui ffmpeg/LICENSE.txt e ffmpeg/SOURCE.txt junto às bibliotecas |
 | FFmpeg.AutoGen | Bindings .NET para FFmpeg | MIT |
 | NAudio | APIs de áudio no Windows | MIT |
-| Vortice.Windows | Integração Direct3D/DXGI | MIT |
-| Inter | Fonte incorporada à interface | SIL Open Font License 1.1 |
+| Vortice.Direct3D11 / Vortice.DXGI | Integração Direct3D 11 e DXGI | MIT |
+| Inter | Fonte incorporada à interface | SIL Open Font License 1.1; aviso distribuído em licenses/Inter-OFL.txt |
 
 As licenças e avisos dos componentes de terceiros não substituem nem definem a licença do código original do ScreenFlow. Consulte também os arquivos de licença distribuídos junto ao aplicativo e os repositórios oficiais dos componentes.
 
