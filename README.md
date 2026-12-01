@@ -42,7 +42,7 @@ O aplicativo desktop é direcionado ao Windows 10 (build 19041/2004 ou posterior
 
 | | Mínimo | Para 4K a 165 FPS |
 |---|---|---|
-| Sistema | Windows 10 21H2 (x64) | Windows 11 |
+| Sistema | Windows 10 versão 2004 (build 19041, x64) | Windows 11 |
 | GPU de quem transmite | Qualquer GPU com encoder (GTX 10xx, RX 400, Intel 7ª geração) | NVIDIA RTX 40/50, AMD RX 7000/9000 ou Intel Arc |
 | GPU de quem assiste | Qualquer GPU com decodificação HEVC | GPU com decodificação AV1 ou HEVC por hardware |
 | Upload de quem transmite | 20 Mbps por pessoa em 1080p60 | ~120 Mbps **por pessoa** |
