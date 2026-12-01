@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="title desc">
+  <title id="title">ScreenFlow</title>
+  <desc id="desc">ScreenFlow, compartilhamento remoto de tela, câmera, áudio, chat e voz.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#071525"/>
+      <stop offset=".55" stop-color="#0a1b2c"/>
+      <stop offset="1" stop-color="#10132a"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#58a9ff"/>
+      <stop offset=".52" stop-color="#22e0d0"/>
+      <stop offset="1" stop-color="#8c67ff"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#102d45"/>
+      <stop offset="1" stop-color="#0b192a"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#90b8d6" stroke-opacity=".075" stroke-width="1"/>
+    </pattern>
+    <filter id="glow" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="12" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <rect width="1200" height="360" rx="28" fill="url(#bg)"/>
+  <rect width="1200" height="360" rx="28" fill="url(#grid)"/>
+  <circle cx="1010" cy="36" r="190" fill="#1b69a0" opacity=".12"/>
+  <circle cx="1134" cy="322" r="220" fill="#7650d5" opacity=".12"/>
+  <path d="M0 295C220 230 400 390 670 286S1015 210 1200 265" fill="none" stroke="url(#accent)" stroke-opacity=".14" stroke-width="2"/>
+
+  <g transform="translate(70 70)">
+    <rect x="0" y="0" width="56" height="56" rx="17" fill="#102b41" stroke="#39d9d0" stroke-opacity=".65"/>
+    <path d="M17 14L10 42M31 14L24 42M45 14L38 42" fill="none" stroke="url(#accent)" stroke-width="5" stroke-linecap="round"/>
+  </g>
+  <text x="148" y="105" fill="#6ce7dc" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="15" font-weight="700" letter-spacing="4">REAL-TIME REMOTE COLLABORATION</text>
+  <text x="68" y="205" fill="#f4f9ff" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="76" font-weight="800" letter-spacing="-2">SCREENFLOW</text>
+  <text x="72" y="247" fill="#a9bfd3" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="21" font-weight="500">Sua tela, seu áudio, sua sala. Tudo em tempo real.</text>
+
+  <g transform="translate(72 282)" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="12" font-weight="700" letter-spacing="1">
+    <rect x="0" y="0" width="112" height="30" rx="15" fill="#102c40" stroke="#2d7893"/>
+    <text x="56" y="20" text-anchor="middle" fill="#a6eff0">4K / 165 FPS</text>
+    <rect x="122" y="0" width="118" height="30" rx="15" fill="#102c40" stroke="#2d7893"/>
+    <text x="181" y="20" text-anchor="middle" fill="#a6eff0">SCREEN + AUDIO</text>
+    <rect x="250" y="0" width="105" height="30" rx="15" fill="#1d2140" stroke="#6757a7"/>
+    <text x="302" y="20" text-anchor="middle" fill="#c7baff">CHAT + VOICE</text>
+  </g>
+
+  <g transform="translate(785 61)">
+    <rect x="0" y="0" width="342" height="215" rx="18" fill="#081421" stroke="#316078" stroke-width="2"/>
+    <rect x="13" y="13" width="316" height="189" rx="11" fill="url(#screen)"/>
+    <path d="M13 47H329" stroke="#24475d" stroke-width="1"/>
+    <circle cx="30" cy="30" r="4" fill="#3ad9cd"/>
+    <circle cx="45" cy="30" r="4" fill="#418ac0"/>
+    <circle cx="60" cy="30" r="4" fill="#7564c8"/>
+    <rect x="30" y="66" width="174" height="116" rx="8" fill="#102b43" stroke="#2d6684"/>
+    <path d="M41 164L76 130L99 148L132 100L164 137L193 111" fill="none" stroke="url(#accent)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)"/>
+    <path d="M41 164L76 130L99 148L132 100L164 137L193 111" fill="none" stroke="#5fe8dc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="218" y="66" width="97" height="52" rx="7" fill="#152a41" stroke="#395c7a"/>
+    <circle cx="266" cy="88" r="12" fill="#214c66" stroke="#56e4d6"/>
+    <path d="M245 108C248 96 284 96 287 108" fill="#214c66" stroke="#56e4d6" stroke-width="2"/>
+    <rect x="218" y="128" width="97" height="54" rx="7" fill="#14283d" stroke="#395c7a"/>
+    <path d="M232 155H239L245 143L253 169L261 150L268 159L276 147L284 155H301" fill="none" stroke="#8e7bff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="124" y="219" width="94" height="8" rx="4" fill="#31536a"/>
+    <rect x="148" y="227" width="46" height="18" rx="4" fill="#244158"/>
+  </g>
+
+  <g transform="translate(1030 290)" filter="url(#glow)">
+    <circle cx="0" cy="0" r="7" fill="#42e1d2"/>
+    <circle cx="24" cy="0" r="4" fill="#48a9eb"/>
+    <circle cx="42" cy="0" r="3" fill="#9b79ff"/>
+  </g>
+</svg>
