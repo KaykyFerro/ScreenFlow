@@ -37,6 +37,9 @@ Por baixo:
 
 ## Requisitos
 
+O aplicativo desktop é direcionado ao Windows 10 (build 19041/2004 ou posterior) e Windows 11, em x64. O servidor independente é multiplataforma: .NET 10 com builds para Windows x64 e Linux x64/arm64. O desempenho e as opções de codec dependem da GPU, dos drivers e da rede.
+
+
 | | Mínimo | Para 4K a 165 FPS |
 |---|---|---|
 | Sistema | Windows 10 21H2 (x64) | Windows 11 |
@@ -57,7 +60,7 @@ Sem encoder por hardware o app usa OpenH264 por software como último recurso e 
 
 ### 2. Instalar o ScreenFlow
 
-Baixe `ScreenFlow-Setup-win-x64.exe` na página de [Releases](https://github.com/KaykyFerro/SCREENFLOW-REMOTE/releases) e instale.
+Baixe o instalador [ScreenFlow-Setup-win-x64.exe](https://github.com/KaykyFerro/ScreenFlow/releases/latest/download/ScreenFlow-Setup-win-x64.exe) diretamente ou consulte as [Releases](https://github.com/KaykyFerro/ScreenFlow/releases) para ver as notas e os demais arquivos.
 
 - O instalador pede permissão do Windows **uma vez** e já libera as portas no Firewall. Se você mudar as portas depois, o sininho avisa e o botão **Liberar portas** resolve.
 - Na primeira vez o app detecta a GPU, os codecs, o monitor e o Radmin e escolhe a melhor qualidade sozinho.
@@ -161,7 +164,7 @@ Logs ficam em `%LOCALAPPDATA%\ScreenFlow\logs` (botão **Abrir logs**). As fotos
 
 O app procura uma versão nova ao abrir e a cada 6 horas (dá para desligar em **Atualizações**). Quando sai uma, o **sininho** da barra de cima avisa. Ao clicar em **Atualizar agora**, ele baixa o instalador do último release, confere o SHA-256, instala em silêncio e reabre.
 
-Para publicar uma versão, crie um release no GitHub com a tag nova `v1.3.0` na `main` (ou rode `git tag v1.3.0 && git push origin v1.3.0`). O workflow `release.yml` compila, gera o instalador e o `.sha256` e anexa ao release.
+Para publicar uma versão, crie uma tag SemVer nova no formato `vX.Y.Z` apontando para a `main` (por exemplo: `git tag v1.4.2 && git push origin v1.4.2`). O workflow `.github/workflows/release.yml` usa a tag para compilar o aplicativo Windows, gerar o instalador e o arquivo `.sha256`, e anexar os artefatos ao GitHub Release. O mesmo workflow publica também os binários do servidor para Windows e Linux x64/arm64.
 
 ## Solução de problemas
 
