@@ -179,6 +179,18 @@ public sealed class ViewerSession : IAsyncDisposable
         }
     }
 
+    private volatile bool _receiveAudio = true;
+
+    /// <summary>
+    /// (1.5.0) false: os pacotes de áudio que chegam são descartados antes de decodificar (uma transmissão em grade sem o
+    /// som não gasta CPU com ele). Ao voltar a true o som retoma no próximo pacote.
+    /// </summary>
+    public bool ReceiveAudio
+    {
+        get => _receiveAudio;
+        set => _receiveAudio = value;
+    }
+
     public void Start() => _runner = Task.Run(RunAsync);
 
     private void SetConfig(StreamConfigMessage config)
@@ -597,7 +609,7 @@ public sealed class ViewerSession : IAsyncDisposable
                         EnqueueCamera(cameraReady);
                         break;
                     case MediaPacketType.Audio:
-                        var audio = _owner._audio;
+                        var audio = _owner._receiveAudio ? _owner._audio : null;
                         if (audio is not null)
                         {
                             var audioViewerUs = _clock.HostToViewerUs(header.TimestampUs);
@@ -606,7 +618,7 @@ public sealed class ViewerSession : IAsyncDisposable
                         }
                         break;
                     case MediaPacketType.AudioPair:
-                        _owner._audio?.PlayPair(header.FrameId, payload);
+                        if (_owner._receiveAudio) _owner._audio?.PlayPair(header.FrameId, payload);
                         break;
                     case MediaPacketType.Probe:
                         Interlocked.Add(ref _probeBytes, length);

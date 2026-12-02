@@ -27,6 +27,9 @@ internal static class ScreenArea
     [DllImport("user32.dll")]
     private static extern bool GetMonitorInfoW(IntPtr monitor, ref MonitorInfo info);
 
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
+
     public static PixelRect WorkAreaOf(Window? window)
     {
         try
@@ -40,6 +43,9 @@ internal static class ScreenArea
         {
             // cai na área principal abaixo
         }
-        return new PixelRect(0, 0, (int)SystemParameters.PrimaryScreenWidth, (int)SystemParameters.PrimaryScreenHeight);
+        // Reserva: o monitor principal em pixels físicos (SystemParameters devolve unidades do WPF, não pixels).
+        var width = GetSystemMetrics(0);
+        var height = GetSystemMetrics(1);
+        return width > 0 && height > 0 ? new PixelRect(0, 0, width, height) : new PixelRect(0, 0, 1920, 1080);
     }
 }
