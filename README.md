@@ -97,7 +97,7 @@ Na rota direta, os computadores precisam estar na mesma rede lógica. Com o serv
 
 ## Downloads
 
-<sub>Versão estável atual: **v1.4.1**. Os links abaixo usam a release mais recente do GitHub.</sub>
+<sub>Versão estável atual: **v1.5.0**. Os links abaixo usam a release mais recente do GitHub.</sub>
 
 | Pacote | Plataforma | Download |
 |---|---|---|
