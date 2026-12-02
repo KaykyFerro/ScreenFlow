@@ -56,7 +56,9 @@ public static class ChatStickers
         foreach (var c in name.Trim())
         {
             if (char.IsWhiteSpace(c)) builder.Append(' ');
-            else if (!char.IsControl(c)) builder.Append(c);
+            // Sem caracteres de controle nem invisíveis (as marcas de direção viram o texto ao contrário), como nos nomes de
+            // pessoas; o "juntador" (U+200D) fica, porque monta emojis como 👨‍👩‍👧.
+            else if (!char.IsControl(c) && (c == '\u200D' || char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format)) builder.Append(c);
         }
         var clean = builder.ToString().Trim();
         while (clean.Contains("  ", StringComparison.Ordinal)) clean = clean.Replace("  ", " ", StringComparison.Ordinal);
