@@ -397,6 +397,44 @@ public sealed class DirectMessageTests : IDisposable
     }
 
     [Fact]
+    public void StrangersCannotFloodNewConversations()
+    {
+        // (auditoria 1.5.0) Alguém trocando de id e de chave a cada mensagem: só as primeiras conversas abrem; as outras
+        // não são confirmadas (quem mandou de verdade reenvia) e entram quando o limite volta.
+        var network = new TestNetwork();
+        var ana = new Person(network, "Ana", Path.Combine(_folder, "ana"));
+        network.People[ana.Id] = ana;
+        var strangers = Enumerable.Range(0, DirectChat.NewConversationBurst + 5).Select(_ => (Id: Guid.NewGuid(), Key: DirectIdentity.Create())).ToList();
+        DirectReceive Send((Guid Id, DirectIdentity Key) who, ulong number, DateTimeOffset at, Action? acked = null)
+        {
+            var pair = who.Key.PairKey(ana.Identity.PublicKey, who.Id, ana.Id)!;
+            var body = DirectCrypto.SealMessage(pair, who.Id, ana.Id, number, at, new DirectPayload("mensagem " + number));
+            return ana.Chat.Receive(RoomPacketType.Direct, who.Id, "Desconhecido", who.Key.PublicKey, body, at, _ => { acked?.Invoke(); return true; });
+        }
+        try
+        {
+            var acks = 0;
+            var results = strangers.Select((who, i) => Send(who, (ulong)i + 1, Now, () => acks++)).ToList();
+            Assert.Equal(DirectChat.NewConversationBurst, results.Count(r => r == DirectReceive.Message));
+            Assert.All(results.Skip(DirectChat.NewConversationBurst), r => Assert.Equal(DirectReceive.Ignored, r));
+            Assert.Equal(DirectChat.NewConversationBurst, acks);
+            Assert.Equal(DirectChat.NewConversationBurst, ana.Store.Contacts.Count);
+
+            // Quem já tem conversa nunca espera, mesmo com o limite esgotado.
+            Assert.Equal(DirectReceive.Message, Send(strangers[0], 500, Now));
+
+            // Um minuto depois, uma das que esperavam (reenviando) entra.
+            var later = Now + TimeSpan.FromMinutes(1);
+            Assert.Equal(DirectReceive.Message, Send(strangers[^1], 600, later));
+            Assert.Equal(DirectReceive.Ignored, Send(strangers[^2], 601, later));
+        }
+        finally
+        {
+            foreach (var (_, key) in strangers) key.Dispose();
+        }
+    }
+
+    [Fact]
     public void StrangersCannotPushOutYourConversations()
     {
         var store = new DirectStore(Path.Combine(_folder, "cheio"), new byte[32]);
