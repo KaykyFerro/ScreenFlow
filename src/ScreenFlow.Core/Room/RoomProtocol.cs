@@ -138,11 +138,11 @@ public sealed record RoomPresence(
 /// prévia dele; as versões antigas mostram a prévia e o texto <see cref="ChatFile.Placeholder"/>).
 /// </summary>
 public sealed record RoomChatMessage(Guid AuthorId, string AuthorName, ulong MessageId, DateTimeOffset Time, string Text, bool History = false,
-    ChatImage? Image = null, string? Channel = null, ChatFile? File = null, ChatVoice? Voice = null)
+    ChatImage? Image = null, string? Channel = null, ChatFile? File = null, ChatVoice? Voice = null, ChatSticker? Sticker = null)
 {
     /// <summary>A legenda da imagem, do arquivo ou da voz (vazia quando o texto é só o aviso para as versões antigas).</summary>
     public string Caption => (Image is not null && Text == RoomPacket.ImagePlaceholder) || (File is not null && Text == File.Placeholder)
-        || (Voice is not null && Text == Voice.Placeholder) ? string.Empty : Text;
+        || (Voice is not null && Text == Voice.Placeholder) || (Sticker is not null && Text == Sticker.Placeholder) ? string.Empty : Text;
 
     /// <summary>O canal de texto (as mensagens sem canal, das versões antigas, são do "geral").</summary>
     public string ChannelName => Channel is { Length: > 0 } channel ? channel : RoomChannels.DefaultTextName;
@@ -436,6 +436,7 @@ public static partial class RoomPacket
             | (extras.Length > 0 ? ExtrasFlag : 0));
         offset += WriteShortString(buffer.AsSpan(offset), CleanName(message.AuthorName), MaxNameLength * 4);
         var clean = CleanText(message.Text);
+        if (clean.Length == 0 && message.Sticker is { IsValid: true, Key: null } sticker) clean = sticker.Placeholder;
         if (clean.Length == 0 && message.Voice is { IsValid: true } voice) clean = voice.Placeholder;
         if (clean.Length == 0 && message.File is { IsValid: true } file) clean = file.Placeholder;
         if (clean.Length == 0 && image.attached is not null) clean = ImagePlaceholder;
@@ -477,14 +478,17 @@ public static partial class RoomPacket
         }
         // Na sala a voz vai sem chave (o arquivo vai aberto, como as imagens; numa sala privada ou num servidor, a sala cifra).
         if (message.Voice is { IsValid: true, Key: null } voice) fields.Write(ChatVoices.Field(voice, withKey: false));
+        // A figurinha também vai sem chave na sala (como as imagens).
+        if (message.Sticker is { IsValid: true, Key: null } sticker) fields.Write(ChatStickers.Field(sticker, withKey: false));
         return fields.ToArray();
     }
 
     /// <summary>Lê os campos novos; os que esta versão não conhece são pulados.</summary>
-    private static bool TryReadExtras(ReadOnlySpan<byte> data, out ChatFile? file, out ChatVoice? voice)
+    private static bool TryReadExtras(ReadOnlySpan<byte> data, out ChatFile? file, out ChatVoice? voice, out ChatSticker? sticker)
     {
         file = null;
         voice = null;
+        sticker = null;
         var offset = 0;
         while (offset < data.Length)
         {
@@ -495,6 +499,7 @@ public static partial class RoomPacket
             if (offset + size > data.Length) return false;
             if (type == ChatFiles.FileField && ChatFiles.TryDecode(data.Slice(offset, size), out var decoded)) file = decoded;
             else if (type == ChatVoices.VoiceField && ChatVoices.TryDecode(data.Slice(offset, size), withKey: false, out var note)) voice = note;
+            else if (type == ChatStickers.StickerField && ChatStickers.TryDecode(data.Slice(offset, size), withKey: false, out var decodedSticker)) sticker = decodedSticker;
             offset += size;
         }
         return true;
@@ -550,8 +555,9 @@ public static partial class RoomPacket
         }
         ChatFile? file = null;
         ChatVoice? voice = null;
-        if (hasExtras && (!imageComplete || !TryReadExtras(body[offset..], out file, out voice))) return false;
-        message = new RoomChatMessage(author, name, id, time, text, history, image, channel, file, voice);
+        ChatSticker? sticker = null;
+        if (hasExtras && (!imageComplete || !TryReadExtras(body[offset..], out file, out voice, out sticker))) return false;
+        message = new RoomChatMessage(author, name, id, time, text, history, image, channel, file, voice, sticker);
         return true;
     }
 

@@ -164,13 +164,14 @@ public sealed record DirectRecord(
     DirectState State = DirectState.Pending,
     DateTimeOffset? DeliveredAt = null,
     ChatFile? File = null,
-    ChatVoice? Voice = null);
+    ChatVoice? Voice = null,
+    ChatSticker? Sticker = null);
 
 /// <summary>
 /// O que vai cifrado dentro de uma mensagem privada: o texto e (opcional) uma imagem e (1.5.0) um arquivo (a imagem,
 /// quando vem com o arquivo, é a prévia dele).
 /// </summary>
-public sealed record DirectPayload(string Text, DirectImage? Image = null, ChatFile? File = null, ChatVoice? Voice = null);
+public sealed record DirectPayload(string Text, DirectImage? Image = null, ChatFile? File = null, ChatVoice? Voice = null, ChatSticker? Sticker = null);
 
 /// <summary>
 /// (1.5.0) O formato e a cifra do chat privado. A mensagem vai num pacote <see cref="RoomPacketType.Direct"/>, endereçada
@@ -307,6 +308,7 @@ public static class DirectCrypto
         if (payload.Image is not null) room -= ImageFieldBytes;
         if (payload.File is { IsValid: true } file) room -= 3 + ChatFiles.Encode(file).Length;
         if (payload.Voice is { IsValid: true, Key.Length: 32 } voice) room -= 3 + ChatVoices.Encode(voice, withKey: true).Length;
+        if (payload.Sticker is { IsValid: true, Key.Length: 32 } sticker) room -= 3 + ChatStickers.Encode(sticker, withKey: true).Length;
         return Math.Clamp(room, 0, MaxTextBytes);
     }
 
@@ -342,6 +344,8 @@ public static class DirectCrypto
         }
         // A mensagem de voz privada vai com a chave do arquivo cifrado (só dentro desta mensagem, que já vai cifrada).
         if (payload.Voice is { IsValid: true, Key.Length: 32 } voice) stream.Write(ChatVoices.Field(voice, withKey: true));
+        // A figurinha privada também vai com a chave do arquivo cifrado.
+        if (payload.Sticker is { IsValid: true, Key.Length: 32 } sticker) stream.Write(ChatStickers.Field(sticker, withKey: true));
         return stream.ToArray();
     }
 
@@ -356,6 +360,7 @@ public static class DirectCrypto
         DirectImage? image = null;
         ChatFile? file = null;
         ChatVoice? voice = null;
+        ChatSticker? sticker = null;
         while (offset + 3 <= plain.Length)
         {
             var field = plain[offset];
@@ -375,9 +380,10 @@ public static class DirectCrypto
             }
             else if (field == ChatFiles.FileField && ChatFiles.TryDecode(value, out var decoded)) file = decoded;
             else if (field == ChatVoices.VoiceField && ChatVoices.TryDecode(value, withKey: true, out var note)) voice = note;
+            else if (field == ChatStickers.StickerField && ChatStickers.TryDecode(value, withKey: true, out var decodedSticker)) sticker = decodedSticker;
         }
-        if (text.Length == 0 && image is null && file is null && voice is null) return false;
-        payload = new DirectPayload(text, image, file, voice);
+        if (text.Length == 0 && image is null && file is null && voice is null && sticker is null) return false;
+        payload = new DirectPayload(text, image, file, voice, sticker);
         return true;
     }
 

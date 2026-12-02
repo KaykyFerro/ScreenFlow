@@ -166,7 +166,7 @@
             pular), o tempo, a velocidade e a bolinha de "ainda não ouvida". O mesmo na conversa e na prévia antes de mandar.
         -->
         <DataTemplate x:Key="VoiceNoteTemplate">
-            <Border x:Name="Bubble" Style="{StaticResource InsetCard}" Padding="8,8,10,7" Width="340" HorizontalAlignment="Left">
+            <Border x:Name="Bubble" Style="{StaticResource InsetCard}" Padding="8,8,10,7" MaxWidth="340" HorizontalAlignment="Left">
                 <Border.ContextMenu>
                     <ContextMenu>
                         <MenuItem Header="Ouvir do começo" Click="VoiceRestart_Click" IsEnabled="{Binding IsReady}"/>

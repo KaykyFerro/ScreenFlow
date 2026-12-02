@@ -419,7 +419,8 @@ internal sealed unsafe class VoiceEncoder : IDisposable
     private long _pts;
 
     /// <param name="packetLossPercent">A perda que o Opus espera (gasta bits para disfarçar); 0 numa mensagem gravada.</param>
-    public VoiceEncoder(int bitrateKbps = VoiceFormat.BitrateKbps, int packetLossPercent = 8)
+    /// <param name="application">"voip" para fala; "audio" para música e efeitos (o som das figurinhas).</param>
+    public VoiceEncoder(int bitrateKbps = VoiceFormat.BitrateKbps, int packetLossPercent = 8, string application = "voip")
     {
         if (!FFmpegLoader.EnsureLoaded()) throw new InvalidOperationException(FFmpegLoader.Error);
         var codec = ffmpeg.avcodec_find_encoder_by_name("libopus");
@@ -430,7 +431,7 @@ internal sealed unsafe class VoiceEncoder : IDisposable
         _context->bit_rate = bitrateKbps * 1000L;
         _context->time_base = new AVRational { num = 1, den = VoiceFormat.SampleRate };
         ffmpeg.av_channel_layout_default(&_context->ch_layout, 1);
-        Set("application", "voip");
+        Set("application", application);
         Set("frame_duration", VoiceFormat.FrameMs.ToString());
         Set("vbr", "on");
         Set("packet_loss", Math.Clamp(packetLossPercent, 0, 100).ToString(System.Globalization.CultureInfo.InvariantCulture));

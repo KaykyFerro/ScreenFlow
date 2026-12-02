@@ -158,6 +158,21 @@ public sealed class AppSettings
     /// <summary>(1.5.0) A velocidade das mensagens de voz (1, 1,5 ou 2), a mesma para todas, como no WhatsApp.</summary>
     public double VoiceNoteSpeed { get; set; } = 1;
 
+    /// <summary>(1.5.0) As figurinhas animadas se mexem no chat (desligado: só quando o mouse passa por cima).</summary>
+    public bool StickerAnimate { get; set; } = true;
+
+    /// <summary>(1.5.0) O som das figurinhas toca sozinho quando chegam (o padrão é só quando você clica).</summary>
+    public bool StickerAutoPlaySound { get; set; }
+
+    /// <summary>(1.5.0) O maior tamanho de uma figurinha criada aqui, em KB (o criador comprime até caber).</summary>
+    public int StickerMaxKb { get; set; } = StickerLimits.DefaultMaxKb;
+
+    /// <summary>(1.5.0) A animação mais longa de uma figurinha criada aqui, em segundos.</summary>
+    public int StickerMaxSeconds { get; set; } = StickerLimits.DefaultMaxSeconds;
+
+    /// <summary>(1.5.0) O som mais longo de uma figurinha criada aqui, em segundos.</summary>
+    public int StickerMaxAudioSeconds { get; set; } = StickerLimits.DefaultMaxAudioSeconds;
+
     /// <summary>
     /// (1.5.0) O mixer: o volume da voz (VOIP), o das transmissões e o dos sons do app, cada um de 0 a 100% e com o seu
     /// mudo. Só mexe no som do ScreenFlow (nunca no volume do Windows) e um não muda os outros.
@@ -328,6 +343,9 @@ public sealed class AppSettings
         VoiceSensitivity = Math.Clamp(VoiceSensitivity, 0, 1);
         MicGainDb = Math.Clamp(double.IsFinite(MicGainDb) ? Math.Round(MicGainDb, 1) : 0, VoiceProcessor.MinManualGainDb, VoiceProcessor.MaxManualGainDb);
         VoiceNoteSpeed = VoiceNote.CleanSpeed(VoiceNoteSpeed);
+        StickerMaxKb = Math.Clamp(StickerMaxKb, StickerLimits.MinKb, StickerLimits.MaxKb);
+        StickerMaxSeconds = Math.Clamp(StickerMaxSeconds, StickerLimits.MinSeconds, StickerLimits.MaxSeconds);
+        StickerMaxAudioSeconds = Math.Clamp(StickerMaxAudioSeconds, StickerLimits.MinAudioSeconds, StickerLimits.MaxAudioSeconds);
         Mixer ??= new AudioMixerSettings();
         Mixer.Normalize();
         if (!Room.RoomInvite.TryParse(PrivateRoomCode, out _)) PrivateRoomCode = null;

@@ -85,6 +85,12 @@ public sealed class VoiceWaveform : FrameworkElement
     /// <summary>Quantas barras cabem na largura de agora (a onda ao vivo pede esse tanto).</summary>
     public int Capacity => Math.Max(1, (int)((ActualWidth + Gap) / (BarWidth + Gap)));
 
+    /// <summary>A largura que a onda pede quando tem espaço (com menos espaço, ela encolhe junto).</summary>
+    public double PreferredWidth { get; set; } = 236;
+
+    protected override Size MeasureOverride(Size availableSize)
+        => new(double.IsInfinity(availableSize.Width) ? PreferredWidth : Math.Max(0, Math.Min(availableSize.Width, PreferredWidth)), 0);
+
     protected override void OnRender(DrawingContext context)
     {
         var width = ActualWidth;

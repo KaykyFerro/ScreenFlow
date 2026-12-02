@@ -27,6 +27,9 @@ public sealed class ChatArchive : IDisposable
     /// <summary>(1.5.0) As mensagens de voz (o contêiner do ScreenFlow: Opus de 20 ms, abre no ScreenFlow).</summary>
     public const string VoicesFolder = "mensagens de voz";
     public const string VoiceExtension = ".sfvoz";
+    /// <summary>(1.5.0) As figurinhas (o contêiner do ScreenFlow, abre no ScreenFlow).</summary>
+    public const string StickersFolder = "figurinhas";
+    public const string StickerExtension = ".sfst";
 
     private static readonly JsonSerializerOptions Json = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
     private static readonly CultureInfo Brazil = CultureInfo.GetCultureInfo("pt-BR");
@@ -124,10 +127,16 @@ public sealed class ChatArchive : IDisposable
             {
                 line.Append(' ').Append("[arquivo: ").Append(attachedFile.Name).Append(" · ").Append(attachedFile.SizeText).Append(']');
             }
-            if (message.Voice is { } note)
+            if (message.Voice is { Key: null } note)
             {
                 if (message.Caption.Length > 0) line.Append(' ');
                 line.Append("[mensagem de voz, ").Append(note.DurationText).Append(": ../").Append(VoicesFolder).Append('/').Append(note.Id).Append(VoiceExtension).Append(']');
+            }
+            if (message.Sticker is { Key: null } sticker)
+            {
+                if (message.Caption.Length > 0) line.Append(' ');
+                line.Append("[figurinha").Append(sticker.Name.Length > 0 ? " " + sticker.Name : string.Empty).Append(": ../").Append(StickersFolder).Append('/')
+                    .Append(sticker.Id).Append(StickerExtension).Append(']');
             }
             line.AppendLine();
             var day = Path.Combine(Folder, channel, $"{local:yyyy-MM-dd}.txt");
@@ -143,19 +152,29 @@ public sealed class ChatArchive : IDisposable
     }
 
     /// <summary>(1.5.0) O arquivo de uma mensagem de voz chegou: grava na pasta das mensagens de voz.</summary>
-    public void AddVoice(string id, byte[] data)
-    {
-        if (!RoomBlob.IsValidId(id) || RoomBlob.IdOf(data) != id) return;
-        Enqueue(() => WriteFile(Path.Combine(Folder, VoicesFolder, id + VoiceExtension), data));
-    }
+    public void AddVoice(string id, byte[] data) => AddMedia(VoicesFolder, VoiceExtension, id, data);
 
     /// <summary>Uma mensagem de voz guardada na pasta (como <see cref="ReadImage"/>). Chame fora da thread da interface.</summary>
-    public byte[]? ReadVoice(string id)
+    public byte[]? ReadVoice(string id) => ReadMedia(VoicesFolder, VoiceExtension, id);
+
+    /// <summary>(1.5.0) O arquivo de uma figurinha chegou: grava na pasta das figurinhas.</summary>
+    public void AddSticker(string id, byte[] data) => AddMedia(StickersFolder, StickerExtension, id, data);
+
+    /// <summary>Uma figurinha guardada na pasta (como <see cref="ReadImage"/>). Chame fora da thread da interface.</summary>
+    public byte[]? ReadSticker(string id) => ReadMedia(StickersFolder, StickerExtension, id);
+
+    private void AddMedia(string folder, string extension, string id, byte[] data)
+    {
+        if (!RoomBlob.IsValidId(id) || RoomBlob.IdOf(data) != id) return;
+        Enqueue(() => WriteFile(Path.Combine(Folder, folder, id + extension), data));
+    }
+
+    private byte[]? ReadMedia(string folder, string extension, string id)
     {
         if (!RoomBlob.IsValidId(id)) return null;
         try
         {
-            var file = new FileInfo(Path.Combine(Folder, VoicesFolder, id + VoiceExtension));
+            var file = new FileInfo(Path.Combine(Folder, folder, id + extension));
             if (!file.Exists || file.Length is 0 or > RoomBlob.MaxImageBytes) return null;
             var data = File.ReadAllBytes(file.FullName);
             return RoomBlob.IdOf(data) == id ? data : null;
@@ -282,12 +301,14 @@ public sealed class ChatArchive : IDisposable
         [property: JsonPropertyName("w")] int ImageWidth = 0,
         [property: JsonPropertyName("h")] int ImageHeight = 0,
         [property: JsonPropertyName("f")] ChatFile? File = null,
-        [property: JsonPropertyName("v")] ChatVoice? Voice = null)
+        [property: JsonPropertyName("v")] ChatVoice? Voice = null,
+        [property: JsonPropertyName("st")] ChatSticker? Sticker = null)
     {
         public static Entry From(RoomChatMessage message) => new(message.AuthorId, message.AuthorName, message.MessageId,
             message.Time.ToUnixTimeMilliseconds(), message.Text, message.InDefaultChannel ? null : message.ChannelName,
             message.Image?.Id, message.Image?.Size ?? 0, message.Image?.Width ?? 0, message.Image?.Height ?? 0,
-            message.File is { IsValid: true } file ? file : null, message.Voice is { IsValid: true, Key: null } voice ? voice : null);
+            message.File is { IsValid: true } file ? file : null, message.Voice is { IsValid: true, Key: null } voice ? voice : null,
+            message.Sticker is { IsValid: true, Key: null } sticker ? sticker : null);
 
         public RoomChatMessage? ToMessage()
         {
@@ -303,7 +324,7 @@ public sealed class ChatArchive : IDisposable
                 ? new ChatImage(ImageId!, ImageSize, ImageWidth, ImageHeight)
                 : null;
             return new RoomChatMessage(Author, name, Id, time, text, Image: image, Channel: channel, File: File is { IsValid: true } file ? file : null,
-                Voice: Voice is { IsValid: true, Key: null } voice ? voice : null);
+                Voice: Voice is { IsValid: true, Key: null } voice ? voice : null, Sticker: Sticker is { IsValid: true, Key: null } sticker ? sticker : null);
         }
     }
 }
