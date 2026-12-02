@@ -50,4 +50,47 @@ public static class GridLayout
         }
         return result;
     }
+
+    /// <summary>Os limites de vídeo que uma célula da grade pede ao host (resolução e FPS que ela consegue mostrar).</summary>
+    public readonly record struct CellLimits(int Width, int Height, int Fps);
+
+    /// <summary>
+    /// O que pedir ao host para uma célula: a resolução do tamanho dela (nunca menos que 640 × 360) e menos FPS quando há
+    /// muitas telas (60 até 4, 30 com 5 ou mais), sem passar do que o monitor faz. Uma tela só pede o máximo do monitor.
+    /// </summary>
+    public static CellLimits LimitsFor(int count, PixelRect cell, int monitorWidth, int monitorHeight, int monitorFps)
+    {
+        if (count <= 1 || cell.IsEmpty) return new CellLimits(monitorWidth, monitorHeight, monitorFps);
+        var fps = Math.Min(monitorFps, count >= 5 ? 30 : 60);
+        return new CellLimits(Math.Clamp(cell.Width, 640, monitorWidth), Math.Clamp(cell.Height, 360, monitorHeight), Math.Max(1, fps));
+    }
+
+    /// <summary>
+    /// A maior resolução da lista do host (como "720p", "1440p" ou "4K") cuja altura cabe em <paramref name="maxHeight"/>;
+    /// se nenhuma cabe, a menor. Null com a lista vazia.
+    /// </summary>
+    public static string? PickResolution(IEnumerable<string> offered, int maxHeight)
+    {
+        var parsed = offered.Select(label => (Label: label, Height: HeightOf(label))).Where(r => r.Height > 0).OrderBy(r => r.Height).ToList();
+        if (parsed.Count == 0) return null;
+        var fits = parsed.Where(r => r.Height <= maxHeight).ToList();
+        return (fits.Count > 0 ? fits[^1] : parsed[0]).Label;
+    }
+
+    /// <summary>O maior FPS da lista que não passa de <paramref name="max"/>; se nenhum cabe, o menor. 0 com a lista vazia.</summary>
+    public static int PickFps(IEnumerable<int> offered, int max)
+    {
+        var rates = offered.Where(f => f > 0).OrderBy(f => f).ToList();
+        if (rates.Count == 0) return 0;
+        var fits = rates.Where(f => f <= max).ToList();
+        return fits.Count > 0 ? fits[^1] : rates[0];
+    }
+
+    private static int HeightOf(string label)
+    {
+        var text = label.Trim();
+        if (text.Equals("4K", StringComparison.OrdinalIgnoreCase)) return 2160;
+        if (text.Equals("8K", StringComparison.OrdinalIgnoreCase)) return 4320;
+        return text.EndsWith('p') && int.TryParse(text.AsSpan(0, text.Length - 1), out var height) ? height : 0;
+    }
 }

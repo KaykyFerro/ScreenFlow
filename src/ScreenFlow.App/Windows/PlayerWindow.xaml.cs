@@ -167,6 +167,13 @@ public partial class PlayerWindow : Window
     public void SetGridAudio(bool audible)
     {
         _gridSilent = !audible;
+        Session.ReceiveAudio = audible;
+        if (!audible)
+        {
+            _systemMedia?.Dispose();
+            _systemMedia = null;
+        }
+        else StartSystemMedia();
         Session.Volume = audible ? (float)VolumeSlider.Value : 0f;
         Title = audible ? $"{_host} · ScreenFlow" : $"{_host} (sem som) · ScreenFlow";
     }
@@ -308,7 +315,9 @@ public partial class PlayerWindow : Window
     /// </summary>
     private void StartSystemMedia()
     {
-        if (_demo || AppServices.DemoMode || !AppServices.Settings.Current.SystemMediaControls) return;
+        // Na grade só o player com som fica ligado aos controles de mídia do Windows (senão a tecla de pausa cai no player errado).
+        if (_demo || AppServices.DemoMode || _gridSilent || _systemMedia is not null || !AppServices.Settings.Current.SystemMediaControls) return;
+        if (new WindowInteropHelper(this).Handle == IntPtr.Zero) return;
         _systemMedia = SystemMediaSession.Create(new WindowInteropHelper(this).Handle);
         if (_systemMedia is null) return;
         _systemMedia.ButtonPressed += button => Dispatcher.BeginInvoke(() => OnSystemMediaButton(button));
