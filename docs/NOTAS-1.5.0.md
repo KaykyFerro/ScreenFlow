@@ -75,6 +75,9 @@ Este texto serve de nota do release. O que foi conferido no CI e o que ainda pre
 
 - Senhas, PIN e convites ficam cifrados nas configurações com a proteção da conta do Windows (DPAPI). As configurações
   antigas são convertidas uma vez, na primeira abertura.
+- Revisão de segurança da versão: mais tipos de arquivo perigosos que nunca abrem pelo app (também quando o nome é trocado
+  ao salvar), limite de conversas privadas novas abertas por outras pessoas, nomes de figurinhas e pacotes sem caracteres
+  invisíveis e o atualizador para de baixar se o arquivo passar do tamanho anunciado.
 
 ## Compatibilidade
 
