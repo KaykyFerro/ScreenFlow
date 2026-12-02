@@ -92,6 +92,12 @@
                             </Button>
                             <Button Content="Sair" MinHeight="42" Margin="10,0,0,0" Click="Cancel_Click"/>
                         </StackPanel>
+                        <StackPanel x:Name="GridActions" Orientation="Horizontal" Margin="0,10,0,0" Visibility="Collapsed">
+                            <Button Content="Organizar em grade" MinHeight="38" ToolTip="Põe as transmissões abertas lado a lado na tela" Click="ArrangeGrid_Click"/>
+                            <Button Content="Sair de todas" MinHeight="38" Margin="10,0,0,0" Click="LeaveAll_Click"/>
+                        </StackPanel>
+                        <TextBlock x:Name="GridHint" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,10,0,0" Visibility="Collapsed"
+                                   Text="Várias transmissões abertas: só uma toca o som por vez, a que você clicou por último. Clique em Assistir em outra transmissão para colocá-la na grade."/>
                     </StackPanel>
                 </Border>
 

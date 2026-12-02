@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instala (ou atualiza) o servidor ScreenFlow 1.4.1 como serviço do systemd, e o Tailscale se for pedido.
+# Instala (ou atualiza) o servidor ScreenFlow 1.5.0 como serviço do systemd, e o Tailscale se for pedido.
 #
 #   sudo ./install-server.sh --tailscale                 instala o Tailscale (se faltar), entra na conta e instala o servidor
 #   sudo ./install-server.sh --nome "Servidor do Kayky"  nome que aparece no app

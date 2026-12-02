@@ -43,6 +43,10 @@ public partial class SettingsPage : UserControl, IShellPage
     private readonly MainWindow _shell;
     private readonly DispatcherTimer _micTimer = new() { Interval = TimeSpan.FromMilliseconds(60) };
     private readonly VoiceGate _micGate = new();
+    /// <summary>(1.5.0) O tratamento da voz no teste do microfone (só o volume do microfone, antes do portão).</summary>
+    private readonly VoiceProcessor _micProcessor = new();
+    /// <summary>(1.5.0) O tratamento completo no "Ouvir meu microfone": você ouve a sua voz como ela sai para os outros.</summary>
+    private VoiceProcessor? _monitorProcessor;
     private IVoiceInput? _micTest;
     private MicrophoneInput? _monitorInput;
     private MicrophoneMonitor? _monitor;
@@ -168,6 +172,7 @@ public partial class SettingsPage : UserControl, IShellPage
         MediaPortBox.Text = s.MediaPort.ToString();
         ControlPortBox.Text = s.ControlPort.ToString();
         DiscoveryPortBox.Text = s.DiscoveryPort.ToString();
+        FilePortBox.Text = s.FilePort.ToString();
         UploadBox.Text = s.UploadMbps > 0 ? s.UploadMbps.ToString("0", CultureInfo.CurrentCulture) : string.Empty;
         MaxViewersBox.Text = s.MaxViewers.ToString();
         NameBox.Text = s.DeviceName;
@@ -185,8 +190,19 @@ public partial class SettingsPage : UserControl, IShellPage
         _pushToTalkKey = s.PushToTalkKey;
         ShowPushToTalkKey();
         SensitivitySlider.Value = s.VoiceSensitivity;
-        VoiceVolumeSlider.Value = s.VoiceVolume;
+        MicGainSlider.Value = s.MicGainDb;
+        AutoGainToggle.IsChecked = s.VoiceAutoGain;
+        LevelerToggle.IsChecked = s.VoiceLeveler;
+        lock (_micProcessor) _micProcessor.ManualGainDb = s.MicGainDb;
         VoiceSoundsToggle.IsChecked = s.VoiceSounds;
+        MessageSoundsToggle.IsChecked = s.MessageSounds;
+        StickerAnimateToggle.IsChecked = s.StickerAnimate;
+        StickerAutoPlayToggle.IsChecked = s.StickerAutoPlaySound;
+        StickerKbSlider.Value = s.StickerMaxKb;
+        StickerSecondsSlider.Value = s.StickerMaxSeconds;
+        StickerAudioSlider.Value = s.StickerMaxAudioSeconds;
+        UpdateStickerLabels();
+        MixerControls.Refresh();
         UpdateVoiceLabels();
         UpdateArchiveCard();
         UpdatePrivateRoomCard();
@@ -215,7 +231,7 @@ public partial class SettingsPage : UserControl, IShellPage
     {
         if (_loading) return;
         var s = Settings;
-        var portsBefore = (s.MediaPort, s.ControlPort, s.DiscoveryPort);
+        var portsBefore = (s.MediaPort, s.ControlPort, s.DiscoveryPort, s.FilePort);
         var pinText = PinBox.Text.Trim();
         if (pinText.Length is > 0 and < 4)
         {
@@ -260,6 +276,7 @@ public partial class SettingsPage : UserControl, IShellPage
         s.MediaPort = int.TryParse(MediaPortBox.Text, out var mp) ? mp : s.MediaPort;
         s.ControlPort = int.TryParse(ControlPortBox.Text, out var cp) ? cp : s.ControlPort;
         s.DiscoveryPort = int.TryParse(DiscoveryPortBox.Text, out var dp) ? dp : s.DiscoveryPort;
+        s.FilePort = int.TryParse(FilePortBox.Text, out var fp) ? fp : s.FilePort;
         s.UploadMbps = TryNumber(UploadBox.Text, out var up) ? up : 0;
         s.MaxViewers = int.TryParse(MaxViewersBox.Text, out var mv) ? mv : s.MaxViewers;
         var name = NameBox.Text.Trim();
@@ -273,8 +290,16 @@ public partial class SettingsPage : UserControl, IShellPage
         s.PushToTalk = PushToTalkToggle.IsChecked == true;
         s.PushToTalkKey = _pushToTalkKey;
         s.VoiceSensitivity = SensitivitySlider.Value;
-        s.VoiceVolume = VoiceVolumeSlider.Value;
+        s.MicGainDb = MicGainSlider.Value;
+        s.VoiceAutoGain = AutoGainToggle.IsChecked == true;
+        s.VoiceLeveler = LevelerToggle.IsChecked == true;
         s.VoiceSounds = VoiceSoundsToggle.IsChecked == true;
+        s.MessageSounds = MessageSoundsToggle.IsChecked == true;
+        s.StickerAnimate = StickerAnimateToggle.IsChecked == true;
+        s.StickerAutoPlaySound = StickerAutoPlayToggle.IsChecked == true;
+        s.StickerMaxKb = StickerKb;
+        s.StickerMaxSeconds = (int)Math.Round(StickerSecondsSlider.Value);
+        s.StickerMaxAudioSeconds = (int)Math.Round(StickerAudioSlider.Value);
         var theme = ThemeCombo.Value<AppTheme>();
         s.Theme = theme;
         s.ServerRole = role;
@@ -297,8 +322,9 @@ public partial class SettingsPage : UserControl, IShellPage
         if (!_shell.IsTransmitting || !_shell.TransmitPage.ApplySettingsQualityLive()) _shell.Toast("Configurações salvas.", ToastKind.Success);
         _ = LoadAsync();
 
-        if (portsBefore != (s.MediaPort, s.ControlPort, s.DiscoveryPort))
+        if (portsBefore != (s.MediaPort, s.ControlPort, s.DiscoveryPort, s.FilePort))
         {
+            if (portsBefore.FilePort != s.FilePort) AppServices.Files.Restart();
             await _shell.CheckFirewallAsync();
             if (!s.FirewallConfigured)
                 _shell.Toast("As portas mudaram. Libere as novas portas no firewall para quem assiste conseguir entrar.", ToastKind.Warning, "Liberar portas", () => _ = OpenFirewallAsync());
@@ -673,7 +699,24 @@ public partial class SettingsPage : UserControl, IShellPage
         UpdateVoiceLabels();
     }
 
-    private void VoiceVolume_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateVoiceLabels();
+    /// <summary>(1.5.0) O volume do microfone vale na hora no teste e no "Ouvir meu microfone"; na voz, depois de Salvar.</summary>
+    private void MicGain_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        lock (_micProcessor) _micProcessor.ManualGainDb = e.NewValue;
+        if (_monitorProcessor is { } monitor) lock (monitor) monitor.ManualGainDb = e.NewValue;
+        UpdateVoiceLabels();
+    }
+
+    private void AutoGain_Click(object sender, RoutedEventArgs e)
+    {
+        var on = AutoGainToggle.IsChecked == true;
+        if (_monitorProcessor is { } monitor)
+            lock (monitor)
+            {
+                monitor.AutoGain = on;
+                if (!on) monitor.Reset();
+            }
+    }
 
     private void MicMeter_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateVoiceLabels();
 
@@ -685,9 +728,25 @@ public partial class SettingsPage : UserControl, IShellPage
         if (!IsInitialized) return;
         var sensitivity = SensitivitySlider.Value;
         SensitivityValue.Text = sensitivity switch { < 0.25 => "Só voz alta", < 0.5 => "Baixa", < 0.75 => "Média", < 0.9 => "Alta", _ => "Capta tudo" };
-        VoiceVolumeValue.Text = $"{VoiceVolumeSlider.Value * 100:0}%";
+        var gain = MicGainSlider.Value;
+        MicGainValue.Text = Math.Abs(gain) < 0.5 ? "Normal (0 dB)" : gain > 0 ? $"+{gain:0} dB" : $"{gain:0} dB";
         var threshold = -30 - Math.Clamp(sensitivity, 0, 1) * 30;
         MicThreshold.Margin = new Thickness(Math.Max(0, MeterFraction(threshold) * MicMeter.ActualWidth - 1.5), -4, 0, -4);
+    }
+
+    // ───────────────────────── Figurinhas (1.5.0) ─────────────────────────
+
+    /// <summary>O tamanho máximo escolhido, de 64 em 64 KB (no fim da barra, o limite: 1900 KB).</summary>
+    private int StickerKb => Math.Clamp((int)Math.Round(StickerKbSlider.Value / 64) * 64, StickerLimits.MinKb, StickerLimits.MaxKb);
+
+    private void StickerLimit_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateStickerLabels();
+
+    private void UpdateStickerLabels()
+    {
+        if (!IsInitialized) return;
+        StickerKbValue.Text = $"{StickerKb} KB";
+        StickerSecondsValue.Text = $"{(int)Math.Round(StickerSecondsSlider.Value)} s";
+        StickerAudioValue.Text = $"{(int)Math.Round(StickerAudioSlider.Value)} s";
     }
 
     private void MicTest_Click(object sender, RoutedEventArgs e)
@@ -707,9 +766,14 @@ public partial class SettingsPage : UserControl, IShellPage
             {
                 var id = MicrophoneCombo.Value<string?>();
                 var input = await Task.Run(() => new MicrophoneInput(id));
+                var work = new float[VoiceFormat.FrameSamples];
                 input.FrameReady += frame =>
                 {
-                    _micGate.Process(frame);
+                    // Como na voz: o volume do microfone entra antes do portão (a barra mostra o que o portão vê).
+                    var count = Math.Min(frame.Length, work.Length);
+                    frame.AsSpan(0, count).CopyTo(work);
+                    lock (_micProcessor) _micProcessor.ApplyManualGain(work.AsSpan(0, count));
+                    _micGate.Process(work.AsSpan(0, count));
                     _micLevelDb = _micGate.LevelDb;
                 };
                 input.Start();
@@ -722,7 +786,7 @@ public partial class SettingsPage : UserControl, IShellPage
         catch (Exception exception)
         {
             Log.Warn($"Teste do microfone: {exception.Message}");
-            MicTestText.Text = RoomService.MicrophoneProblem(exception);
+            MicTestText.Text = RoomServer.MicrophoneProblem(exception);
         }
         finally { MicTestButton.IsEnabled = true; }
     }
@@ -761,13 +825,29 @@ public partial class SettingsPage : UserControl, IShellPage
         var id = MicrophoneCombo.Value<string?>();
         try
         {
+            var processor = new VoiceProcessor { ManualGainDb = MicGainSlider.Value, AutoGain = AutoGainToggle.IsChecked == true };
+            var gate = new VoiceGate { Sensitivity = SensitivitySlider.Value };
+            _monitorProcessor = processor;
             var (input, monitor) = await Task.Run(() =>
             {
                 var monitor = new MicrophoneMonitor();
                 try
                 {
                     var input = new MicrophoneInput(id);
-                    input.FrameReady += monitor.Write;
+                    var work = new float[VoiceFormat.FrameSamples];
+                    input.FrameReady += frame =>
+                    {
+                        // O mesmo caminho da voz: volume do microfone, portão e ajuste automático, compressor e limitador.
+                        var count = Math.Min(frame.Length, work.Length);
+                        frame.AsSpan(0, count).CopyTo(work);
+                        lock (processor)
+                        {
+                            processor.ApplyManualGain(work.AsSpan(0, count));
+                            gate.Process(work.AsSpan(0, count));
+                            processor.Process(work.AsSpan(0, count), speech: gate.LevelDb >= gate.ThresholdDb);
+                        }
+                        monitor.Write(work);
+                    };
                     input.Start();
                     return (input, monitor);
                 }
@@ -791,7 +871,7 @@ public partial class SettingsPage : UserControl, IShellPage
         catch (Exception exception)
         {
             Log.Warn($"Ouvir o microfone: {exception.Message}");
-            MicMonitorText.Text = RoomService.MicrophoneProblem(exception);
+            MicMonitorText.Text = RoomServer.MicrophoneProblem(exception);
             MicMonitorText.SetResourceReference(TextBlock.ForegroundProperty, "Danger");
         }
         finally
@@ -807,6 +887,7 @@ public partial class SettingsPage : UserControl, IShellPage
         var monitor = _monitor;
         _monitorInput = null;
         _monitor = null;
+        _monitorProcessor = null;
         if (input is not null || monitor is not null)
             _ = Task.Run(() =>
             {
@@ -875,7 +956,7 @@ public partial class SettingsPage : UserControl, IShellPage
             FillPeople(PrivatePendingList, pending.Select(p => (p.Key, p.Value)), "Aprovar", (id, _) => room.ApprovePrivateMember(id));
             var approvedOnly = AppServices.Settings.Current.PrivateRoomApprovedOnly;
             var approved = AppServices.Settings.Current.PrivateRoomApproved;
-            var members = room.People.Where(p => p.Id != room.SelfId && !pending.ContainsKey(p.Id))
+            var members = room.Open.People.Where(p => p.Id != room.SelfId && !pending.ContainsKey(p.Id))
                 .Select(p => (p.Id, approvedOnly && !approved.Contains(p.Id.ToString("N")) ? $"{p.Name} (sem aprovação)" : p.Name));
             FillPeople(PrivateMembersList, members, "Remover", (id, name) =>
             {
@@ -1090,9 +1171,9 @@ public partial class SettingsPage : UserControl, IShellPage
     private async Task RefreshFirewallAsync()
     {
         var s = Settings;
-        var ok = AppServices.DemoMode || await Task.Run(() => FirewallManager.RulesExist(s.MediaPort, s.ControlPort, s.DiscoveryPort));
+        var ok = AppServices.DemoMode || await Task.Run(() => FirewallManager.RulesExist(s.MediaPort, s.ControlPort, s.DiscoveryPort, s.FilePort));
         FirewallText.Text = ok
-            ? $"Portas {s.MediaPort}, {s.ControlPort} e {s.DiscoveryPort} liberadas no firewall."
+            ? $"Portas {s.MediaPort}, {s.ControlPort}, {s.DiscoveryPort} e {s.FilePort} (arquivos) liberadas no firewall."
             : "As portas estão fechadas no firewall: quem está na sua rede pode não conseguir assistir.";
         FirewallDot.SetResourceReference(Shape.FillProperty, ok ? "Success" : "Warning");
         FirewallButton.Visibility = ok ? Visibility.Collapsed : Visibility.Visible;

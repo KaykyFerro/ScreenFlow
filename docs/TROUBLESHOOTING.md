@@ -113,13 +113,34 @@ No Diagnóstico, cada encoder que não abriu aparece com a mensagem do FFmpeg, p
 | "Não deu para abrir essa imagem" | Formato que o Windows não abre (HEIC e WebP precisam das extensões da Microsoft Store) | Abra a imagem em outro programa e copie (Ctrl+C), ou salve como JPEG ou PNG |
 | Quem usa a 1.1.0 vê "📷 Imagem (atualize o ScreenFlow para ver)" | A 1.1.0 não mostra imagens | Atualize para a 1.1.1 ou mais nova |
 
-Fora da sala privada, a voz, o chat, as imagens e as fotos de perfil não são criptografados pelo ScreenFlow: eles contam com o túnel do Radmin VPN ou do Tailscale (e, pelo servidor, com a confiança no PC servidor, que guarda o chat). Use uma rede com senha, só com quem você conhece. O chat guardado fica em texto simples na pasta escolhida (e na sua conta do Google Drive, quando é a pasta dele). As fotos e imagens ficam em `%LOCALAPPDATA%\ScreenFlow\imagens` e as que não são usadas há 30 dias são apagadas sozinhas.
+Fora da sala privada, dos servidores por rede e das conversas privadas (1.5.0), a voz, o chat, as imagens e as fotos de perfil não são criptografados pelo ScreenFlow: eles contam com o túnel do Radmin VPN ou do Tailscale (e, pelo servidor, com a confiança no PC servidor, que guarda o chat). Use uma rede com senha, só com quem você conhece. O chat guardado fica em texto simples na pasta escolhida (e na sua conta do Google Drive, quando é a pasta dele). As fotos e imagens ficam em `%LOCALAPPDATA%\ScreenFlow\imagens` e as que não são usadas há 30 dias são apagadas sozinhas.
 
 Para ouvir como a sua voz sai, use **Ouvir meu microfone** em Configurações › Voz e sala (com fone, para não dar eco).
 
+## Servidores, conversas privadas, arquivos, mensagens de voz e figurinhas (1.5.0)
+
+| Sintoma | Causa provável | Solução |
+|---|---|---|
+| Entrei no servidor da rede, mas estou sozinho | Nome ou senha da rede do Radmin diferentes dos outros, ou os outros usam a 1.4.1 ou mais antiga | O nome e a senha precisam ser os da mesma rede do Radmin (maiúsculas e espaços sobrando não contam). Todos precisam da 1.5.0. Se preferir, copie o convite (`SF2-…`) no menu do servidor e mande para a pessoa |
+| Não ouço ninguém no servidor | A voz fica ligada em um servidor por vez | Entre no canal de voz do servidor que você está vendo |
+| "A chave de (nome) mudou" na conversa privada | A pessoa reinstalou o Windows, usa outra conta do Windows ou outro PC, ou alguém está se passando por ela | Confira o código de segurança com a pessoa por outro meio (chamada, outro app). Só aceite se os números baterem |
+| Mensagem privada fica em "enviada" e não vira "entregue" | A outra pessoa está desligada | A mensagem fica na fila e vai sozinha quando a pessoa voltar para a sala |
+| O arquivo não começa a baixar | Quem mandou está desligado, fechou o ScreenFlow ou a porta TCP 47803 está bloqueada no PC dele | O arquivo vem direto do PC de quem mandou. Peça para a pessoa abrir o ScreenFlow e liberar a porta pelo sininho (ou em Configurações › Rede e diagnóstico) |
+| "O arquivo mudou ou foi apagado no PC de quem mandou" | O arquivo foi editado, movido ou apagado depois de mandado, ou passou de 30 dias | Peça para a pessoa mandar de novo |
+| "O arquivo chegou diferente do original" | O SHA-256 não bateu no fim | O ScreenFlow apaga o que foi baixado. Tente de novo |
+| O arquivo recebido não abre pelo ScreenFlow | Programas e scripts (.exe, .bat, .ps1 e parecidos) nunca abrem pelo app | Abra a pasta e decida você. O Windows trata o arquivo como vindo da internet |
+| Vídeo do chat sem imagem ou sem som | O Windows não tem o codec desse vídeo | Instale as extensões de vídeo da Microsoft Store (HEVC, VP9, AV1) ou abra o vídeo em outro player |
+| A gravação da mensagem de voz não começa | Privacidade do Windows ou outro app usando o microfone em modo exclusivo | Configurações do Windows › Privacidade e segurança › Microfone: deixe os apps usarem |
+| Mensagem de voz ou figurinha não chega | Quem mandou saiu da sala e ninguém mais tem o arquivo | Clique em tentar de novo quando quem mandou (ou alguém que já baixou) estiver na sala |
+| Quem usa a 1.4.1 vê "atualize o ScreenFlow para ver" | A 1.4.1 não mostra arquivos, mensagens de voz nem figurinhas | Atualize para a 1.5.0 |
+| O som de tudo está baixo, mas o Windows está no máximo | Um dos volumes do Mixer está baixo | Configurações › Voz e sala › Mixer (ou o botão rápido da voz): Voz, Transmissões e Sons do aplicativo têm volumes separados |
+| A minha voz chega baixa | Microfone muito baixo ou ganho automático desligado | Em Configurações › Voz e sala, ligue o ajuste automático do volume do microfone ou suba o **Volume do microfone** |
+| O criador não abre o WebP ou o vídeo | Formato que o Windows ou o FFmpeg não abrem | Converta para GIF, PNG ou MP4 (H.264) e tente de novo |
+| A importação de um pacote de figurinhas falha | O `.sfpack` está estragado, não é do ScreenFlow ou você já tem 100 pacotes | Peça o pacote de novo ou apague algum pacote antes de importar |
+
 ## Bandeja
 
-- Fechar ou minimizar leva o ScreenFlow para a bandeja (perto do relógio) e a transmissão continua. Se o ícone não aparecer, ele pode estar escondido na setinha da bandeja.
+- Fechar (X) leva o ScreenFlow para a bandeja (perto do relógio) e a transmissão continua. Desde a 1.5.0, minimizar deixa o app na barra de tarefas. Se o ícone não aparecer, ele pode estar escondido na setinha da bandeja.
 - Quando a transmissão acaba ou o player fecha, a janela volta sozinha. Se não quiser isso, desligue a opção em Configurações › Geral.
 - Para fechar de vez: botão direito no ícone › **Sair do ScreenFlow**. Para o X fechar de verdade, desligue a opção em Configurações › Geral.
 - Abrir o ScreenFlow de novo pelo atalho mostra a janela que já está aberta.

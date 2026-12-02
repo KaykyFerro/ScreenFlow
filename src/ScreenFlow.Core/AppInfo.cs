@@ -13,6 +13,7 @@ public static class AppInfo
     public const int DefaultMediaPort = 47800;      // UDP: vídeo, áudio, FEC
     public const int DefaultControlPort = 47801;    // TCP: handshake, controle, NACK, estatísticas
     public const int DefaultDiscoveryPort = 47802;  // UDP broadcast: descoberta de hosts
+    public const int DefaultFilePort = 47803;       // TCP (1.5.0): arquivos do chat, direto de um PC para o outro
 
     // Servidor ScreenFlow (1.4.1): um PC que recebe a tela e o chat de todo mundo e repassa para quem assiste.
     public const int DefaultServerControlPort = 47810; // TCP: quem transmite e quem assiste entram por aqui
@@ -20,7 +21,7 @@ public static class AppInfo
     public const int DefaultServerRoomPort = 47812;    // UDP: sala do servidor (presença, chat, voz e canais)
 
     public const string GitHubOwner = "KaykyFerro";
-    public const string GitHubRepository = "SCREENFLOW-REMOTE";
+    public const string GitHubRepository = "ScreenFlow";
 
     /// <summary>(1.4.1) O guia do servidor ScreenFlow (montar o PC servidor no Linux ou no Windows).</summary>
     public const string ServerGuideUrl = "https://github.com/" + GitHubOwner + "/" + GitHubRepository + "/blob/main/docs/SERVIDOR.md";

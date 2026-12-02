@@ -55,6 +55,11 @@ public class UpdateAndSettingsSafetyTests
         Assert.True(UpdateIntegrity.SizeMatches(1000, 1000));
         Assert.False(UpdateIntegrity.SizeMatches(1000, 999));
         Assert.True(UpdateIntegrity.SizeMatches(0, 5));
+        // (auditoria 1.5.0) Para de baixar assim que passa do anunciado ou, sem tamanho, do limite.
+        Assert.False(UpdateIntegrity.TooLarge(1000, 1000));
+        Assert.True(UpdateIntegrity.TooLarge(1000, 1001));
+        Assert.False(UpdateIntegrity.TooLarge(0, UpdateIntegrity.MaxInstallerBytes));
+        Assert.True(UpdateIntegrity.TooLarge(0, UpdateIntegrity.MaxInstallerBytes + 1));
     }
 
     private static string TempFile() => Path.Combine(Path.GetTempPath(), $"screenflow-settings-{Guid.NewGuid():N}.json");

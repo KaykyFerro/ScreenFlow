@@ -110,14 +110,7 @@ public sealed partial class NetworkRoom
     }
 
     /// <summary>Manda como está (sem lacrar): os pacotes para o próprio servidor.</summary>
-    private void SendRaw(ReadOnlySpan<byte> packet, IPEndPoint target)
-    {
-        var socket = _socket;
-        if (socket is null) return;
-        try { socket.SendTo(packet, SocketFlags.None, target); }
-        catch (SocketException) { }
-        catch (ObjectDisposedException) { }
-    }
+    private void SendRaw(ReadOnlySpan<byte> packet, IPEndPoint target) => Transmit(packet, target);
 
     // ───────────────────────── Entrada no servidor ─────────────────────────
 
@@ -180,6 +173,8 @@ public sealed partial class NetworkRoom
                 if (_historyAsked.TryGetValue(sender, out var asked) && now - asked < TimeSpan.FromSeconds(20) && _history.Add(message) >= 0)
                 {
                     if (message.Image is { } image) MaybeFetch(image.Blob, now, message.AuthorId);
+                    if (message.Voice is { } voice) MaybeFetch(voice.Blob, now, message.AuthorId);
+                    if (message.Sticker is { } sticker) MaybeFetch(sticker.Blob, now, message.AuthorId);
                     MessageReceived?.Invoke(message);
                 }
                 break;

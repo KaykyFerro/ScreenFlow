@@ -58,6 +58,7 @@ public partial class PlayerWindow : Window
     private bool _statsShown;
     private bool _shuttingDown;
     private bool _cleaned;
+    private bool _gridSilent;
 
     // Controles de quem assiste (1.2.0)
     private readonly DispatcherTimer _mediaClock = new() { Interval = TimeSpan.FromMilliseconds(500) };
@@ -136,6 +137,7 @@ public partial class PlayerWindow : Window
             StartSystemMedia();
         };
         Loaded += (_, _) => OnLoaded();
+        Activated += (_, _) => AudioFocusRequested?.Invoke(this);
         LocationChanged += (_, _) => RepositionOverlays();
         SizeChanged += (_, _) =>
         {
@@ -151,6 +153,45 @@ public partial class PlayerWindow : Window
     }
 
     public ViewerSession Session { get; }
+
+    /// <summary>
+    /// (1.5.0) Pedido para este player ser o que toca o som quando há várias transmissões abertas em grade: ele foi
+    /// ativado ou a pessoa mexeu no volume dele.
+    /// </summary>
+    public event Action<PlayerWindow>? AudioFocusRequested;
+
+    /// <summary>
+    /// (1.5.0) Na grade só um player toca o som por vez: os outros ficam em silêncio sem mexer no controle de volume
+    /// (nem no volume guardado nas configurações), e voltam ao volume de antes quando recebem o som de volta.
+    /// </summary>
+    public void SetGridAudio(bool audible)
+    {
+        _gridSilent = !audible;
+        Session.ReceiveAudio = audible;
+        if (!audible)
+        {
+            _systemMedia?.Dispose();
+            _systemMedia = null;
+        }
+        else StartSystemMedia();
+        Session.Volume = audible ? (float)VolumeSlider.Value : 0f;
+        Title = audible ? $"{_host} · ScreenFlow" : $"{_host} (sem som) · ScreenFlow";
+    }
+
+    /// <summary>(1.5.0) Põe a janela (em estado normal) num retângulo da tela, em pixels físicos, para montar a grade.</summary>
+    public void PlaceInGrid(Rect pixels)
+    {
+        if (_fullscreen) ToggleFullscreen();
+        if (WindowState != WindowState.Normal) WindowState = WindowState.Normal;
+        var hwnd = new WindowInteropHelper(this).EnsureHandle();
+        SetWindowPos(hwnd, IntPtr.Zero, (int)pixels.X, (int)pixels.Y, (int)pixels.Width, (int)pixels.Height, SwpNoZOrder | SwpNoActivate);
+        RepositionOverlays();
+    }
+
+    private const uint SwpNoZOrder = 0x0004, SwpNoActivate = 0x0010;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
 
     /// <summary>O modo anunciado na rede (antes de conectar). O modo real chega com a configuração do host.</summary>
     public StreamMode? ExpectedMode { get; }
@@ -274,7 +315,9 @@ public partial class PlayerWindow : Window
     /// </summary>
     private void StartSystemMedia()
     {
-        if (_demo || AppServices.DemoMode || !AppServices.Settings.Current.SystemMediaControls) return;
+        // Na grade só o player com som fica ligado aos controles de mídia do Windows (senão a tecla de pausa cai no player errado).
+        if (_demo || AppServices.DemoMode || _gridSilent || _systemMedia is not null || !AppServices.Settings.Current.SystemMediaControls) return;
+        if (new WindowInteropHelper(this).Handle == IntPtr.Zero) return;
         _systemMedia = SystemMediaSession.Create(new WindowInteropHelper(this).Handle);
         if (_systemMedia is null) return;
         _systemMedia.ButtonPressed += button => Dispatcher.BeginInvoke(() => OnSystemMediaButton(button));
@@ -288,7 +331,7 @@ public partial class PlayerWindow : Window
     /// <summary>Os botões mexem na música de quem transmite quando ele deixa; senão, tocar e pausar ligam e desligam o som aqui.</summary>
     private bool RemoteMediaControls => _remoteOn && _remote.CanControlMedia && _media.Available;
 
-    private bool LocallyMuted => VolumeSlider.Value <= 0.001;
+    private bool LocallyMuted => VolumeSlider.Value <= 0.001 || _gridSilent;
 
     private void OnSystemMediaButton(SystemMediaButton button)
     {
@@ -359,9 +402,21 @@ public partial class PlayerWindow : Window
     }
 
     /// <summary>Caminho pela CPU: copia o frame mais recente na hora da composição (sem fila, sem latência acumulada).</summary>
+    /// <summary>(1.5.0) Na grade, o máximo de quadros por segundo desenhados aqui (0 = sem limite). Não muda o que o host manda.</summary>
+    public int DisplayFpsLimit { get; set; }
+
+    private long _lastDrawTicks;
+
     private void OnRendering(object? sender, EventArgs e)
     {
         ShowCameraFrame();
+        if (DisplayFpsLimit > 0)
+        {
+            var ticks = System.Diagnostics.Stopwatch.GetTimestamp();
+            // Um pouco de folga (90%) para o ritmo da tela não derrubar o FPS para a metade.
+            if (ticks - _lastDrawTicks < System.Diagnostics.Stopwatch.Frequency / (double)DisplayFpsLimit * 0.9) return;
+            _lastDrawTicks = ticks;
+        }
         var frame = Interlocked.Exchange(ref _pending, null);
         if (frame is null) return;
         if (_bitmap is null || _bitmap.PixelWidth != frame.Width || _bitmap.PixelHeight != frame.Height)
@@ -477,10 +532,13 @@ public partial class PlayerWindow : Window
 
     private void ShowState(ConnectionState state, string message)
     {
+        // (1.5.0) O host encerrou ou está trocando de modo: o player espera e entra sozinho na transmissão nova.
+        var following = !_demo && state == ConnectionState.Reconnecting && Session.WaitingForHost;
         var (title, glyph, background, foreground, busy) = state switch
         {
             ConnectionState.Connecting => ("Conectando…", "", "AccentSoft", "AccentText", true),
             ConnectionState.WaitingApproval => ("Esperando aprovação", "", "VioletSoft", "Violet", true),
+            ConnectionState.Reconnecting when following => ("Esperando a próxima transmissão", "", "VioletSoft", "Violet", true),
             ConnectionState.Reconnecting => ("Reconectando…", "", "AmberSoft", "Amber", true),
             ConnectionState.Error => ("Não deu para assistir", "", "DangerSoft", "Danger", false),
             ConnectionState.Closed => ("A transmissão terminou", "", "SurfaceRaised", "TextMuted", false),
@@ -494,7 +552,7 @@ public partial class PlayerWindow : Window
         StateIcon.SetResourceReference(ForegroundProperty, foreground);
         StateProgress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         StateProgress.IsIndeterminate = busy;
-        StateButtons.Visibility = state is ConnectionState.Error or ConnectionState.Closed ? Visibility.Visible : Visibility.Collapsed;
+        StateButtons.Visibility = state is ConnectionState.Error or ConnectionState.Closed || following ? Visibility.Visible : Visibility.Collapsed;
         StateOverlay.Visibility = state == ConnectionState.Connected ? Visibility.Collapsed : Visibility.Visible;
         UpdateLayers();
         if (state == ConnectionState.Connected) _hideControls.Start();
@@ -552,7 +610,8 @@ public partial class PlayerWindow : Window
 
     private void Volume_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        Session.Volume = (float)e.NewValue;
+        if (_gridSilent && IsLoaded) AudioFocusRequested?.Invoke(this);
+        Session.Volume = _gridSilent ? 0f : (float)e.NewValue;
         MuteButton.Content = e.NewValue <= 0.001 ? "" : e.NewValue < 0.34 ? "" : e.NewValue < 0.67 ? "" : "";
         AppServices.Settings.Current.Volume = e.NewValue;
         if ((e.OldValue <= 0.001) != (e.NewValue <= 0.001)) UpdateSystemMedia();
@@ -562,6 +621,11 @@ public partial class PlayerWindow : Window
 
     private void ToggleMute()
     {
+        if (_gridSilent)
+        {
+            AudioFocusRequested?.Invoke(this);
+            return;
+        }
         if (VolumeSlider.Value > 0.001)
         {
             _volumeBeforeMute = VolumeSlider.Value;

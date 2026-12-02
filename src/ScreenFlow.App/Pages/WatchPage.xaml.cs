@@ -42,10 +42,13 @@ public partial class WatchPage : UserControl, IShellPage
     private readonly DispatcherTimer _refresh = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly ObservableCollection<SessionCard> _sessions = [];
     private DiscoveryListener? _discovery;
-    private PlayerWindow? _player;
+    /// <summary>Quantas transmissões podem ficar abertas juntas, em grade (cada uma tem seu decoder e sua conexão).</summary>
+    public const int MaxGrid = 6;
+
+    /// <summary>(1.5.0) As transmissões abertas ao mesmo tempo. A última é a que toca o som (<see cref="_active"/>).</summary>
+    private readonly List<Watched> _watched = [];
+    private Watched? _active;
     private UniformGrid? _sessionGrid;
-    private string? _currentHost;
-    private string? _currentKey;
     private bool _connecting;
     private bool _pulsing;
 
@@ -63,24 +66,26 @@ public partial class WatchPage : UserControl, IShellPage
         SizeChanged += (_, _) => UpdateColumns();
         Telemetry.Updated += () =>
         {
-            if (_player is not null && IsLoaded) UpdateNowCard();
+            if (_active is not null && IsLoaded) UpdateNowCard();
         };
     }
 
     /// <summary>Tem um player aberto (conectando, assistindo ou tentando reconectar).</summary>
-    public bool IsWatching => _player is not null;
+    public bool IsWatching => _watched.Count > 0;
 
     /// <summary>Quem e o que você está assistindo, para a dica do ícone da bandeja. Vazio sem player.</summary>
     public string WatchingSummary
     {
         get
         {
-            if (_player is null) return string.Empty;
-            var session = _player.Session;
-            var name = session.HostName.Length > 0 ? session.HostName : _currentHost ?? string.Empty;
+            if (_active is null) return string.Empty;
+            if (_watched.Count > 1) return $"{_watched.Count} transmissões em grade";
+            var player = _active.Player;
+            var session = player.Session;
+            var name = session.HostName.Length > 0 ? session.HostName : _active.Request.Label;
             if (session.State != ConnectionState.Connected) return $"Conectando em {name}";
             var config = session.Config;
-            var mode = config?.Mode ?? _player.ExpectedMode ?? StreamMode.Screen;
+            var mode = config?.Mode ?? player.ExpectedMode ?? StreamMode.Screen;
             return $"{name}: {StreamModes.Summary(mode, config?.AudioEnabled ?? true, config?.CameraOverlay ?? false)}";
         }
     }
@@ -138,7 +143,7 @@ public partial class WatchPage : UserControl, IShellPage
                 while (index < _sessions.Count && string.Compare(_sessions[index].Name, announcement.HostName, StringComparison.CurrentCultureIgnoreCase) < 0) index++;
                 _sessions.Insert(index, card);
             }
-            card.Update(announcement, _player is not null && _currentKey == RequestFor(announcement).Key);
+            card.Update(announcement, _watched.Any(w => w.Request.Key == RequestFor(announcement).Key));
         }
 
         var any = _sessions.Count > 0;
@@ -230,16 +235,15 @@ public partial class WatchPage : UserControl, IShellPage
     {
         var host = request.Host;
         var expectedMode = request.Mode;
-        if (_player is not null)
+        if (_watched.FirstOrDefault(w => w.Request.Key == request.Key) is { } already)
         {
-            if (_currentKey == request.Key)
-            {
-                _player.BringToFront();
-                return;
-            }
-            if (!ConfirmDialog.Ask(Window.GetWindow(this), "Trocar de transmissão?", $"Você está assistindo {_currentHost}. Sair e entrar em {request.Label}?", "Trocar"))
-                return;
-            await _player.ShutdownAsync();
+            already.Player.BringToFront();
+            return;
+        }
+        if (_watched.Count >= MaxGrid)
+        {
+            ShowState($"Você já está assistindo {MaxGrid} transmissões ao mesmo tempo. Feche uma para abrir outra.", "Warning", canCancel: true);
+            return;
         }
         if (_connecting) return;
         _connecting = true;
@@ -267,6 +271,8 @@ public partial class WatchPage : UserControl, IShellPage
                 _shell.Toast(missing, ToastKind.Warning);
             }
 
+            // A grade nunca baixa a qualidade pedida ao host: o host usa o menor pedido de todos, então isso pioraria a
+            // transmissão de quem mais assiste. O custo da grade é reduzido só aqui (veja ApplyGridDisplayLimit).
             var options = new ViewerOptions(host, request.Port, Settings.DeviceName, request.ServerPassword, (float)Settings.Volume, decoders,
                 Math.Max(1280, hardware.MonitorWidth), Math.Max(720, hardware.MonitorHeight), Math.Max(60, hardware.MonitorRefreshHz),
                 StreamId: request.StreamId, ViaServer: request.ViaServer);
@@ -275,17 +281,19 @@ public partial class WatchPage : UserControl, IShellPage
             session.PinProvider = request.ViaServer
                 ? wrong => Dispatcher.InvokeAsync(() => AskServerPassword(player, wrong)).Task
                 : wrong => Dispatcher.InvokeAsync(() => PinDialog.Ask(player.IsVisible ? player : Window.GetWindow(this), host, wrong)).Task;
-            session.StateChanged += (state, message) => Dispatcher.BeginInvoke(() => OnStateChanged(player, state, message));
+            var watched = new Watched(player, request);
+            session.StateChanged += (state, message) => Dispatcher.BeginInvoke(() => OnStateChanged(watched, state, message));
             session.StatisticsUpdated += stats => Dispatcher.BeginInvoke(() =>
             {
-                if (_player == player) Telemetry.Record(stats, session.HostName.Length > 0 ? session.HostName : host);
+                if (_active == watched) Telemetry.Record(stats, session.HostName.Length > 0 ? session.HostName : host);
             });
-            player.Closed += (_, _) => OnPlayerClosed(player);
+            player.AudioFocusRequested += _ => SetActive(watched);
+            player.Closed += (_, _) => OnPlayerClosed(watched);
 
-            _player = player;
-            _currentHost = request.Label;
-            _currentKey = request.Key;
+            _watched.Add(watched);
+            SetActive(watched);
             player.Show();
+            if (_watched.Count > 1) ArrangeGrid();
             session.Start();
             UpdateNowCard();
             RefreshSessions();
@@ -303,9 +311,17 @@ public partial class WatchPage : UserControl, IShellPage
         }
     }
 
-    private void OnStateChanged(PlayerWindow player, ConnectionState state, string message)
+    private void OnStateChanged(Watched watched, ConnectionState state, string message)
     {
-        if (_player != player) return;
+        if (!_watched.Contains(watched)) return;
+        if (_active != watched)
+        {
+            // Uma transmissão sem som da grade caiu ou deu erro: avisa aqui, dizendo qual foi.
+            var label = watched.Request.Label;
+            if (state == ConnectionState.Error) ShowState($"{label}: {message}", "Danger", canCancel: false);
+            else if (state == ConnectionState.Reconnecting) ShowState($"{label}: {message}", "Warning", canCancel: false);
+            return;
+        }
         switch (state)
         {
             case ConnectionState.Connected:
@@ -337,12 +353,22 @@ public partial class WatchPage : UserControl, IShellPage
         return password;
     }
 
-    private void OnPlayerClosed(PlayerWindow player)
+    private void OnPlayerClosed(Watched watched)
     {
-        if (_player != player) return;
-        _player = null;
-        _currentHost = null;
-        _currentKey = null;
+        if (!_watched.Remove(watched)) return;
+        if (_watched.Count > 0)
+        {
+            // Sobraram outras: o som vai para a última e as que restam se reacomodam na grade.
+            if (_active == watched) SetActive(_watched[^1]);
+            else SetActive(_active ?? _watched[^1]);
+            if (_watched.Count > 1) ArrangeGrid();
+            else ApplyGridDisplayLimit();
+            UpdateNowCard();
+            RefreshSessions();
+            _shell.NotifyLiveStateChanged();
+            return;
+        }
+        _active = null;
         Telemetry.EndViewer();
         StatePanel.Visibility = Visibility.Collapsed;
         UpdateNowCard();
@@ -351,25 +377,76 @@ public partial class WatchPage : UserControl, IShellPage
         _shell.ShowAfterSessionEnded(this);
     }
 
+    /// <summary>
+    /// Dá o som a uma transmissão (só uma toca por vez) e o resumo da tela passa a ser dela. Com uma só aberta ela sempre toca.
+    /// </summary>
+    private void SetActive(Watched watched)
+    {
+        if (!_watched.Contains(watched)) return;
+        var changed = _active != watched;
+        _active = watched;
+        foreach (var other in _watched) other.Player.SetGridAudio(other == watched || _watched.Count == 1);
+        if (!changed) return;
+        Telemetry.EndViewer();
+        UpdateNowCard();
+        RefreshSessions();
+    }
+
+    /// <summary>
+    /// Organiza as transmissões abertas em grade, lado a lado, na área útil do monitor onde estão (o do ScreenFlow, se
+    /// as janelas ainda não tinham lugar). Cada uma recebe uma célula do mesmo tamanho.
+    /// </summary>
+    private void ArrangeGrid()
+    {
+        ApplyGridDisplayLimit();
+        var players = _watched.Select(w => w.Player).ToList();
+        if (players.Count == 0) return;
+        var anchor = Window.GetWindow(this);
+        var area = ScreenArea.WorkAreaOf(anchor);
+        var cells = GridLayout.Cells(players.Count, area.Width, area.Height);
+        for (var i = 0; i < players.Count; i++)
+        {
+            var cell = cells[i];
+            players[i].PlaceInGrid(new Rect(area.X + cell.X, area.Y + cell.Y, cell.Width, cell.Height));
+        }
+    }
+
+    /// <summary>
+    /// Com várias transmissões, cada player mostra no máximo o FPS que a grade comporta (60 até 4 telas, 30 com mais),
+    /// só na exibição local: nada é pedido ao host, que continua com a qualidade escolhida para todos os espectadores.
+    /// </summary>
+    private void ApplyGridDisplayLimit()
+    {
+        var fps = _watched.Count switch { <= 1 => 0, <= 4 => 60, _ => 30 };
+        foreach (var watched in _watched) watched.Player.DisplayFpsLimit = fps;
+    }
+
+    private void ArrangeGrid_Click(object sender, RoutedEventArgs e) => ArrangeGrid();
+
+    private async void LeaveAll_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var watched in _watched.ToList()) await watched.Player.ShutdownAsync();
+    }
+
     private void ShowState(string message, string brush, bool canCancel)
     {
         StatePanel.Visibility = Visibility.Visible;
         StateText.Text = message;
         StateDot.SetResourceReference(Shape.FillProperty, brush);
-        CancelButton.Visibility = canCancel && _player is not null ? Visibility.Visible : Visibility.Collapsed;
-        CancelButton.Content = _player?.Session.State == ConnectionState.Connected ? "Sair" : "Cancelar";
+        CancelButton.Visibility = canCancel && _active is not null ? Visibility.Visible : Visibility.Collapsed;
+        CancelButton.Content = _active?.Player.Session.State == ConnectionState.Connected ? "Sair" : "Cancelar";
     }
 
     private async void Cancel_Click(object sender, RoutedEventArgs e)
     {
-        if (_player is { } player) await player.ShutdownAsync();
+        if (_active is { } active) await active.Player.ShutdownAsync();
     }
 
-    private void OpenPlayer_Click(object sender, RoutedEventArgs e) => _player?.BringToFront();
+    private void OpenPlayer_Click(object sender, RoutedEventArgs e) => _active?.Player.BringToFront();
 
     public async Task ShutdownAsync()
     {
-        if (_player is { } player) await player.ShutdownAsync();
+        foreach (var watched in _watched.ToList()) await watched.Player.ShutdownAsync();
         await StopDiscoveryAsync();
     }
 
@@ -394,15 +471,18 @@ public partial class WatchPage : UserControl, IShellPage
 
     private void UpdateNowCard()
     {
-        var watching = _player is not null;
+        var watching = _active is not null;
         NowCard.Visibility = watching ? Visibility.Visible : Visibility.Collapsed;
         TipsCard.Visibility = watching ? Visibility.Collapsed : Visibility.Visible;
-        if (_player is null) return;
+        GridActions.Visibility = GridHint.Visibility = _watched.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        if (_active is null) return;
 
-        var session = _player.Session;
-        var mode = session.Config?.Mode ?? _player.ExpectedMode ?? StreamMode.Screen;
-        var name = session.HostName.Length > 0 ? session.HostName : _currentHost ?? string.Empty;
-        NowTitle.Text = name;
+        var player = _active.Player;
+        var currentHost = _active.Request.Label;
+        var session = player.Session;
+        var mode = session.Config?.Mode ?? player.ExpectedMode ?? StreamMode.Screen;
+        var name = session.HostName.Length > 0 ? session.HostName : currentHost;
+        NowTitle.Text = _watched.Count > 1 ? $"{name} (+{_watched.Count - 1} em grade)" : name;
         (NowGlyph.Text, NowTile.Style) = mode switch
         {
             StreamMode.Camera => ("", (Style)FindResource("IconTileCyan")),
@@ -414,13 +494,13 @@ public partial class WatchPage : UserControl, IShellPage
         var config = session.Config;
         NowDetail.Text = session.State switch
         {
-            ConnectionState.Connected when mode == StreamMode.AudioOnly => $"Festa de música · {_currentHost}",
-            ConnectionState.Connected when config is not null => $"{StreamModes.Label(mode, config.CameraOverlay)} · {config.Width} × {config.Height} · {Quality.CodecLabel(config.Codec)} · {_currentHost}",
-            ConnectionState.Connected => $"{StreamModes.Label(mode)} · {_currentHost}",
+            ConnectionState.Connected when mode == StreamMode.AudioOnly => $"Festa de música · {currentHost}",
+            ConnectionState.Connected when config is not null => $"{StreamModes.Label(mode, config.CameraOverlay)} · {config.Width} × {config.Height} · {Quality.CodecLabel(config.Codec)} · {currentHost}",
+            ConnectionState.Connected => $"{StreamModes.Label(mode)} · {currentHost}",
             ConnectionState.WaitingApproval => "Esperando o anfitrião aprovar a entrada…",
             ConnectionState.Reconnecting => "A conexão caiu, reconectando…",
             ConnectionState.Error => "Não foi possível conectar. Veja o aviso no player.",
-            _ => $"Conectando em {_currentHost}…",
+            _ => $"Conectando em {currentHost}…",
         };
 
         if (mode == StreamMode.AudioOnly)
@@ -438,6 +518,13 @@ public partial class WatchPage : UserControl, IShellPage
             NowStat2.Text = stats is null ? "—" : $"{stats.BitrateMbps:0.#}";
         }
         NowStat3.Text = stats is null ? "—" : $"{stats.RoundTripMs:0} ms";
+    }
+
+    /// <summary>Uma transmissão aberta: a janela do player e o pedido que a abriu.</summary>
+    private sealed class Watched(PlayerWindow player, WatchRequest request)
+    {
+        public PlayerWindow Player { get; } = player;
+        public WatchRequest Request { get; } = request;
     }
 
     /// <summary>Cartão de uma transmissão encontrada na rede (ou no servidor).</summary>

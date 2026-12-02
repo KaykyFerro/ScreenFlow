@@ -32,10 +32,11 @@ Com GPU e rede compatíveis, a transmissão pode chegar a **4K (3840 × 2160) e 
 
 | Compartilhamento | Sala e comunicação | Infraestrutura |
 |---|---|---|
-| Tela, janela ou câmera | Chat de texto com imagens | Conexão direta ou via VPN |
-| Áudio do PC ou de um app | Voz com canais | Servidor próprio opcional |
-| Festa de música sem vídeo | Perfil, volume individual e mudo | Windows e Linux no servidor |
-| Controles de mídia e qualidade | Histórico local de conversas | Atualização com SHA-256 |
+| Tela, janela ou câmera | Chat com imagens, arquivos e figurinhas | Conexão direta ou via VPN |
+| Áudio do PC ou de um app | Voz com canais e mensagens de voz | Servidor próprio opcional |
+| Festa de música sem vídeo | Servidores por rede do Radmin | Windows e Linux no servidor |
+| Controles de mídia e qualidade | Conversas privadas cifradas | Atualização com SHA-256 |
+| Troca entre tela, câmera e festa ao vivo | Mixer com 3 volumes | Senhas guardadas com DPAPI |
 
 ## Recursos
 
@@ -47,15 +48,22 @@ Com GPU e rede compatíveis, a transmissão pode chegar a **4K (3840 × 2160) e 
 - **Festa de música:** transmite somente o áudio do PC ou de um aplicativo, sem vídeo, com Opus estéreo de até 320 kbps.
 - **Qualidade ajustável ao vivo:** resolução, FPS e bitrate podem ser alterados sem encerrar a transmissão. Também existe a opção de qualidade fixa.
 - **Controles para quem assiste:** quando o host permite, o viewer pode trocar a qualidade, controlar a reprodução de mídia e pedir para excluir aplicativos do áudio transmitido.
+- **Várias transmissões em grade:** assista até 6 transmissões ao mesmo tempo, lado a lado, com o som de uma por vez.
+- **Trocar sem derrubar ninguém:** quem transmite troca entre tela, câmera e festa de música, e quem assiste segue sozinho para a transmissão nova, direto ou pelo servidor.
 - **Vários viewers:** o host codifica o vídeo uma vez e envia uma cópia para cada pessoa. O aplicativo mede a rede e pode reduzir bitrate, FPS e resolução para se adaptar ao upload disponível.
 
 ### Sala de rede
 
 - Canais de texto e voz, incluindo canais criados pelos participantes.
+- **Servidores por rede do Radmin:** quem digita o nome e a senha da mesma rede do Radmin cai no mesmo servidor, com canais, voz e conversa próprios. Também dá para entrar por convite.
+- **Conversas privadas** entre duas pessoas, cifradas com uma chave só das duas.
 - Chat com imagens anexadas, coladas com Ctrl+V ou arrastadas para a conversa.
+- **Arquivos** de até 4 GB, direto do PC de quem mandou, com pausar, continuar e conferência por SHA-256.
+- **Mensagens de voz** gravadas no chat, com player em 1×, 1,5× e 2×.
+- **Figurinhas** paradas, animadas e com som, com criador, favoritas e pacotes para exportar e importar.
 - Perfis com nome e foto.
 - Volume individual de cada participante, de 0% a 200%, e opção de silenciar somente para você.
-- Controles de microfone e áudio da sala.
+- Voz com ganho automático, compressor e limitador, e um **mixer** com volumes separados para a voz, as transmissões e os sons do app, sem mexer no volume do Windows.
 - Histórico de conversas em arquivos locais, inclusive em uma pasta sincronizada pelo Google Drive para computador.
 
 ### Servidor ScreenFlow
@@ -89,7 +97,7 @@ Na rota direta, os computadores precisam estar na mesma rede lógica. Com o serv
 
 ## Downloads
 
-<sub>Versão estável atual: **v1.4.1**. Os links abaixo usam a release mais recente do GitHub.</sub>
+<sub>Versão estável atual: **v1.5.0**. Os links abaixo usam a release mais recente do GitHub.</sub>
 
 | Pacote | Plataforma | Download |
 |---|---|---|
@@ -175,7 +183,8 @@ O aplicativo reserva uma parte do upload medido e ajusta bitrate, FPS e resoluç
 |---:|---|---|
 | 47800 | UDP | Vídeo, áudio, FEC e teste de banda |
 | 47801 | TCP | Handshake, controle, NACK e estatísticas |
-| 47802 | UDP | Descoberta, presença, chat e voz da sala |
+| 47802 | UDP | Descoberta, presença, chat e voz da sala e dos servidores por rede |
+| 47803 | TCP | Arquivos do chat, direto entre os PCs (desde a 1.5.0) |
 | 47810 | TCP | Controle do servidor ScreenFlow |
 | 47811 | UDP | Mídia encaminhada pelo servidor |
 | 47812 | UDP | Sala, presença, chat, voz e canais no servidor |
@@ -187,8 +196,12 @@ As portas padrão são configuradas pelo instalador. Caso sejam alteradas, os do
 - Cada conexão de mídia usa troca de chaves **ECDH P-256** e criptografia **AES-GCM** dos pacotes.
 - O PIN é opcional. A prova do PIN deriva do segredo da conexão; o aplicativo também limita tentativas incorretas por endereço IP.
 - O host pode exigir aprovação individual antes de permitir que alguém assista.
-- A voz e o chat da sala de rede **não são criptografados pelo próprio ScreenFlow** fora da sala privada. Em redes Radmin VPN ou Tailscale, eles contam com a proteção do túnel. Em uma LAN comum, use somente uma rede confiável.
-- O histórico de chat salvo em pasta fica em texto simples. Escolha um local adequado para as conversas e imagens.
+- Nos **servidores por rede**, tudo vai lacrado com AES-256-GCM, com a chave que sai do nome e da senha da rede do Radmin (ou do convite). Quem sabe esse nome e essa senha consegue entrar, então trate-os como a senha do servidor.
+- As **conversas privadas** usam uma chave só das duas pessoas (ECDH P-256 e AES-GCM). A chave pública de cada pessoa é fixada na primeira conversa; se mudar, a conversa fica bloqueada até você aceitar, e um código de segurança permite conferir com a outra pessoa.
+- Os **arquivos do chat** vão cifrados, direto de PC para PC. O arquivo recebido é conferido por SHA-256, ganha a marca de "veio da internet" e nunca abre sozinho.
+- A voz e o chat da **sala da rede** (fora da sala privada e dos servidores por rede) **não são criptografados pelo próprio ScreenFlow**. Em redes Radmin VPN ou Tailscale, eles contam com a proteção do túnel. Em uma LAN comum, use somente uma rede confiável.
+- Senhas, PIN e convites ficam cifrados nas configurações com a proteção da conta do Windows (DPAPI). O histórico dos servidores e das conversas privadas fica cifrado neste PC.
+- O chat guardado em pasta (Google Drive ou outra) fica em texto simples. Escolha um local adequado para as conversas e imagens.
 - O servidor independente processa a mídia que encaminha e deve ser tratado como infraestrutura confiável.
 - Downloads de atualizações do aplicativo são realizados por HTTPS a partir do GitHub e verificados por SHA-256 antes da instalação.
 
@@ -280,6 +293,7 @@ Para publicar uma versão, crie uma tag no formato **vX.Y.Z** na branch principa
 - [Desenvolvimento e compilação](./docs/DEVELOPMENT.md)
 - [Decisões técnicas](./docs/TECHNICAL_DECISIONS.md)
 - [Solução de problemas](./docs/TROUBLESHOOTING.md)
+- [Notas da versão 1.5.0](./docs/NOTAS-1.5.0.md)
 
 ## Licença do projeto
 

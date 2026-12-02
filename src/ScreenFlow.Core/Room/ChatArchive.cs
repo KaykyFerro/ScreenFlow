@@ -24,6 +24,12 @@ public sealed class ChatArchive : IDisposable
     public const string FolderName = "ScreenFlow Chat";
     public const string ImagesFolder = "imagens";
     public const string HistoryFolder = "historico";
+    /// <summary>(1.5.0) As mensagens de voz (o contêiner do ScreenFlow: Opus de 20 ms, abre no ScreenFlow).</summary>
+    public const string VoicesFolder = "mensagens de voz";
+    public const string VoiceExtension = ".sfvoz";
+    /// <summary>(1.5.0) As figurinhas (o contêiner do ScreenFlow, abre no ScreenFlow).</summary>
+    public const string StickersFolder = "figurinhas";
+    public const string StickerExtension = ".sfst";
 
     private static readonly JsonSerializerOptions Json = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
     private static readonly CultureInfo Brazil = CultureInfo.GetCultureInfo("pt-BR");
@@ -117,6 +123,21 @@ public sealed class ChatArchive : IDisposable
                 if (message.Caption.Length > 0) line.Append(' ');
                 line.Append("[imagem: ../").Append(ImagesFolder).Append('/').Append(ImageFileName(picture.Id, image)).Append(']');
             }
+            if (message.File is { } attachedFile)
+            {
+                line.Append(' ').Append("[arquivo: ").Append(attachedFile.Name).Append(" · ").Append(attachedFile.SizeText).Append(']');
+            }
+            if (message.Voice is { Key: null } note)
+            {
+                if (message.Caption.Length > 0) line.Append(' ');
+                line.Append("[mensagem de voz, ").Append(note.DurationText).Append(": ../").Append(VoicesFolder).Append('/').Append(note.Id).Append(VoiceExtension).Append(']');
+            }
+            if (message.Sticker is { Key: null } sticker)
+            {
+                if (message.Caption.Length > 0) line.Append(' ');
+                line.Append("[figurinha").Append(sticker.Name.Length > 0 ? " " + sticker.Name : string.Empty).Append(": ../").Append(StickersFolder).Append('/')
+                    .Append(sticker.Id).Append(StickerExtension).Append(']');
+            }
             line.AppendLine();
             var day = Path.Combine(Folder, channel, $"{local:yyyy-MM-dd}.txt");
             Directory.CreateDirectory(Path.GetDirectoryName(day)!);
@@ -128,6 +149,37 @@ public sealed class ChatArchive : IDisposable
             File.AppendAllText(history, JsonSerializer.Serialize(Entry.From(message), Json) + "\n", Encoding.UTF8);
             if (image is not null && message.Image is { } attached) WriteImage(attached.Id, image);
         });
+    }
+
+    /// <summary>(1.5.0) O arquivo de uma mensagem de voz chegou: grava na pasta das mensagens de voz.</summary>
+    public void AddVoice(string id, byte[] data) => AddMedia(VoicesFolder, VoiceExtension, id, data);
+
+    /// <summary>Uma mensagem de voz guardada na pasta (como <see cref="ReadImage"/>). Chame fora da thread da interface.</summary>
+    public byte[]? ReadVoice(string id) => ReadMedia(VoicesFolder, VoiceExtension, id);
+
+    /// <summary>(1.5.0) O arquivo de uma figurinha chegou: grava na pasta das figurinhas.</summary>
+    public void AddSticker(string id, byte[] data) => AddMedia(StickersFolder, StickerExtension, id, data);
+
+    /// <summary>Uma figurinha guardada na pasta (como <see cref="ReadImage"/>). Chame fora da thread da interface.</summary>
+    public byte[]? ReadSticker(string id) => ReadMedia(StickersFolder, StickerExtension, id);
+
+    private void AddMedia(string folder, string extension, string id, byte[] data)
+    {
+        if (!RoomBlob.IsValidId(id) || RoomBlob.IdOf(data) != id) return;
+        Enqueue(() => WriteFile(Path.Combine(Folder, folder, id + extension), data));
+    }
+
+    private byte[]? ReadMedia(string folder, string extension, string id)
+    {
+        if (!RoomBlob.IsValidId(id)) return null;
+        try
+        {
+            var file = new FileInfo(Path.Combine(Folder, folder, id + extension));
+            if (!file.Exists || file.Length is 0 or > RoomBlob.MaxImageBytes) return null;
+            var data = File.ReadAllBytes(file.FullName);
+            return RoomBlob.IdOf(data) == id ? data : null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { return null; }
     }
 
     /// <summary>A imagem de uma mensagem chegou depois dela: grava na pasta das imagens.</summary>
@@ -206,9 +258,10 @@ public sealed class ChatArchive : IDisposable
         }
     }
 
-    private void WriteImage(string id, byte[] data)
+    private void WriteImage(string id, byte[] data) => WriteFile(Path.Combine(Folder, ImagesFolder, ImageFileName(id, data)), data);
+
+    private static void WriteFile(string path, byte[] data)
     {
-        var path = Path.Combine(Folder, ImagesFolder, ImageFileName(id, data));
         if (File.Exists(path)) return;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temp = path + ".tmp";
@@ -246,11 +299,16 @@ public sealed class ChatArchive : IDisposable
         [property: JsonPropertyName("img")] string? ImageId = null,
         [property: JsonPropertyName("s")] int ImageSize = 0,
         [property: JsonPropertyName("w")] int ImageWidth = 0,
-        [property: JsonPropertyName("h")] int ImageHeight = 0)
+        [property: JsonPropertyName("h")] int ImageHeight = 0,
+        [property: JsonPropertyName("f")] ChatFile? File = null,
+        [property: JsonPropertyName("v")] ChatVoice? Voice = null,
+        [property: JsonPropertyName("st")] ChatSticker? Sticker = null)
     {
         public static Entry From(RoomChatMessage message) => new(message.AuthorId, message.AuthorName, message.MessageId,
             message.Time.ToUnixTimeMilliseconds(), message.Text, message.InDefaultChannel ? null : message.ChannelName,
-            message.Image?.Id, message.Image?.Size ?? 0, message.Image?.Width ?? 0, message.Image?.Height ?? 0);
+            message.Image?.Id, message.Image?.Size ?? 0, message.Image?.Width ?? 0, message.Image?.Height ?? 0,
+            message.File is { IsValid: true } file ? file : null, message.Voice is { IsValid: true, Key: null } voice ? voice : null,
+            message.Sticker is { IsValid: true, Key: null } sticker ? sticker : null);
 
         public RoomChatMessage? ToMessage()
         {
@@ -265,7 +323,8 @@ public sealed class ChatArchive : IDisposable
             ChatImage? image = RoomBlob.IsValidId(ImageId) && ImageSize > 0 && ImageWidth > 0 && ImageHeight > 0
                 ? new ChatImage(ImageId!, ImageSize, ImageWidth, ImageHeight)
                 : null;
-            return new RoomChatMessage(Author, name, Id, time, text, Image: image, Channel: channel);
+            return new RoomChatMessage(Author, name, Id, time, text, Image: image, Channel: channel, File: File is { IsValid: true } file ? file : null,
+                Voice: Voice is { IsValid: true, Key: null } voice ? voice : null, Sticker: Sticker is { IsValid: true, Key: null } sticker ? sticker : null);
         }
     }
 }
