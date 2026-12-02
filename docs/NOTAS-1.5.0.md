@@ -95,4 +95,16 @@ Este texto serve de nota do release. O que foi conferido no CI e o que ainda pre
 
 ## O que foi testado
 
-<!-- Preenchido na revisão final, com os números do CI deste release. -->
+No CI do Windows (Windows Server 2025, placa de som virtual, sem placa de vídeo) e do Linux, no último commit do PR:
+
+- 719 testes automatizados passando: 693 do núcleo (no Windows e no Linux) e 26 só do Windows (mixer, limitador e
+  reprodução dos sons do app).
+- Autoteste do app publicado, entre duas salas no mesmo PC: festa de música e controles de quem assiste, troca de modo
+  com alguém assistindo, sala da rede (chat, fotos, imagens, voz, canais e sala privada), festa e mensagem privada pelo
+  servidor ScreenFlow, dois servidores por rede na mesma porta, mensagem de voz, figurinhas (GIF e WebP), som do PC por
+  app e corte da captura na GPU.
+- Capturas de todas as telas, inclusive as novas, e o instalador gerado.
+- O programa do servidor instalado de verdade como serviço do systemd num Linux.
+
+**Ainda não foi testado em PCs reais**: tudo o que depende de duas máquinas, de microfones e placas de som de verdade e
+de GPUs. A lista completa está em [ROADMAP.md](ROADMAP.md), em "Ainda não testado".
