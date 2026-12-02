@@ -264,15 +264,19 @@ public sealed class VoiceEngine : IDisposable
             lock (_gate)
             {
                 if (_disposed) return;
-                if (_last is { } last)
+                switch (AudioSequence.Classify(_last, sequence, !previous.IsEmpty))
                 {
-                    var gap = sequence - last;
-                    if (gap == 0 || gap > int.MaxValue) return; // repetido ou fora de ordem
-                    if (gap == 2 && !previous.IsEmpty)
-                    {
+                    case AudioFrameAction.Drop:
+                        return; // repetido ou fora de ordem
+                    case AudioFrameAction.RecoverPrevious:
                         Play(previous);
                         FramesRecovered++;
-                    }
+                        break;
+                    case AudioFrameAction.Restart:
+                        // A pessoa saiu e voltou (ou reabriu o app) sem este PC ver: decoder novo, do zero.
+                        Log.Debug("Voz: a contagem de uma pessoa recomeçou; voltando a tocar a voz dela.");
+                        _decoder.Reset();
+                        break;
                 }
                 _last = sequence;
                 Play(current);

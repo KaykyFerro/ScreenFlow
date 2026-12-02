@@ -977,21 +977,37 @@ public sealed unsafe class AudioPlayer : IDisposable
         lock (_gate) Decode(data);
     }
 
+    /// <summary>
+    /// Uma conexão nova com o host (reconectou, ou seguiu o host para outra transmissão): a numeração dos pacotes da festa
+    /// recomeça, e o som que sobrou da conexão anterior não deve tocar por cima da nova.
+    /// </summary>
+    public void NewStream()
+    {
+        lock (_gate)
+        {
+            _lastSequence = null;
+            if (_decoder is not null) ffmpeg.avcodec_flush_buffers(_decoder);
+        }
+    }
+
     /// <summary>Pacote da festa de música: quadro atual + anterior. Recupera um quadro perdido quando dá.</summary>
     public void PlayPair(uint sequence, ReadOnlySpan<byte> payload)
     {
         if (!AudioPair.TryUnpack(payload, out var current, out var previous)) return;
         lock (_gate)
         {
-            if (_lastSequence is { } last)
+            switch (AudioSequence.Classify(_lastSequence, sequence, !previous.IsEmpty))
             {
-                var gap = sequence - last;
-                if (gap == 0 || gap > int.MaxValue) return; // repetido ou atrasado
-                if (gap == 2 && !previous.IsEmpty)
-                {
+                case AudioFrameAction.Drop:
+                    return; // repetido ou atrasado
+                case AudioFrameAction.RecoverPrevious:
                     Decode(previous);
                     PacketsRecovered++;
-                }
+                    break;
+                case AudioFrameAction.Restart:
+                    // O host começou outra transmissão (a contagem recomeçou): toca a nova em vez de esperar a antiga.
+                    if (_decoder is not null) ffmpeg.avcodec_flush_buffers(_decoder);
+                    break;
             }
             _lastSequence = sequence;
             Decode(current);

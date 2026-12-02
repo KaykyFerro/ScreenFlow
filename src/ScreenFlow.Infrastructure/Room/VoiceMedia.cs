@@ -497,6 +497,12 @@ internal sealed unsafe class VoiceDecoder : IDisposable
         _frame = ffmpeg.av_frame_alloc();
     }
 
+    /// <summary>Esquece o estado do Opus (a voz recomeçou do zero do outro lado).</summary>
+    public void Reset()
+    {
+        if (_context is not null) ffmpeg.avcodec_flush_buffers(_context);
+    }
+
     /// <summary>Decodifica um quadro e devolve as amostras estéreo (válidas até a próxima chamada; podem ser ajustadas no lugar).</summary>
     public Span<float> Decode(ReadOnlySpan<byte> data)
     {

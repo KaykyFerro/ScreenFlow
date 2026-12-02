@@ -193,149 +193,48 @@ public sealed class AppSoundPlayer : IDisposable
 
 /// <summary>
 /// (1.5.0) Um trecho de áudio tocando nos sons do app (mensagem de voz, figurinha com som): pausar, continuar, pular
-/// para um ponto, mudar a velocidade (mantendo o tom da voz, <see cref="TimeStretcher"/>) e parar. Seguro para chamar
-/// de qualquer thread; <see cref="Ended"/> é chamado na thread do áudio.
+/// para um ponto, mudar a velocidade (mantendo o tom da voz) e parar. A leitura em si é do <see cref="ClipReader"/>.
+/// Seguro para chamar de qualquer thread; <see cref="Ended"/> é chamado na thread do áudio, na mesma leitura em que o
+/// trecho acaba (o mixer tira o trecho do mix nessa leitura e não lê mais).
 /// </summary>
 public sealed class ClipPlayback : ISampleProvider
 {
-    private const int Channels = AudioProfile.Channels;
-
-    private readonly object _gate = new();
-    private readonly float[] _source;
-    private readonly int _sourceChannels;
-    private readonly TimeStretcher _stretcher;
-    private float[] _scratch = [];
-    private int _position; // em quadros (amostra por canal)
-    private double _speed;
-    private bool _paused;
-    private bool _stopped;
-    private bool _endedRaised;
-    private float _fade = 1f;
+    private readonly ClipReader _reader;
 
     internal ClipPlayback(float[] samples, int channels, double speed, TimeSpan start)
-    {
-        if (channels is not (1 or Channels)) throw new ArgumentOutOfRangeException(nameof(channels));
-        _source = samples;
-        _sourceChannels = channels;
-        _stretcher = new TimeStretcher(AudioProfile.SampleRate, channels);
-        _speed = TimeStretcher.CleanSpeed(speed);
-        _position = Math.Clamp((int)(start.TotalSeconds * AudioProfile.SampleRate), 0, Frames);
-    }
+        => _reader = new ClipReader(samples, channels, AudioProfile.SampleRate, speed, start);
 
-    private int Frames => _source.Length / _sourceChannels;
+    public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(AudioProfile.SampleRate, ClipReader.Channels);
 
-    public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(AudioProfile.SampleRate, Channels);
-
-    public TimeSpan Duration => TimeSpan.FromSeconds(Frames / (double)AudioProfile.SampleRate);
-
-    public TimeSpan Position
-    {
-        get { lock (_gate) return TimeSpan.FromSeconds(_position / (double)AudioProfile.SampleRate); }
-    }
+    public TimeSpan Duration => _reader.Duration;
+    public TimeSpan Position => _reader.Position;
 
     public bool Paused
     {
-        get { lock (_gate) return _paused; }
-        set { lock (_gate) _paused = value; }
+        get => _reader.Paused;
+        set => _reader.Paused = value;
     }
 
-    public bool IsFinished
-    {
-        get { lock (_gate) return _stopped || _position >= Frames; }
-    }
+    public bool IsFinished => _reader.IsFinished;
 
     /// <summary>Velocidade (0,5 a 2), sem mudar o tom.</summary>
     public double Speed
     {
-        get { lock (_gate) return _speed; }
-        set
-        {
-            lock (_gate)
-            {
-                _speed = TimeStretcher.CleanSpeed(value);
-                _stretcher.Reset();
-                _fade = 0f;
-            }
-        }
+        get => _reader.Speed;
+        set => _reader.Speed = value;
     }
 
     /// <summary>Terminou (chegou ao fim ou foi parado). Chamado uma vez.</summary>
     public event Action<ClipPlayback>? Ended;
 
-    public void Seek(TimeSpan position)
-    {
-        lock (_gate)
-        {
-            _position = Math.Clamp((int)(position.TotalSeconds * AudioProfile.SampleRate), 0, Frames);
-            _stretcher.Reset();
-            _fade = 0f; // volta em rampa no ponto novo (sem estalo)
-        }
-    }
+    public void Seek(TimeSpan position) => _reader.Seek(position);
 
-    public void Stop()
-    {
-        lock (_gate) _stopped = true;
-    }
+    public void Stop() => _reader.Stop();
 
     public int Read(float[] buffer, int offset, int count)
     {
-        bool ended;
-        int produced;
-        lock (_gate)
-        {
-            if (_stopped || _position >= Frames)
-            {
-                produced = 0;
-            }
-            else if (_paused)
-            {
-                Array.Clear(buffer, offset, count);
-                return count; // pausado: silêncio, mas continua no mix
-            }
-            else
-            {
-                var output = buffer.AsSpan(offset, count - count % Channels);
-                var written = _sourceChannels == Channels ? ReadStereo(output) : ReadMono(output);
-                // Rampa curta depois de um pulo ou de mudar a velocidade.
-                for (var f = 0; f < written && _fade < 1f; f++)
-                {
-                    _fade = Math.Min(1f, _fade + 1f / 240);
-                    for (var c = 0; c < Channels; c++) output[f * Channels + c] *= _fade;
-                }
-                produced = written * Channels;
-            }
-            ended = produced == 0 && !_endedRaised;
-            if (ended) _endedRaised = true;
-        }
+        var produced = _reader.Read(buffer.AsSpan(offset, count), out var ended);
         if (ended) Ended?.Invoke(this);
         return produced;
-    }
-
-    private int ReadStereo(Span<float> output)
-    {
-        if (Math.Abs(_speed - 1) >= 0.001) return _stretcher.Process(_source, ref _position, output, _speed);
-        var floats = Math.Min(output.Length, (Frames - _position) * Channels);
-        _source.AsSpan(_position * Channels, floats).CopyTo(output);
-        var written = floats / Channels;
-        _position += written;
-        return written;
-    }
-
-    /// <summary>Mono (a mensagem de voz): lê um lado só e copia para os dois.</summary>
-    private int ReadMono(Span<float> output)
-    {
-        var frames = output.Length / Channels;
-        if (_scratch.Length < frames) _scratch = new float[frames];
-        var mono = _scratch.AsSpan(0, frames);
-        int written;
-        if (Math.Abs(_speed - 1) >= 0.001) written = _stretcher.Process(_source, ref _position, mono, _speed);
-        else
-        {
-            written = Math.Min(frames, Frames - _position);
-            _source.AsSpan(_position, written).CopyTo(mono);
-            _position += written;
-        }
-        for (var f = 0; f < written; f++) output[f * Channels] = output[f * Channels + 1] = mono[f];
-        return written;
     }
 }
