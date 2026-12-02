@@ -64,6 +64,9 @@ Este texto serve de nota do release. O que foi conferido no CI e o que ainda pre
 
 ### Transmissão e janela
 
+- **Várias transmissões em grade**: assista até 6 transmissões ao mesmo tempo. Cada uma abre no seu player, e
+  **Organizar em grade** põe todas lado a lado no monitor. Só uma toca o som por vez: a última em que você clicou ou
+  mexeu no volume.
 - Quem assiste segue sozinho a troca de quem transmite entre tela, câmera e festa de música (botão **Trocar**, ou parar
   e começar outra em até 3 minutos), direto ou pelo servidor. Quem volta não precisa pedir aprovação de novo.
 - Minimizar deixa o ScreenFlow na barra de tarefas. Só o X leva para a bandeja.

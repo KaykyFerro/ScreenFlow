@@ -57,6 +57,7 @@
 - [x] 1.5.0: voz mais alta: volume do microfone, ganho automático, compressor e limitador em quem fala; nivelador e limitador em quem ouve; buffer que não cresce a cada fim de frase e som sem estalos
 - [x] 1.5.0: mixer com 3 volumes independentes (Voz, Transmissões e Sons do aplicativo), sem mexer no volume do Windows
 - [x] 1.5.0: quem assiste segue sozinho a troca de quem transmite entre tela, câmera e festa (botão Trocar), direto ou pelo servidor; minimizar fica na barra de tarefas e só o X vai para a bandeja
+- [x] 1.5.0: várias transmissões ao mesmo tempo (até 6), organizadas em grade no monitor, com o som só na última que você clicou
 - [x] 1.5.0: senhas, PIN e convites cifrados nas configurações com o DPAPI do Windows
 - [x] Detecção do Radmin VPN, bind no IP 26.x, instalação pelo app
 - [x] Portas configuráveis (47800 UDP mídia, 47801 TCP controle, 47802 UDP descoberta e, na 1.5.0, 47803 TCP arquivos do chat) e regras do firewall com UAC
@@ -120,6 +121,7 @@
 - 1.5.0: mensagens de voz e o volume da voz com microfones reais (headsets, microfones de mesa e de notebook), com o mixer de ouvido.
 - 1.5.0: figurinhas com som tocando em placas de som reais, o criador com GIFs, WebP e vídeos de verdade e a importação de pacotes feitos em outro PC.
 - 1.5.0: troca de modo (tela, câmera, festa) com pessoas assistindo de outros PCs, direto e pelo servidor.
+- 1.5.0: grade com 4 a 6 transmissões em GPUs reais (vários decoders e players ao mesmo tempo), em monitores com escala de 125% e 150% e em dois monitores.
 - 1.5.0: atualização da 1.4.1 para a 1.5.0 pelo app (conversão das senhas para o DPAPI e o pedido da regra nova do firewall).
 
 ## Próximos passos

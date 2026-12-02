@@ -48,6 +48,7 @@ Com GPU e rede compatíveis, a transmissão pode chegar a **4K (3840 × 2160) e 
 - **Festa de música:** transmite somente o áudio do PC ou de um aplicativo, sem vídeo, com Opus estéreo de até 320 kbps.
 - **Qualidade ajustável ao vivo:** resolução, FPS e bitrate podem ser alterados sem encerrar a transmissão. Também existe a opção de qualidade fixa.
 - **Controles para quem assiste:** quando o host permite, o viewer pode trocar a qualidade, controlar a reprodução de mídia e pedir para excluir aplicativos do áudio transmitido.
+- **Várias transmissões em grade:** assista até 6 transmissões ao mesmo tempo, lado a lado, com o som de uma por vez.
 - **Trocar sem derrubar ninguém:** quem transmite troca entre tela, câmera e festa de música, e quem assiste segue sozinho para a transmissão nova, direto ou pelo servidor.
 - **Vários viewers:** o host codifica o vídeo uma vez e envia uma cópia para cada pessoa. O aplicativo mede a rede e pode reduzir bitrate, FPS e resolução para se adaptar ao upload disponível.
 

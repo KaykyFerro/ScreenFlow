@@ -169,6 +169,10 @@ Sem o Radmin VPN, a Visão geral e a Transmissão oferecem **Instalar o Radmin V
 
 O `bye` ganhou `code`, `resumeSeconds` e `nextMode`. Com o botão **Trocar** (tela, câmera ou festa de música), o host manda o `bye` com o modo novo e 45 s de espera; ao encerrar, manda 180 s (o máximo aceito é 600). Quem assiste fica esperando e entra sozinho na transmissão nova, direto ou pelo servidor ScreenFlow, que também segura a transmissão esperando o host. Quem já assistia volta sem pedir aprovação de novo. Uma versão antiga lê só o `reason` e reconecta como numa queda.
 
+## Várias transmissões em grade (1.5.0)
+
+A tela Assistir guarda até 6 players abertos (`WatchPage.MaxGrid`), cada um com a sua `ViewerSession` (conexão, porta UDP local escolhida pelo Windows e decoder próprios). **Organizar em grade** divide a área útil do monitor (`ScreenArea`, sem a barra de tarefas) em células do mesmo tamanho: o `GridLayout` (no Core, com testes) escolhe o número de colunas que deixa cada célula maior para um vídeo 16:9 e centraliza a última linha incompleta. Só um player toca o som (o último ativado ou com o volume mexido); os outros ficam com o volume da sessão em zero, sem mudar o controle nem o volume guardado. A dica da bandeja e o cartão da transmissão na tela Assistir mostram quantas estão em grade.
+
 ## Tratamento da voz e mixer (1.5.0)
 
 - **Quem fala** (`VoiceProcessing`, no Core, com testes): volume do microfone (−12 a +24 dB), ganho automático que só aprende nos trechos com fala (não sobe o ruído), compressor leve e limitador. **Quem ouve**: um nivelador por pessoa (até +12 dB para quem chega baixo ou numa versão antiga) e um limitador no fim do mix.
