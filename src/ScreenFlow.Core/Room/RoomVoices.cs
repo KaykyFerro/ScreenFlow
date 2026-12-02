@@ -67,17 +67,6 @@ public static class ChatVoices
         voice = candidate;
         return true;
     }
-
-    /// <summary>[tipo][tamanho (2)][valor], pronto para ir nos campos novos.</summary>
-    internal static byte[] Field(ChatVoice voice, bool withKey)
-    {
-        var value = Encode(voice, withKey);
-        var field = new byte[3 + value.Length];
-        field[0] = VoiceField;
-        BinaryPrimitives.WriteUInt16BigEndian(field.AsSpan(1), (ushort)value.Length);
-        value.CopyTo(field, 3);
-        return field;
-    }
 }
 
 /// <summary>
