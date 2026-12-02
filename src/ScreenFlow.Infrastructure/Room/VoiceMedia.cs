@@ -244,16 +244,28 @@ public sealed unsafe class MicrophoneInput : IVoiceInput
         Restart("o microfone parou");
     }
 
+    /// <summary>
+    /// Fecha o microfone atual e abre outro (o padrão do Windows mudou, ou ele parou). O antigo é liberado fora da trava,
+    /// como na captura do som do PC: o Dispose do WASAPI espera a thread da captura terminar, e ela pode estar dentro do
+    /// OnData esperando a mesma trava. Liberar segurando a trava travava as duas para sempre (e, depois, sair da voz
+    /// travava esperando a trava).
+    /// </summary>
     private void Restart(string reason)
     {
         _ = Task.Run(() =>
         {
             Thread.Sleep(400);
+            WasapiCapture? old;
             lock (_gate)
             {
                 if (_disposed) return;
                 Log.Info($"Reabrindo o microfone ({reason}).");
-                Close();
+                old = Detach();
+            }
+            Release(old);
+            lock (_gate)
+            {
+                if (_disposed || _capture is not null) return;
                 try
                 {
                     Open();
@@ -264,13 +276,21 @@ public sealed unsafe class MicrophoneInput : IVoiceInput
         });
     }
 
-    private void Close()
+    /// <summary>Solta o microfone atual (chamado com a trava). O OnData dele, se ainda vier, é ignorado.</summary>
+    private WasapiCapture? Detach()
     {
         var capture = _capture;
         _capture = null;
-        if (capture is null) return;
+        if (capture is null) return null;
         capture.DataAvailable -= OnData;
         capture.RecordingStopped -= OnStopped;
+        return capture;
+    }
+
+    /// <summary>Para e libera um microfone já solto (sem a trava).</summary>
+    private static void Release(WasapiCapture? capture)
+    {
+        if (capture is null) return;
         try { capture.StopRecording(); } catch { }
         try { capture.Dispose(); } catch { }
     }
@@ -278,13 +298,15 @@ public sealed unsafe class MicrophoneInput : IVoiceInput
     public void Dispose()
     {
         _watcher?.Dispose();
+        WasapiCapture? capture;
         lock (_gate)
         {
             if (_disposed) return;
             _disposed = true;
-            Close();
-            FreeResampler();
+            capture = Detach();
         }
+        Release(capture);
+        lock (_gate) FreeResampler();
     }
 }
 
@@ -495,6 +517,12 @@ internal sealed unsafe class VoiceDecoder : IDisposable
         FFmpegLoader.Check(ffmpeg.avcodec_open2(_context, codec, null), "avcodec_open2(opus voz)");
         _packet = ffmpeg.av_packet_alloc();
         _frame = ffmpeg.av_frame_alloc();
+    }
+
+    /// <summary>Esquece o estado do Opus (a voz recomeçou do zero do outro lado).</summary>
+    public void Reset()
+    {
+        if (_context is not null) ffmpeg.avcodec_flush_buffers(_context);
     }
 
     /// <summary>Decodifica um quadro e devolve as amostras estéreo (válidas até a próxima chamada; podem ser ajustadas no lugar).</summary>

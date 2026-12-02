@@ -510,7 +510,8 @@ public sealed class ViewerSession : IAsyncDisposable
                     _owner._audio = null;
                     current.Dispose();
                 }
-                _owner._audio ??= new AudioPlayer(_owner._volume, profile, _owner._options.AudioOutput);
+                if (_owner._audio is { } reused) reused.NewStream();
+                else _owner._audio = new AudioPlayer(_owner._volume, profile, _owner._options.AudioOutput);
             }
             catch (Exception exception) { Log.Warn($"Saída de áudio indisponível: {exception.Message}"); }
         }
