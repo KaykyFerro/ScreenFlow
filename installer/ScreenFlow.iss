@@ -1,6 +1,6 @@
 ﻿#define MyAppName "ScreenFlow"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.4.1"
+  #define MyAppVersion "1.5.0"
 #endif
 #define MyAppPublisher "KaykyFerro"
 #define MyAppExeName "ScreenFlow.exe"
@@ -19,8 +19,8 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-AppPublisherURL=https://github.com/KaykyFerro/SCREENFLOW-REMOTE
-AppUpdatesURL=https://github.com/KaykyFerro/SCREENFLOW-REMOTE/releases
+AppPublisherURL=https://github.com/KaykyFerro/ScreenFlow
+AppUpdatesURL=https://github.com/KaykyFerro/ScreenFlow/releases
 VersionInfoVersion={#MyAppVersion}
 DefaultDirName={localappdata}\Programs\ScreenFlow
 DefaultGroupName={#MyAppName}

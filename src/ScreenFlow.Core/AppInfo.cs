@@ -21,7 +21,7 @@ public static class AppInfo
     public const int DefaultServerRoomPort = 47812;    // UDP: sala do servidor (presença, chat, voz e canais)
 
     public const string GitHubOwner = "KaykyFerro";
-    public const string GitHubRepository = "SCREENFLOW-REMOTE";
+    public const string GitHubRepository = "ScreenFlow";
 
     /// <summary>(1.4.1) O guia do servidor ScreenFlow (montar o PC servidor no Linux ou no Windows).</summary>
     public const string ServerGuideUrl = "https://github.com/" + GitHubOwner + "/" + GitHubRepository + "/blob/main/docs/SERVIDOR.md";
