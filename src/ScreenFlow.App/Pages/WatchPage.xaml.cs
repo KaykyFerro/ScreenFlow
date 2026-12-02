@@ -271,14 +271,10 @@ public partial class WatchPage : UserControl, IShellPage
                 _shell.Toast(missing, ToastKind.Warning);
             }
 
-            // Com outras transmissões abertas, esta célula pede só o que cabe nela (o host usa o menor pedido de todos).
-            var monitorWidth = Math.Max(1280, hardware.MonitorWidth);
-            var monitorHeight = Math.Max(720, hardware.MonitorHeight);
-            var monitorFps = Math.Max(60, hardware.MonitorRefreshHz);
-            var cellCount = _watched.Count + 1;
-            var limits = GridLayout.LimitsFor(cellCount, CellFor(cellCount), monitorWidth, monitorHeight, monitorFps);
+            // A grade nunca baixa a qualidade pedida ao host: o host usa o menor pedido de todos, então isso pioraria a
+            // transmissão de quem mais assiste. O custo da grade é reduzido só aqui (veja ApplyGridDisplayLimit).
             var options = new ViewerOptions(host, request.Port, Settings.DeviceName, request.ServerPassword, (float)Settings.Volume, decoders,
-                limits.Width, limits.Height, limits.Fps,
+                Math.Max(1280, hardware.MonitorWidth), Math.Max(720, hardware.MonitorHeight), Math.Max(60, hardware.MonitorRefreshHz),
                 StreamId: request.StreamId, ViaServer: request.ViaServer);
             var session = new ViewerSession(options);
             var player = new PlayerWindow(session, request.Label, expectedMode);
@@ -298,7 +294,6 @@ public partial class WatchPage : UserControl, IShellPage
             SetActive(watched);
             player.Show();
             if (_watched.Count > 1) ArrangeGrid();
-            _ = AdaptQualityAsync(watched);
             session.Start();
             UpdateNowCard();
             RefreshSessions();
@@ -367,7 +362,7 @@ public partial class WatchPage : UserControl, IShellPage
             if (_active == watched) SetActive(_watched[^1]);
             else SetActive(_active ?? _watched[^1]);
             if (_watched.Count > 1) ArrangeGrid();
-            _ = AdaptQualityAsync(null);
+            else ApplyGridDisplayLimit();
             UpdateNowCard();
             RefreshSessions();
             _shell.NotifyLiveStateChanged();
@@ -403,6 +398,7 @@ public partial class WatchPage : UserControl, IShellPage
     /// </summary>
     private void ArrangeGrid()
     {
+        ApplyGridDisplayLimit();
         var players = _watched.Select(w => w.Player).ToList();
         if (players.Count == 0) return;
         var anchor = Window.GetWindow(this);
@@ -415,45 +411,14 @@ public partial class WatchPage : UserControl, IShellPage
         }
     }
 
-    /// <summary>O retângulo (em pixels) de uma célula quando há <paramref name="count"/> transmissões na grade.</summary>
-    private PixelRect CellFor(int count)
-    {
-        var area = ScreenArea.WorkAreaOf(Window.GetWindow(this));
-        var cells = GridLayout.Cells(count, area.Width, area.Height);
-        return cells.Count > 0 ? cells[0] : default;
-    }
-
     /// <summary>
-    /// As transmissões que já estavam abertas não podem trocar o pedido feito ao conectar, então (quando o host deixa quem
-    /// assiste mudar a qualidade) pedimos a elas a resolução e o FPS da célula nova; ao sobrar uma só, devolvemos o máximo.
-    /// O pedido vale para a transmissão toda no host, como o limite feito ao conectar.
-    /// <paramref name="newest"/> é a que acabou de conectar (já pediu o certo no Hello e ainda não tem o estado do host).
+    /// Com várias transmissões, cada player mostra no máximo o FPS que a grade comporta (60 até 4 telas, 30 com mais),
+    /// só na exibição local: nada é pedido ao host, que continua com a qualidade escolhida para todos os espectadores.
     /// </summary>
-    private async Task AdaptQualityAsync(Watched? newest)
+    private void ApplyGridDisplayLimit()
     {
-        try
-        {
-            var hardware = await AppServices.Hardware;
-            var count = _watched.Count;
-            var limits = GridLayout.LimitsFor(count, CellFor(count), Math.Max(1280, hardware.MonitorWidth), Math.Max(720, hardware.MonitorHeight), Math.Max(60, hardware.MonitorRefreshHz));
-            foreach (var watched in _watched.Where(w => w != newest).ToList())
-            {
-                var session = watched.Player.Session;
-                if (session.State != ConnectionState.Connected) continue;
-                var remote = session.RemoteState;
-                if (!session.RemoteAvailable || !remote.CanChangeQuality || remote.CameraQualities.Length > 0) continue;
-                var resolution = GridLayout.PickResolution(remote.Resolutions, limits.Height);
-                var fps = GridLayout.PickFps(remote.FrameRates, limits.Fps);
-                if (resolution is null || fps <= 0) continue;
-                if (count == 1 && !watched.Reduced) continue;
-                if (count > 1 && resolution == remote.Resolution && fps == remote.Fps) continue;
-                if (await session.RequestQualityAsync(resolution, fps, remote.Adaptive)) watched.Reduced = count > 1;
-            }
-        }
-        catch (Exception exception)
-        {
-            Log.Warn($"Não deu para ajustar a qualidade da grade: {exception.Message}");
-        }
+        var fps = _watched.Count switch { <= 1 => 0, <= 4 => 60, _ => 30 };
+        foreach (var watched in _watched) watched.Player.DisplayFpsLimit = fps;
     }
 
     private void ArrangeGrid_Click(object sender, RoutedEventArgs e) => ArrangeGrid();
@@ -560,8 +525,6 @@ public partial class WatchPage : UserControl, IShellPage
     {
         public PlayerWindow Player { get; } = player;
         public WatchRequest Request { get; } = request;
-        /// <summary>A qualidade foi baixada por causa da grade (para devolver o máximo quando sobrar uma só).</summary>
-        public bool Reduced { get; set; }
     }
 
     /// <summary>Cartão de uma transmissão encontrada na rede (ou no servidor).</summary>

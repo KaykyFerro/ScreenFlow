@@ -402,9 +402,21 @@ public partial class PlayerWindow : Window
     }
 
     /// <summary>Caminho pela CPU: copia o frame mais recente na hora da composição (sem fila, sem latência acumulada).</summary>
+    /// <summary>(1.5.0) Na grade, o máximo de quadros por segundo desenhados aqui (0 = sem limite). Não muda o que o host manda.</summary>
+    public int DisplayFpsLimit { get; set; }
+
+    private long _lastDrawTicks;
+
     private void OnRendering(object? sender, EventArgs e)
     {
         ShowCameraFrame();
+        if (DisplayFpsLimit > 0)
+        {
+            var ticks = System.Diagnostics.Stopwatch.GetTimestamp();
+            // Um pouco de folga (90%) para o ritmo da tela não derrubar o FPS para a metade.
+            if (ticks - _lastDrawTicks < System.Diagnostics.Stopwatch.Frequency / (double)DisplayFpsLimit * 0.9) return;
+            _lastDrawTicks = ticks;
+        }
         var frame = Interlocked.Exchange(ref _pending, null);
         if (frame is null) return;
         if (_bitmap is null || _bitmap.PixelWidth != frame.Width || _bitmap.PixelHeight != frame.Height)
