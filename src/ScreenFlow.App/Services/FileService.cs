@@ -140,7 +140,8 @@ public sealed class FileTransferItem : RoomRowBase
     {
         get => _state;
         set => Set(ref _state, value, nameof(State), nameof(StateText), nameof(ShowProgress), nameof(CanDownload), nameof(CanPause),
-            nameof(CanResume), nameof(CanCancel), nameof(CanOpen), nameof(CanShowFolder), nameof(IsVerified), nameof(HasStateText), nameof(IsWarningState));
+            nameof(CanResume), nameof(CanCancel), nameof(CanOpen), nameof(CanShowFolder), nameof(IsVerified), nameof(HasStateText), nameof(IsWarningState),
+            nameof(CanImportStickers));
     }
 
     /// <summary>De 0 a 100.</summary>
@@ -159,14 +160,15 @@ public sealed class FileTransferItem : RoomRowBase
     public string? SavedPath
     {
         get => _savedPath;
-        set => Set(ref _savedPath, value, nameof(SavedPath), nameof(CanOpen), nameof(CanShowFolder), nameof(StateText), nameof(CanDownload));
+        set => Set(ref _savedPath, value, nameof(SavedPath), nameof(CanOpen), nameof(CanShowFolder), nameof(StateText), nameof(CanDownload),
+            nameof(CanImportStickers));
     }
 
     /// <summary>Onde o arquivo está neste PC (de quem mandou).</summary>
     public string? SharedPath
     {
         get => _sharedPath;
-        set => Set(ref _sharedPath, value, nameof(SharedPath), nameof(CanShowFolder), nameof(CanStopSharing));
+        set => Set(ref _sharedPath, value, nameof(SharedPath), nameof(CanShowFolder), nameof(CanStopSharing), nameof(CanImportStickers));
     }
 
     public string? UploadText
@@ -191,6 +193,16 @@ public sealed class FileTransferItem : RoomRowBase
     public bool CanOpen => _state == FileDownloadState.Completed && SavedExists && !IsDangerous;
     public bool CanShowFolder => (_state == FileDownloadState.Completed && SavedExists) || (IsMine && _sharedPath is not null && System.IO.File.Exists(_sharedPath));
     public bool CanStopSharing => IsMine && !_sharingStopped && _sharedPath is not null;
+
+    /// <summary>(1.5.0) Um pacote de figurinhas (.sfpack).</summary>
+    public bool IsStickerPack => System.IO.Path.GetExtension(File.Name).Equals(Core.Media.StickerLibrary.PackExtension, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>(1.5.0) O pacote de figurinhas já está neste PC (baixado e conferido, ou é o seu): dá para importar do cartão.</summary>
+    public bool CanImportStickers => IsStickerPack && LocalPath is not null;
+
+    /// <summary>Onde o arquivo está neste PC (baixado e conferido, ou o seu), se estiver.</summary>
+    public string? LocalPath => _state == FileDownloadState.Completed && SavedExists ? _savedPath
+        : IsMine && _sharedPath is not null && System.IO.File.Exists(_sharedPath) ? _sharedPath : null;
     public bool ShowProgress => _state is FileDownloadState.Connecting or FileDownloadState.Downloading or FileDownloadState.Verifying or FileDownloadState.Paused;
     public bool IsVerified => _state == FileDownloadState.Completed;
     public bool IsWarningState => _state is FileDownloadState.Failed || (_state == FileDownloadState.Paused && _error is not null);

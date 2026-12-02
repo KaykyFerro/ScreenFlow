@@ -423,6 +423,21 @@ public sealed class ChatRow : RoomRowBase
 
     public bool HasVoice => Message.Voice is { IsValid: true };
 
+    private StickerItem? _stickerPlayer;
+
+    /// <summary>
+    /// (1.5.0) A figurinha da mensagem (null sem figurinha). Criada na primeira vez que a tela pede: pede o arquivo se
+    /// faltar e, numa mensagem que acabou de chegar, toca o som sozinha se você ligou isso nas Configurações.
+    /// </summary>
+    public StickerItem? StickerPlayer => Message.Sticker is { IsValid: true } sticker
+        ? _stickerPlayer ??= AppServices.Stickers.ItemFor(sticker, AuthorId, IsMine, DirectPeer, ServerId, live: IsFresh)
+        : null;
+
+    public bool HasSticker => Message.Sticker is { IsValid: true };
+
+    /// <summary>Chegou agora (não veio do histórico nem da pasta do chat).</summary>
+    private bool IsFresh => !FromArchive && !Message.History && (DateTimeOffset.Now - Time).Duration() < TimeSpan.FromSeconds(20);
+
     /// <summary>A prévia é de um vídeo (mostra o botão de tocar e a duração por cima).</summary>
     public bool IsVideoPreview => HasImage && Transfer is { IsVideo: true };
     public string VideoDuration => Transfer is { File.Duration: > 0 } item ? FileTransferItem.DurationText(item.File.Duration) : string.Empty;

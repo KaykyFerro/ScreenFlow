@@ -207,6 +207,8 @@ public sealed class RoomServer
         }
         var settings = AppServices.Settings.Current;
         var blobs = AppServices.Blobs;
+        // (1.5.0) Uma figurinha que já está na sua biblioteca não é baixada de novo (o arquivo é o mesmo, conferido pelo hash).
+        var stickers = AppServices.Stickers.Library;
         var room = new NetworkRoom(SelfId, settings.DiscoveryPort, new RoomLocalState(settings.DeviceName, Avatar: SelfAvatarRef()), hub)
         {
             MicrophoneId = settings.MicrophoneId,
@@ -220,7 +222,7 @@ public sealed class RoomServer
             SoundsEnabled = settings.VoiceSounds,
             // Quem pede um arquivo que este PC tem (a sua foto, uma imagem do chat) recebe daqui.
             BlobSource = blobs.Get,
-            HasBlob = blobs.Has,
+            HasBlob = id => blobs.Has(id) || stickers.Has(id),
             CreatedChannels = IsSpace ? [] : settings.MyChannels,
             SpaceChannels = _table,
             BroadcastTargets = IsSpace ? SpaceBroadcasts : () => NetworkRoom.RadminBroadcasts(includeLan: false),
@@ -477,18 +479,22 @@ public sealed class RoomServer
         Refresh();
         var referenced = false;
         var voiced = false;
+        var stuck = false;
         foreach (var row in AllMessages())
         {
             if (row.Message.Voice?.Id == id) voiced = true;
+            if (row.Message.Sticker?.Id == id) stuck = true;
             if (row.Image?.Id != id) continue;
             referenced = true;
             LoadPicture(row);
         }
-        // A imagem (ou, 1.5.0, a mensagem de voz) de uma mensagem que já está na pasta do chat guardado vai para lá também.
-        if ((referenced || voiced) && _archive is { } archive && AppServices.Blobs.Get(id) is { } data)
+        // A imagem (ou, 1.5.0, a mensagem de voz e a figurinha) de uma mensagem que já está na pasta do chat guardado vai
+        // para lá também.
+        if ((referenced || voiced || stuck) && _archive is { } archive && AppServices.Blobs.Get(id) is { } data)
         {
             if (referenced) archive.AddImage(id, data);
             if (voiced) archive.AddVoice(id, data);
+            if (stuck) archive.AddSticker(id, data);
         }
     }
 
@@ -497,6 +503,7 @@ public sealed class RoomServer
         foreach (var row in AllMessages())
             if (row.Image?.Id == id && row.Picture is null) row.ImageState = ChatImageState.Failed;
         AppServices.VoiceNotes.OnBlobFailed(id);
+        AppServices.Stickers.OnBlobFailed(id);
     }
 
     private IEnumerable<ChatRow> AllMessages() => _textRows.Values.SelectMany(channel => channel.Messages);
@@ -1380,6 +1387,36 @@ public sealed class RoomServer
         return true;
     }
 
+    /// <summary>
+    /// (1.5.0) Manda uma figurinha (o arquivo já conferido) no canal de texto aberto. O arquivo fica neste PC e quem recebe
+    /// baixa daqui (ou de quem já baixou), conferido pelo SHA-256. Retorna o motivo quando não deu.
+    /// </summary>
+    public string? SendSticker(byte[] data, string name)
+    {
+        if (data.Length > Sticker.MaxBytes || Sticker.TryRead(data) is not { } parsed) return "A figurinha não abriu.";
+        var sticker = ChatStickers.Describe(AppServices.Blobs.Put(data), data.Length, parsed, name);
+        if (!sticker.IsValid) return "A figurinha não ficou pronta para mandar.";
+        var channel = _currentText.IsDefaultText ? null : _currentText.Name;
+        if (_demo)
+        {
+            AddMessage(new RoomChatMessage(SelfId, SelfName, (ulong)Random.Shared.NextInt64(), DateTimeOffset.Now, sticker.Placeholder, Channel: channel, Sticker: sticker));
+            return null;
+        }
+        if (_room is not { IsRunning: true } room) return Error ?? "A sala está desligada.";
+        return room.SendChat(string.Empty, null, channel, null, null, sticker) is null ? "A figurinha não foi enviada." : null;
+    }
+
+    /// <summary>
+    /// (1.5.0) Pede o arquivo de uma figurinha a quem mandou e a todo mundo da sala (quem já recebeu também tem). false
+    /// quando a sala está desligada.
+    /// </summary>
+    internal bool FetchSticker(ChatSticker sticker, Guid author)
+    {
+        if (_room is not { IsRunning: true } room) return false;
+        room.FetchBlob(sticker.Blob, [author, .. People.Select(p => p.Id).Where(id => id != author)]);
+        return true;
+    }
+
     /// <summary>(1.5.0) O IP de onde a pessoa fala com este servidor (para baixar os arquivos dela direto).</summary>
     public System.Net.IPAddress? AddressOf(Guid peer) => _room is { IsRunning: true } room ? room.AddressOf(peer) : null;
 
@@ -1461,6 +1498,23 @@ public sealed class RoomServer
         if (restored) AppServices.VoiceNotes.OnBlobArrived(id);
     }
 
+    /// <summary>
+    /// (1.5.0) A figurinha de uma mensagem guardada já saiu deste PC: busca na pasta do chat. Se não estiver lá, ela pede
+    /// para quem está na sala.
+    /// </summary>
+    private async void RestoreStickerFromArchive(string id)
+    {
+        if (_archive is not { } archive || !_restoring.Add(id)) return;
+        var restored = false;
+        try
+        {
+            var data = await Task.Run(() => archive.ReadSticker(id));
+            restored = data is not null && AppServices.Blobs.Save(id, data);
+        }
+        catch (Exception exception) { Log.Debug($"Figurinha do chat guardado: {exception.Message}"); }
+        if (restored) AppServices.Stickers.OnBlobArrived(id);
+    }
+
     /// <summary>(1.5.0) Marca como lidos todos os canais do servidor (menu do servidor).</summary>
     public void MarkAllRead()
     {
@@ -1489,6 +1543,10 @@ public sealed class RoomServer
         _archive?.Add(message, message.Image is { } image ? AppServices.Blobs.Get(image.Id) : null);
         // (1.5.0) A sua mensagem de voz (ou uma que já chegou) vai para a pasta do chat junto.
         if (_archive is { } archive && message.Voice is { } voice && AppServices.Blobs.Get(voice.Id) is { } recording) archive.AddVoice(voice.Id, recording);
+        // (1.5.0) A figurinha também (a que já estava na sua biblioteca vem de lá).
+        if (_archive is { } stickers && message.Sticker is { Key: null } sticker
+            && (AppServices.Blobs.Get(sticker.Id) ?? AppServices.Stickers.Library.Read(sticker.Id)) is { } file)
+            stickers.AddSticker(sticker.Id, file);
         // (1.5.0) O servidor por rede guarda a conversa neste PC (cifrada), para continuar lá depois de fechar.
         _history?.Append(message with { History = false });
         if (row.IsMine || message.History) return;
@@ -1520,6 +1578,8 @@ public sealed class RoomServer
         if (index == 0 && messages.Count >= ChannelCapacity) return null; // mais antiga que tudo o que cabe na tela
         LoadPicture(row);
         if (fromArchive && message.Voice is { } voice && !AppServices.Blobs.Has(voice.Id)) RestoreVoiceFromArchive(voice.Id);
+        if (fromArchive && message.Sticker is { } sticker && !AppServices.Blobs.Has(sticker.Id) && !AppServices.Stickers.Library.Has(sticker.Id))
+            RestoreStickerFromArchive(sticker.Id);
         messages.Insert(index, row);
         while (messages.Count > ChannelCapacity)
         {
@@ -1938,6 +1998,30 @@ public sealed class RoomServer
         AddMessage(new RoomChatMessage(SelfId, SelfName, 32, at(21, 13), mine.Placeholder, Channel: "campeonato", Voice: mine));
         VoiceNoteService.DemoState(AppServices.VoiceNotes.ItemFor(second, ana, false, null, Space?.Id), 0.42, playing: true);
     }
+
+    /// <summary>
+    /// (1.5.0) Figurinhas de exemplo no #campeonato, para as capturas: uma animada com som (do Bruno), uma animada (da Ana)
+    /// e uma estática (sua). Os arquivos ficam na pasta de exemplo, como se tivessem chegado.
+    /// </summary>
+    internal void LoadDemoStickers()
+    {
+        if (!_demo) return;
+        var ana = new Guid("0d6f3a52-8b1e-4c9a-a7f2-5e3b9c1d2f42");
+        var bruno = new Guid("9a2c7e14-3f5b-4d8a-b6e1-7c4f2a9d3e51");
+        var today = DateTimeOffset.Now.Date;
+        var at = (int h, int m) => new DateTimeOffset(today.AddHours(h).AddMinutes(m));
+        var horn = DemoSticker(DemoData.StickerHorn(), "buzina da vitória");
+        var heart = DemoSticker(DemoData.StickerHeart(), "coração batendo");
+        var gg = DemoSticker(DemoData.StickerBadge("GG", System.Windows.Media.Color.FromRgb(0x7C, 0x5C, 0xFF),
+            System.Windows.Media.Color.FromRgb(0xE2, 0x55, 0xA1), -8), "GG");
+        AddMessage(new RoomChatMessage(bruno, "Bruno", 40, at(21, 20), "GANHAMOS O CAMPEONATO", Channel: "campeonato"));
+        AddMessage(new RoomChatMessage(bruno, "Bruno", 41, at(21, 20), horn.Placeholder, Channel: "campeonato", Sticker: horn));
+        AddMessage(new RoomChatMessage(ana, "Ana Lu", 42, at(21, 21), heart.Placeholder, Channel: "campeonato", Sticker: heart));
+        AddMessage(new RoomChatMessage(SelfId, SelfName, 43, at(21, 22), gg.Placeholder, Channel: "campeonato", Sticker: gg));
+    }
+
+    private static ChatSticker DemoSticker(byte[] data, string name)
+        => ChatStickers.Describe(AppServices.Blobs.Put(data), data.Length, Sticker.TryRead(data)!, name);
 
     /// <summary>Uma mensagem de voz de exemplo: a onda com jeito de fala (frases e pausas), sempre a mesma.</summary>
     private static ChatVoice DemoVoice(int seed, int durationMs)

@@ -613,17 +613,25 @@ public static class StickerPackFile
             Cover = pack.CoverId,
             Stickers = stickers.Select(s => new ManifestSticker { Id = s.Info.Id, Name = s.Info.Name, Tags = s.Info.Tags.Length > 0 ? s.Info.Tags : null }).ToList(),
         };
+        // A data de cada parte é a de criação do pacote: o mesmo pacote dá sempre o mesmo arquivo (e o mesmo SHA-256).
+        var stamp = ZipStamp(pack.Created);
         using var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true, Encoding.UTF8);
         var entry = zip.CreateEntry(ManifestName, CompressionLevel.Optimal);
+        entry.LastWriteTime = stamp;
         using (var stream = entry.Open()) JsonSerializer.Serialize(stream, manifest, Json);
         foreach (var (info, data) in stickers)
         {
             // As figurinhas já vão comprimidas (JPEG, PNG e Opus): guardar sem comprimir de novo.
             var file = zip.CreateEntry(StickersPrefix + info.Id + StickerLibrary.FileExtension, CompressionLevel.NoCompression);
+            file.LastWriteTime = stamp;
             using var stream = file.Open();
             stream.Write(data);
         }
     }
+
+    /// <summary>Uma data que cabe no zip (de 1980 a 2107).</summary>
+    private static DateTimeOffset ZipStamp(DateTimeOffset created)
+        => created.UtcDateTime.Year is >= 1981 and <= 2106 ? created : new DateTimeOffset(1981, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
     /// <summary>Lê e confere o pacote. Lança <see cref="InvalidDataException"/> quando não é um pacote do ScreenFlow.</summary>
     public static StickerPackContents Read(Stream input)

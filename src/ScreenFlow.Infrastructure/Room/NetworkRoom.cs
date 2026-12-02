@@ -439,14 +439,16 @@ public sealed partial class NetworkRoom : IAsyncDisposable
     /// arquivo dela precisa estar em <see cref="BlobSource"/>: quem recebe pede os pedaços). As mensagens dos outros
     /// canais só vão para quem entende canais (1.3.0 ou mais nova). Retorna a mensagem (já no histórico) ou null se vazia.
     /// </summary>
-    public RoomChatMessage? SendChat(string text, ChatImage? image = null, string? channel = null, ChatFile? file = null, ChatVoice? voice = null)
+    public RoomChatMessage? SendChat(string text, ChatImage? image = null, string? channel = null, ChatFile? file = null, ChatVoice? voice = null,
+        ChatSticker? sticker = null)
     {
         text = RoomPacket.CleanText(text);
         if (file is { IsValid: false }) file = null;
-        // Na sala a mensagem de voz vai sem chave (o arquivo é aberto, como as imagens).
+        // Na sala a mensagem de voz e a figurinha vão sem chave (o arquivo é aberto, como as imagens).
         if (voice is { IsValid: false } or { Key: not null }) voice = null;
-        if (text.Length == 0 && image is null && file is null && voice is null) return null;
-        if (text.Length == 0) text = voice?.Placeholder ?? file?.Placeholder ?? RoomPacket.ImagePlaceholder;
+        if (sticker is { IsValid: false } or { Key: not null }) sticker = null;
+        if (text.Length == 0 && image is null && file is null && voice is null && sticker is null) return null;
+        if (text.Length == 0) text = sticker?.Placeholder ?? voice?.Placeholder ?? file?.Placeholder ?? RoomPacket.ImagePlaceholder;
         string? channelName = null;
         if (!RoomChannels.IsDefaultText(channel))
         {
@@ -454,7 +456,7 @@ public sealed partial class NetworkRoom : IAsyncDisposable
             if (channelName.Length == 0) return null;
         }
         var message = new RoomChatMessage(SelfId, _local.Name, BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8)), DateTimeOffset.UtcNow, text,
-            Image: image, Channel: channelName, File: file, Voice: voice);
+            Image: image, Channel: channelName, File: file, Voice: voice, Sticker: sticker);
         _history.Add(message);
         var packet = RoomPacket.Chat(SelfId, message);
         var peers = _peers.All().Where(p => message.InDefaultChannel || p.Presence.SupportsChannels).ToList();
@@ -1071,6 +1073,8 @@ public sealed partial class NetworkRoom : IAsyncDisposable
         if (message.Image is { } image) MaybeFetch(image.Blob, now, message.AuthorId, sender);
         // (1.5.0) A mensagem de voz é pequena: baixa logo, como a imagem (o WhatsApp também).
         if (message.Voice is { } voice) MaybeFetch(voice.Blob, now, message.AuthorId, sender);
+        // (1.5.0) A figurinha aparece na conversa: baixa logo também (se já estiver na sua biblioteca, não baixa).
+        if (message.Sticker is { } sticker) MaybeFetch(sticker.Blob, now, message.AuthorId, sender);
         MessageReceived?.Invoke(message);
     }
 

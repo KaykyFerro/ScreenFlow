@@ -196,6 +196,12 @@ public partial class SettingsPage : UserControl, IShellPage
         lock (_micProcessor) _micProcessor.ManualGainDb = s.MicGainDb;
         VoiceSoundsToggle.IsChecked = s.VoiceSounds;
         MessageSoundsToggle.IsChecked = s.MessageSounds;
+        StickerAnimateToggle.IsChecked = s.StickerAnimate;
+        StickerAutoPlayToggle.IsChecked = s.StickerAutoPlaySound;
+        StickerKbSlider.Value = s.StickerMaxKb;
+        StickerSecondsSlider.Value = s.StickerMaxSeconds;
+        StickerAudioSlider.Value = s.StickerMaxAudioSeconds;
+        UpdateStickerLabels();
         MixerControls.Refresh();
         UpdateVoiceLabels();
         UpdateArchiveCard();
@@ -289,6 +295,11 @@ public partial class SettingsPage : UserControl, IShellPage
         s.VoiceLeveler = LevelerToggle.IsChecked == true;
         s.VoiceSounds = VoiceSoundsToggle.IsChecked == true;
         s.MessageSounds = MessageSoundsToggle.IsChecked == true;
+        s.StickerAnimate = StickerAnimateToggle.IsChecked == true;
+        s.StickerAutoPlaySound = StickerAutoPlayToggle.IsChecked == true;
+        s.StickerMaxKb = StickerKb;
+        s.StickerMaxSeconds = (int)Math.Round(StickerSecondsSlider.Value);
+        s.StickerMaxAudioSeconds = (int)Math.Round(StickerAudioSlider.Value);
         var theme = ThemeCombo.Value<AppTheme>();
         s.Theme = theme;
         s.ServerRole = role;
@@ -721,6 +732,21 @@ public partial class SettingsPage : UserControl, IShellPage
         MicGainValue.Text = Math.Abs(gain) < 0.5 ? "Normal (0 dB)" : gain > 0 ? $"+{gain:0} dB" : $"{gain:0} dB";
         var threshold = -30 - Math.Clamp(sensitivity, 0, 1) * 30;
         MicThreshold.Margin = new Thickness(Math.Max(0, MeterFraction(threshold) * MicMeter.ActualWidth - 1.5), -4, 0, -4);
+    }
+
+    // ───────────────────────── Figurinhas (1.5.0) ─────────────────────────
+
+    /// <summary>O tamanho máximo escolhido, de 64 em 64 KB (no fim da barra, o limite: 1900 KB).</summary>
+    private int StickerKb => Math.Clamp((int)Math.Round(StickerKbSlider.Value / 64) * 64, StickerLimits.MinKb, StickerLimits.MaxKb);
+
+    private void StickerLimit_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateStickerLabels();
+
+    private void UpdateStickerLabels()
+    {
+        if (!IsInitialized) return;
+        StickerKbValue.Text = $"{StickerKb} KB";
+        StickerSecondsValue.Text = $"{(int)Math.Round(StickerSecondsSlider.Value)} s";
+        StickerAudioValue.Text = $"{(int)Math.Round(StickerAudioSlider.Value)} s";
     }
 
     private void MicTest_Click(object sender, RoutedEventArgs e)

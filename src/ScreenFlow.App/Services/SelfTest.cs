@@ -23,8 +23,9 @@ namespace ScreenFlow.App.Services;
 /// PC), conecta um viewer nela e confere se o áudio chega e é decodificado. Depois abre duas salas da rede no mesmo PC
 /// e confere presença, chat e voz entre elas. Depois (1.4.1) faz o mesmo pelo servidor ScreenFlow: um servidor dentro do
 /// app, a festa publicada nele e um viewer assistindo por ele, e duas salas conversando pelo servidor. Depois (1.5.0)
-/// confere os servidores por rede do Radmin (isolamento entre redes na mesma porta). Por fim, se o PC tiver saída de som,
-/// confere a separação do som do PC por app. Usa portas próprias (47900 a 47905 e 47910 a 47922).
+/// confere os servidores por rede do Radmin (isolamento entre redes na mesma porta), as mensagens de voz e as figurinhas.
+/// Por fim, se o PC tiver saída de som, confere a separação do som do PC por app. Usa portas próprias (47900 a 47905 e
+/// 47910 a 47924).
 /// </summary>
 public static class SelfTest
 {
@@ -34,6 +35,7 @@ public static class SelfTest
     private const int ServerRoomA = 47913, ServerRoomB = 47914;
     private const int SpaceHubA = 47915, SpaceHubB = 47916;
     private const int VoiceNoteRoomA = 47917, VoiceNoteRoomB = 47918;
+    private const int StickerRoomA = 47923, StickerRoomB = 47924;
     private const int ServerControlPort = 47920, ServerMediaPort = 47921, ServerRoomPort = 47922;
 
     public static async Task<(bool Ok, string Report)> RunAsync()
@@ -107,9 +109,10 @@ public static class SelfTest
         var serverOk = await ServerTestAsync(Line);
         var spacesOk = await SpacesTestAsync(Line);
         var voiceNoteOk = await VoiceNoteTestAsync(Line);
+        var stickerOk = await StickerTestAsync(Line);
         var soundOk = await PcSoundTestAsync(Line);
         var cropOk = CaptureCropTest(Line);
-        var all = ok && followOk && roomOk && serverOk && spacesOk && voiceNoteOk && soundOk && cropOk;
+        var all = ok && followOk && roomOk && serverOk && spacesOk && voiceNoteOk && stickerOk && soundOk && cropOk;
         Line(all ? "PASSOU: tudo certo." : "FALHOU: veja as linhas acima.");
         return (all, report.ToString());
     }
@@ -766,6 +769,266 @@ public static class SelfTest
         line(ok ? "PASSOU: a mensagem de voz grava, vai pela sala, chega conferida, abre e toca." : "FALHOU: a mensagem de voz não funcionou como deveria.");
         return ok;
     }
+
+    /// <summary>Um WebP animado de 32×32 (3 quadros, 120, 160 e 200 ms): uma bolinha vermelha, uma verde e uma azul andando.</summary>
+    private const string AnimatedWebP = "UklGRg4BAABXRUJQVlA4WAoAAAASAAAAHwAAHwAAQU5JTQYAAAAAAAAAAABBTk1GRgAAAAIAAAMAAA4AAA4AAHgAAANWUDhMLgAAAC8OgAMQDzBQ8z9Q8x/wUAgAaNMBCCGU0FINY//PIaL/wxCcpOmwYdN/N2qaJBhBTk1GRgAAAAQAAAMAAA4AAA4AAKAAAAFWUDhMLgAAAC8OgAMQDzDIAzV48x/wUAgAaNMBCCGU0FINY//PIaL/wxCcpOmwYdN/N2qaJBhBTk1GRgAAAAYAAAMAAA4AAA4AAMgAAABWUDhMLgAAAC8OgAMQDzB4ozX/8x/wUAgAaNMBCCGU0FINY//PIaL/wxCcpOmwYdN/N2qaJBg=";
+
+    /// <summary>
+    /// (1.5.0) Figurinhas: monta uma estática e uma animada com som (o mesmo montador do criador, com o som lido de um WAV
+    /// pelo Media Foundation e comprimido em Opus), abre um GIF e um WebP animado pelo criador (e confere as cores de cada
+    /// quadro), manda a animada de uma sala para a outra (o campo e o arquivo, conferido), abre a cópia que chegou (quadros
+    /// e som), confere o arquivo cifrado do privado e toca o som. Vídeo como origem não entra (o CI não tem um vídeo).
+    /// </summary>
+    private static async Task<bool> StickerTestAsync(Action<string> line)
+    {
+        line("Figurinhas: montando, abrindo GIF e WebP, mandando pela sala e tocando o som.");
+        var folder = Path.Combine(Path.GetTempPath(), "ScreenFlow-autoteste-figurinhas-" + Environment.ProcessId);
+        Directory.CreateDirectory(folder);
+        byte[] still, animated;
+        float[] tone;
+        try
+        {
+            // Estática: um círculo laranja com a borda transparente.
+            var circle = new BgraFrame(256, 256);
+            for (var y = 0; y < 256; y++)
+                for (var x = 0; x < 256; x++)
+                    if ((x - 128) * (x - 128) + (y - 128) * (y - 128) < 110 * 110)
+                    {
+                        var i = (y * 256 + x) * 4;
+                        circle.Pixels[i] = 0x16;
+                        circle.Pixels[i + 1] = 0x73;
+                        circle.Pixels[i + 2] = 0xF9;
+                        circle.Pixels[i + 3] = 255;
+                    }
+            still = await Task.Run(() => StickerBuilder.Build([circle], StickerLimits.DefaultMaxKb * 1024).Data);
+
+            // O som: 1,5 s de um tom num WAV, lido como qualquer arquivo de som que a pessoa escolhe.
+            var wav = Path.Combine(folder, "tom.wav");
+            using (var writer = new WaveFileWriter(wav, new WaveFormat(VoiceNote.SampleRate, 16, 1)))
+                for (var n = 0; n < VoiceNote.SampleRate * 3 / 2; n++) writer.WriteSample((float)(0.3 * Math.Sin(2 * Math.PI * 440 * n / VoiceNote.SampleRate)));
+            tone = StickerSound.Read(wav, 0, 1500);
+            var audio = StickerSound.Encode(tone) ?? throw new InvalidDataException("o som ficou curto demais");
+
+            // Animada: um quadrado andando em 10 quadros de 80 ms, com o som 100 ms depois.
+            var frames = new List<BgraFrame>();
+            for (var f = 0; f < 10; f++)
+            {
+                var frame = new BgraFrame(200, 200, delayMs: 80);
+                for (var y = 70; y < 130; y++)
+                    for (var x = 10 + f * 13; x < 70 + f * 13; x++)
+                    {
+                        var i = (y * 200 + x) * 4;
+                        frame.Pixels[i] = 0xF6;
+                        frame.Pixels[i + 1] = 0x5C;
+                        frame.Pixels[i + 2] = 0x8B;
+                        frame.Pixels[i + 3] = 255;
+                    }
+                frames.Add(frame);
+            }
+            animated = await Task.Run(() => StickerBuilder.Build(frames, StickerLimits.DefaultMaxKb * 1024, loops: 0, audio, audioDelayMs: 100).Data);
+        }
+        catch (Exception exception)
+        {
+            Log.Error("Autoteste das figurinhas falhou ao montar", exception);
+            line($"FALHOU com erro ao montar as figurinhas: {exception.GetType().Name}: {exception.Message}");
+            return false;
+        }
+        var stillSticker = Sticker.TryRead(still);
+        var animatedSticker = Sticker.TryRead(animated);
+        var buildOk = stillSticker is { IsAnimated: false, Width: 256, Height: 256, HasAudio: false }
+                      && animatedSticker is { IsAnimated: true, HasAudio: true, AudioDelayMs: 100 } && animatedSticker.Frames.Count >= 2
+                      && Math.Abs(animatedSticker.AudioMs - 1500) <= 40;
+        line(buildOk
+            ? $"Montadas: estática de {still.Length / 1024.0:0.0} KB e animada de {animatedSticker!.Frames.Count} quadros com {animatedSticker.AudioMs} ms de som ({animated.Length / 1024.0:0.0} KB)."
+            : "FALHOU: as figurinhas montadas não abriram como deveriam (tamanho, quadros ou som).");
+
+        // O criador abre um GIF e um WebP animado (as figurinhas do WhatsApp são WebP animados).
+        var gifOk = false;
+        var webpOk = false;
+        try
+        {
+            var gifPath = Path.Combine(folder, "cores.gif");
+            var encoder = new System.Windows.Media.Imaging.GifBitmapEncoder();
+            foreach (var color in new[] { System.Windows.Media.Colors.Red, System.Windows.Media.Colors.Lime, System.Windows.Media.Colors.Blue })
+            {
+                var pixels = new byte[64 * 64 * 4];
+                for (var i = 0; i < pixels.Length; i += 4)
+                {
+                    pixels[i] = color.B;
+                    pixels[i + 1] = color.G;
+                    pixels[i + 2] = color.R;
+                    pixels[i + 3] = 255;
+                }
+                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(System.Windows.Media.Imaging.BitmapSource.Create(64, 64, 96, 96,
+                    System.Windows.Media.PixelFormats.Bgra32, null, pixels, 64 * 4)));
+            }
+            using (var file = File.Create(gifPath)) encoder.Save(file);
+            var gif = await StickerEditor.OpenAsync(gifPath);
+            var gifResult = await gif.BuildAsync(new StickerEditOptions(), StickerLimits.DefaultMaxKb * 1024);
+            var gifColors = Colors(gifResult.Data, (48, 48));
+            gifOk = gif.Source is { Kind: StickerSourceKind.Gif, Animated: true } && gifResult.Frames >= 3
+                    && gifColors.Any(c => IsRed(c[0])) && gifColors.Any(c => IsGreen(c[0])) && gifColors.Any(c => IsBlue(c[0]));
+            line(gifOk
+                ? $"GIF pelo criador: {gif.Source.Width}×{gif.Source.Height}, {gifResult.Frames} quadros, com as três cores ({gifResult.Summary})."
+                : $"FALHOU: o GIF não virou a figurinha certa ({gifResult.Frames} quadros, cores {Describe(gifColors)}).");
+
+            var webpPath = Path.Combine(folder, "bolinhas.webp");
+            await File.WriteAllBytesAsync(webpPath, Convert.FromBase64String(AnimatedWebP));
+            var webp = await StickerEditor.OpenAsync(webpPath);
+            var webpResult = await webp.BuildAsync(new StickerEditOptions(), StickerLimits.DefaultMaxKb * 1024);
+            // A tela de 32×32 vira 96×96: as bolinhas ficam em x = 33, 45 e 57, na altura 39.
+            var webpColors = Colors(webpResult.Data, (33, 39), (45, 39), (57, 39));
+            webpOk = webp.Source is { Kind: StickerSourceKind.WebP, Animated: true, Width: 32, Height: 32 } && webpResult.Frames >= 3
+                     && webpColors.Any(c => IsRed(c[0])) && webpColors.Any(c => IsGreen(c[1])) && webpColors.Any(c => IsBlue(c[2]));
+            line(webpOk
+                ? $"WebP animado pelo criador: {webp.Source.DurationMs} ms, {webpResult.Frames} quadros, as três bolinhas no lugar ({webpResult.Summary})."
+                : $"FALHOU: o WebP animado não virou a figurinha certa ({webpResult.Frames} quadros, cores {Describe(webpColors)}).");
+        }
+        catch (Exception exception)
+        {
+            Log.Error("Autoteste das figurinhas falhou no criador", exception);
+            line($"FALHOU com erro no criador de figurinhas: {exception.GetType().Name}: {exception.Message}");
+        }
+
+        // De uma sala para a outra: o campo da mensagem e o arquivo (baixado sozinho por quem recebe).
+        var parsed = animatedSticker ?? Sticker.TryRead(animated)!;
+        var field = ChatStickers.Describe(RoomBlob.IdOf(animated), animated.Length, parsed, "quadrado andando");
+        var filesA = new Dictionary<string, byte[]> { [field.Id] = animated };
+        var filesB = new System.Collections.Concurrent.ConcurrentDictionary<string, byte[]>();
+        var a = new NetworkRoom(Guid.NewGuid(), StickerRoomA, new RoomLocalState("Autoteste figurinha A"))
+        {
+            BroadcastTargets = () => [],
+            OutputEnabled = false,
+            BlobSource = id => filesA.GetValueOrDefault(id),
+            HasBlob = filesA.ContainsKey,
+        };
+        var b = new NetworkRoom(Guid.NewGuid(), StickerRoomB, new RoomLocalState("Autoteste figurinha B"))
+        {
+            BroadcastTargets = () => [],
+            OutputEnabled = false,
+            BlobSource = id => filesB.GetValueOrDefault(id),
+            HasBlob = filesB.ContainsKey,
+        };
+        b.BlobReceived += (id, data) => filesB[id] = data;
+        var networkOk = false;
+        byte[]? copy = null;
+        try
+        {
+            a.Start();
+            b.Start();
+            a.AddManualPeer(IPAddress.Loopback, StickerRoomB);
+            b.AddManualPeer(IPAddress.Loopback, StickerRoomA);
+            if (!await WaitAsync(() => a.Peers.Count == 1 && b.Peers.Count == 1, 8)) line("FALHOU: as salas das figurinhas não se encontraram em 8 segundos.");
+            else
+            {
+                var received = new TaskCompletionSource<RoomChatMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+                b.MessageReceived += message =>
+                {
+                    if (message.AuthorId == a.SelfId && message.Sticker is not null) received.TrySetResult(message);
+                };
+                var started = Stopwatch.StartNew();
+                a.SendChat(string.Empty, sticker: field);
+                var arrived = await Task.WhenAny(received.Task, Task.Delay(5000)) == received.Task;
+                var got = arrived ? received.Task.Result.Sticker : null;
+                var fieldOk = got is not null && got == field && received.Task.Result.Caption.Length == 0;
+                var fileOk = fieldOk && await WaitAsync(() => filesB.ContainsKey(field.Id), 15);
+                copy = filesB.GetValueOrDefault(field.Id);
+                networkOk = fileOk && copy is not null && RoomBlob.IdOf(copy) == field.Id;
+                line(networkOk
+                    ? $"Pela sala: B recebeu a figurinha (\"{got!.Name}\", {got.Description}) e baixou o arquivo de A em {started.ElapsedMilliseconds} ms, com o hash conferido."
+                    : fieldOk ? "FALHOU: a figurinha chegou em B, mas o arquivo não." : "FALHOU: a figurinha não chegou em B com o campo certo.");
+            }
+        }
+        catch (Exception exception)
+        {
+            Log.Error("Autoteste das figurinhas pela sala falhou", exception);
+            line($"FALHOU com erro na sala das figurinhas: {exception.GetType().Name}: {exception.Message}");
+        }
+        finally
+        {
+            await a.DisposeAsync();
+            await b.DisposeAsync();
+        }
+
+        // A cópia de B abre como num PC qualquer: os quadros e o som.
+        var openOk = false;
+        float[]? pcm = null;
+        if (copy is not null && Sticker.TryRead(copy) is { Audio: { } audioNote } opened)
+        {
+            var images = StickerImaging.Render(opened, 128);
+            pcm = VoiceNoteAudio.Decode(audioNote);
+            double sum = 0;
+            foreach (var sample in pcm) sum += sample * sample;
+            var rms = Math.Sqrt(sum / Math.Max(1, pcm.Length));
+            openOk = images.Count == opened.Frames.Count && Math.Abs(pcm.Length - opened.AudioMs * VoiceNote.SampleRate / 1000) <= VoiceNote.FrameSamples && rms > 0.05;
+            line(openOk
+                ? $"Aberta em B: {images.Count} quadros de {images[0].PixelWidth}×{images[0].PixelHeight} e o som com {pcm.Length / (double)VoiceNote.SampleRate:0.00} s, volume {20 * Math.Log10(rms):0.0} dBFS."
+                : $"FALHOU: a figurinha que chegou não abriu inteira ({images.Count} quadros, {pcm.Length} amostras, volume {rms:0.000}).");
+        }
+        else if (copy is not null) line("FALHOU: a figurinha que chegou em B não abriu.");
+
+        // No privado o arquivo vai cifrado: só a chave que vai dentro da mensagem abre, e cifrado ele não é uma figurinha.
+        var (sealedBlob, key) = DirectCrypto.SealBlob(animated);
+        var sealedField = ChatStickers.Describe(RoomBlob.IdOf(sealedBlob), sealedBlob.Length, parsed, "quadrado andando", key);
+        var sealedOk = sealedField.IsValid && Sticker.TryRead(sealedBlob) is null && DirectCrypto.OpenBlob(sealedBlob, key) is { } plain
+                       && plain.AsSpan().SequenceEqual(animated) && DirectCrypto.OpenBlob(sealedBlob, RandomNumberGenerator.GetBytes(32)) is null;
+        line(sealedOk ? "Privada: a figurinha cifrada só abre com a chave da mensagem." : "FALHOU: a figurinha cifrada não se comportou como deveria.");
+
+        // O som nos sons do app (como no chat, junto com a animação).
+        var playOk = true;
+        if (pcm is not null && HasSpeakers())
+        {
+            var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var clock = Stopwatch.StartNew();
+            var playback = AppSoundPlayer.Shared.PlayClip(pcm, channels: 1);
+            if (playback is null)
+            {
+                playOk = false;
+                line("FALHOU: a saída de som não abriu para o som da figurinha.");
+            }
+            else
+            {
+                playback.Ended += _ => ended.TrySetResult();
+                var finished = await Task.WhenAny(ended.Task, Task.Delay(TimeSpan.FromSeconds(8))) == ended.Task;
+                var seconds = clock.Elapsed.TotalSeconds;
+                playOk = finished && seconds is > 1.0 and < 4.0;
+                line(playOk ? $"Tocou nos sons do app em {seconds:0.00} s." : $"FALHOU: o som da figurinha levou {seconds:0.00} s{(finished ? string.Empty : " e não terminou")}.");
+                playback.Stop();
+            }
+        }
+        else if (pcm is not null) line("Sem saída de som neste PC: a reprodução do som da figurinha não foi conferida.");
+
+        try { Directory.Delete(folder, recursive: true); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { Log.Debug($"Pasta do autoteste ficou: {exception.Message}"); }
+
+        var ok = buildOk && gifOk && webpOk && networkOk && openOk && sealedOk && playOk;
+        line(ok ? "PASSOU: as figurinhas montam, abrem GIF e WebP, vão pela sala, chegam conferidas, abrem e tocam." : "FALHOU: as figurinhas não funcionaram como deveriam.");
+        return ok;
+    }
+
+    /// <summary>As cores (R, G, B, A) de cada quadro da figurinha nos pontos pedidos.</summary>
+    private static List<(byte R, byte G, byte B, byte A)[]> Colors(byte[] data, params (int X, int Y)[] points)
+    {
+        var result = new List<(byte, byte, byte, byte)[]>();
+        if (Sticker.TryRead(data) is not { } sticker) return result;
+        foreach (var image in StickerImaging.Render(sticker, Math.Max(sticker.Width, sticker.Height)))
+        {
+            var frame = StickerImaging.ToFrame(image);
+            result.Add(points.Select(p =>
+            {
+                var i = (Math.Clamp(p.Y, 0, frame.Height - 1) * frame.Width + Math.Clamp(p.X, 0, frame.Width - 1)) * 4;
+                return (frame.Pixels[i + 2], frame.Pixels[i + 1], frame.Pixels[i], frame.Pixels[i + 3]);
+            }).ToArray());
+        }
+        return result;
+    }
+
+    private static bool IsRed((byte R, byte G, byte B, byte A) c) => c.A > 200 && c.R > 170 && c.G < 140 && c.B < 140;
+    private static bool IsGreen((byte R, byte G, byte B, byte A) c) => c.A > 200 && c.G > 140 && c.R < 150 && c.B < 170;
+    private static bool IsBlue((byte R, byte G, byte B, byte A) c) => c.A > 200 && c.B > 170 && c.R < 150 && c.G < 170;
+
+    private static string Describe(List<(byte R, byte G, byte B, byte A)[]> colors)
+        => string.Join(" | ", colors.Select(frame => string.Join(" ", frame.Select(c => $"#{c.R:X2}{c.G:X2}{c.B:X2}/{c.A}"))));
 
     private static bool HasSpeakers()
     {

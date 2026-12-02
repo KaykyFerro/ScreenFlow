@@ -174,6 +174,7 @@ public sealed partial class NetworkRoom
                 {
                     if (message.Image is { } image) MaybeFetch(image.Blob, now, message.AuthorId);
                     if (message.Voice is { } voice) MaybeFetch(voice.Blob, now, message.AuthorId);
+                    if (message.Sticker is { } sticker) MaybeFetch(sticker.Blob, now, message.AuthorId);
                     MessageReceived?.Invoke(message);
                 }
                 break;

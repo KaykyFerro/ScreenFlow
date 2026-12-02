@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using ScreenFlow.Core;
 using ScreenFlow.Core.Diagnostics;
+using ScreenFlow.Core.Media;
 using ScreenFlow.Core.Room;
 using ScreenFlow.Infrastructure.Room;
 
@@ -350,6 +351,33 @@ public sealed class DirectService : IDirectTransport
     /// <summary>(1.5.0) Pede de novo o arquivo (cifrado) de uma mensagem de voz a quem mandou. false se a pessoa não está em nenhuma sala.</summary>
     internal bool FetchVoice(Guid peer, ChatVoice voice) => !_demo && Fetch(peer, voice.Blob);
 
+    /// <summary>
+    /// (1.5.0) Manda uma figurinha na conversa com <paramref name="peer"/>. O arquivo vai cifrado com uma chave só dele,
+    /// que vai dentro da mensagem (cifrada só para a pessoa): quem baixar o arquivo da sala não vê nada. Retorna o motivo
+    /// quando não deu.
+    /// </summary>
+    public string? SendSticker(Guid peer, byte[] data, string name)
+    {
+        if (Find(peer) is not { } row) return "Escolha uma conversa.";
+        if (data.Length > RoomBlob.MaxImageBytes - DirectCrypto.NonceBytes - DirectCrypto.TagBytes || Sticker.TryRead(data) is not { } parsed)
+            return "A figurinha não abriu.";
+        if (_demo)
+        {
+            var demo = ChatStickers.Describe(AppServices.Blobs.Put(data), data.Length, parsed, name);
+            AddRow(new DirectRecord((ulong)Random.Shared.NextInt64(1, long.MaxValue), AppServices.Room.SelfId, DateTimeOffset.Now, string.Empty,
+                State: DirectState.Delivered, DeliveredAt: DateTimeOffset.Now, Sticker: demo), row);
+            return null;
+        }
+        if (_chat is not { } chat) return Problem ?? "O chat privado não está funcionando neste PC.";
+        var (sealedBlob, key) = DirectCrypto.SealBlob(data);
+        var sticker = ChatStickers.Describe(AppServices.Blobs.Put(sealedBlob), sealedBlob.Length, parsed, name, key);
+        if (!sticker.IsValid) return "A figurinha não ficou pronta para mandar.";
+        return chat.Send(peer, new DirectPayload(string.Empty, Sticker: sticker), DateTimeOffset.UtcNow) is null ? "A figurinha não foi enviada." : null;
+    }
+
+    /// <summary>(1.5.0) Pede de novo o arquivo (cifrado) de uma figurinha a quem mandou. false se a pessoa não está em nenhuma sala.</summary>
+    internal bool FetchSticker(Guid peer, ChatSticker sticker) => !_demo && Fetch(peer, sticker.Blob);
+
     /// <summary>Aceita a chave nova da pessoa da conversa aberta (depois de conferir o código de segurança com ela).</summary>
     public void AcceptKey()
     {
@@ -419,6 +447,8 @@ public sealed class DirectService : IDirectTransport
         if (record.Image is { } image && !AppServices.Blobs.Has(image.BlobId)) Fetch(peer, new RoomBlobRef(image.BlobId, image.Size));
         // (1.5.0) A mensagem de voz é pequena: baixa logo (cifrada), para estar pronta quando você abrir a conversa.
         if (record.Voice is { } voice && !AppServices.Blobs.Has(voice.Id)) Fetch(peer, voice.Blob);
+        // (1.5.0) A figurinha também (cifrada).
+        if (record.Sticker is { } sticker && !AppServices.Blobs.Has(sticker.Id)) Fetch(peer, sticker.Blob);
         if (IsShowing(peer))
         {
             _chat?.MarkRead(peer);
@@ -546,7 +576,8 @@ public sealed class DirectService : IDirectTransport
         }
         var name = mine ? AppServices.Room.SelfName : conversation.Name;
         var image = record.Image is { } attached ? new ChatImage(attached.BlobId, attached.Size, attached.Width, attached.Height) : null;
-        var message = new RoomChatMessage(record.Author, name, record.Id, record.Time, record.Text, Image: image, File: record.File, Voice: record.Voice);
+        var message = new RoomChatMessage(record.Author, name, record.Id, record.Time, record.Text, Image: image, File: record.File, Voice: record.Voice,
+            Sticker: record.Sticker);
         var row = new ChatRow(message, mine)
         {
             Photo = PhotoOf(record.Author),

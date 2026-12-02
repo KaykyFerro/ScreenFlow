@@ -31,10 +31,11 @@ public partial class ChatPage : UserControl, IShellPage
     /// <summary>Mostrar quem está na rede: null segue a largura da janela; o botão de pessoas escolhe.</summary>
     private bool? _peopleWanted;
     /// <summary>
-    /// (1.5.0) O que estava escrito (e a imagem anexada) em cada servidor e em cada conversa privada, para não mandar no
-    /// lugar errado. A chave é o <see cref="RoomServer"/> ou o id da pessoa da conversa.
+    /// (1.5.0) O que estava escrito (e a imagem anexada, os arquivos, a gravação e a figurinha preparada) em cada servidor e
+    /// em cada conversa privada, para não mandar no lugar errado. A chave é o <see cref="RoomServer"/> ou o id da pessoa.
     /// </summary>
-    private readonly Dictionary<object, (string Text, PreparedImage? Image, List<PendingFile> Files, RecordedVoiceNote? Voice)> _drafts = [];
+    private readonly Dictionary<object, (string Text, PreparedImage? Image, List<PendingFile> Files, RecordedVoiceNote? Voice,
+        ScreenFlow.Core.Media.StickerInfo? Sticker)> _drafts = [];
     private object? _draftOwner;
     /// <summary>(1.5.0) Os arquivos anexados na caixa de escrever (cada um vira uma mensagem ao mandar).</summary>
     private readonly ObservableCollection<PendingFile> _pendingFiles = [];
@@ -73,6 +74,7 @@ public partial class ChatPage : UserControl, IShellPage
         ShowChannel();
         UpdateComposer();
         InitializeVoice();
+        InitializeStickers();
     }
 
     public void OnShown()
@@ -139,8 +141,8 @@ public partial class ChatPage : UserControl, IShellPage
         var voice = TakeVoiceDraft();
         if (_draftOwner is { } previous)
         {
-            if (Composer.Text.Length > 0 || _attachment is not null || _pendingFiles.Count > 0 || voice is not null)
-                _drafts[previous] = (Composer.Text, _attachment, _pendingFiles.ToList(), voice);
+            if (Composer.Text.Length > 0 || _attachment is not null || _pendingFiles.Count > 0 || voice is not null || _stickerDraft is not null)
+                _drafts[previous] = (Composer.Text, _attachment, _pendingFiles.ToList(), voice, _stickerDraft);
             else _drafts.Remove(previous);
         }
         _draftOwner = owner;
@@ -152,11 +154,14 @@ public partial class ChatPage : UserControl, IShellPage
             SetAttachment(draft.Image);
             foreach (var file in draft.Files) _pendingFiles.Add(file);
             RestoreVoiceDraft(draft.Voice);
+            // (1.5.0) A figurinha preparada volta se ainda estiver na biblioteca.
+            SetStickerDraft(draft.Sticker is { } sticker && AppServices.Stickers.Library.Has(sticker.Id) ? sticker : null);
         }
         else
         {
             Composer.Clear();
             SetAttachment(null);
+            SetStickerDraft(null);
         }
         UpdatePendingFiles();
     }
@@ -432,6 +437,7 @@ public partial class ChatPage : UserControl, IShellPage
         Composer.IsEnabled = true;
         AttachButton.IsEnabled = true;
         MicButton.IsEnabled = true;
+        StickerButton.IsEnabled = true;
         PeopleToggle.ToolTip = room.Active.IsSpace ? "Mostrar ou esconder quem está no servidor" : "Mostrar ou esconder quem está na rede";
         if (_messages is not null) _messages.CollectionChanged -= OnMessagesChanged;
         _messages = room.Messages;
@@ -637,6 +643,13 @@ public partial class ChatPage : UserControl, IShellPage
 
     private void Composer_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // (1.5.0) Esc tira a figurinha preparada.
+        if (e.Key == Key.Escape && _stickerDraft is not null)
+        {
+            SetStickerDraft(null);
+            e.Handled = true;
+            return;
+        }
         // Ctrl+V com uma imagem (print, imagem copiada do navegador ou arquivo copiado): anexa em vez de colar texto.
         if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control && !Clipboard.ContainsText())
         {
@@ -664,7 +677,7 @@ public partial class ChatPage : UserControl, IShellPage
     private void SendMessage()
     {
         var files = _pendingFiles.Where(f => f.IsReady).ToList();
-        if (string.IsNullOrWhiteSpace(Composer.Text) && _attachment is null && files.Count == 0)
+        if (string.IsNullOrWhiteSpace(Composer.Text) && _attachment is null && files.Count == 0 && _stickerDraft is null)
         {
             if (_pendingFiles.Count > 0) _shell.Toast(PendingProblem(), ToastKind.Info);
             return;
@@ -675,26 +688,42 @@ public partial class ChatPage : UserControl, IShellPage
             return;
         }
         var text = Composer.Text;
-        // O texto e a imagem colada vão primeiro; depois, um arquivo por mensagem (o texto vai junto com o primeiro).
-        if (_attachment is not null || files.Count == 0)
+        // O texto e a imagem colada vão primeiro; depois, um arquivo por mensagem (o texto vai junto com o primeiro); e
+        // (1.5.0) a figurinha preparada por último, numa mensagem só dela.
+        if (_attachment is not null || (files.Count == 0 && !string.IsNullOrWhiteSpace(text)))
         {
             if (!SendOne(text, _attachment, null)) return;
             text = string.Empty;
             Composer.Clear();
             SetAttachment(null);
         }
+        var sent = true;
         foreach (var pending in files)
         {
             var file = AppServices.Files.Share(pending, DirectMode ? AppServices.Direct.Current?.Id : null, out var problem);
             if (file is null)
             {
                 _shell.Toast(problem ?? "O arquivo não foi enviado.", ToastKind.Warning);
+                sent = false;
                 break;
             }
-            if (!SendOne(text, pending.Preview, file)) break;
+            if (!SendOne(text, pending.Preview, file))
+            {
+                sent = false;
+                break;
+            }
             text = string.Empty;
             Composer.Clear();
             _pendingFiles.Remove(pending);
+        }
+        if (sent && _stickerDraft is { } sticker)
+        {
+            if (SendStickerNow(sticker) is { } problem) _shell.Toast(problem, ToastKind.Warning);
+            else
+            {
+                SetStickerDraft(null);
+                if (string.IsNullOrWhiteSpace(Composer.Text)) Composer.Clear();
+            }
         }
         // Os que deram problema (mudaram, não abriram) ficam para você tirar.
         UpdatePendingFiles();
@@ -735,7 +764,7 @@ public partial class ChatPage : UserControl, IShellPage
     private void UpdateComposer()
     {
         var length = Composer.Text.Length;
-        SendButton.IsEnabled = !string.IsNullOrWhiteSpace(Composer.Text) || _attachment is not null || _pendingFiles.Any(f => f.IsReady);
+        SendButton.IsEnabled = !string.IsNullOrWhiteSpace(Composer.Text) || _attachment is not null || _pendingFiles.Any(f => f.IsReady) || _stickerDraft is not null;
         CounterText.Text = length >= 400 ? $"{length}/500" : string.Empty;
     }
 
@@ -1146,6 +1175,7 @@ public partial class ChatPage : UserControl, IShellPage
         Composer.IsEnabled = row is not null && direct.IsAvailable;
         AttachButton.IsEnabled = Composer.IsEnabled;
         MicButton.IsEnabled = Composer.IsEnabled;
+        StickerButton.IsEnabled = Composer.IsEnabled;
         Composer.Tag = row is null ? "Escolha uma conversa" : $"Mensagem para {row.Name}";
         EmptyTitle.Text = row is null ? "Mensagens diretas" : $"Começo da conversa com {row.Name}";
         EmptyText.Text = row is null

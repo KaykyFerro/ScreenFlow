@@ -230,6 +230,39 @@ public static class Screenshots
             await Go(window, window.ChatPage, 900);
         });
         window.ChatPage.ShowRecordingDemo(null, 0);
+        // (1.5.0) Figurinhas: uma animada com som, uma animada e uma estática no #campeonato, uma preparada para mandar e
+        // o painel (as abas, a grade do pacote e a prévia de baixo). Depois, o criador com um GIF e o fundo tirado.
+        DemoData.FillStickerLibrary(AppServices.Stickers.Library);
+        FrameworkElement? stickerPanel = null;
+        await Shot("45-figurinhas-no-chat.png", async () =>
+        {
+            AppServices.Room.Open.LoadDemoStickers();
+            AppServices.Room.SelectText("campeonato");
+            await Go(window, window.ChatPage, 900);
+            stickerPanel = window.ChatPage.ShowStickerDemo(true, AppServices.Stickers.Library.Packs.FirstOrDefault()?.Id.ToString("N"), "coração batendo", "GG");
+            await Task.Delay(900);
+        });
+        await Shot("46-painel-de-figurinhas.png", () => Task.Delay(300), () => stickerPanel!);
+        window.ChatPage.ShowStickerDemo(false);
+        StickerEditorWindow? stickerEditor = null;
+        await Shot("47-criador-de-figurinhas.png", async () =>
+        {
+            stickerEditor = new StickerEditorWindow(window, _ => null, null, DemoData.StickerSourceGif())
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -30000,
+                Top = -30000,
+                ShowActivated = false,
+                ShowInTaskbar = false,
+            };
+            stickerEditor.Show();
+            await Task.Delay(1200);
+            stickerEditor.ShowDemoOptions();
+            // A montagem espera 350 ms parada e roda fora da thread da interface.
+            for (var i = 0; i < 40 && !stickerEditor.HasResult; i++) await Task.Delay(250);
+            await Task.Delay(400);
+        }, () => WindowRoot(stickerEditor!));
+        stickerEditor?.Close();
         AppServices.Room.SelectText(null);
         ContextMenu? memberMenu = null;
         await Shot("28-volume-por-pessoa.png", async () =>

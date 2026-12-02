@@ -451,6 +451,12 @@ public sealed class RoomService
     /// <summary>(1.5.0) Pede o arquivo de uma mensagem de voz pelo servidor da mensagem (null: a sala da rede).</summary>
     internal bool FetchVoice(ChatVoice voice, Guid author, Guid? serverId) => (serverId is { } id ? FindServer(id) ?? Open : Open).FetchVoice(voice, author);
 
+    /// <summary>(1.5.0) Manda uma figurinha no canal de texto aberto do servidor aberto. Retorna o motivo quando não deu.</summary>
+    public string? SendSticker(byte[] data, string name) => _active.SendSticker(data, name);
+
+    /// <summary>(1.5.0) Pede o arquivo de uma figurinha pelo servidor da mensagem (null: a sala da rede).</summary>
+    internal bool FetchSticker(ChatSticker sticker, Guid author, Guid? serverId) => (serverId is { } id ? FindServer(id) ?? Open : Open).FetchSticker(sticker, author);
+
     /// <summary>(1.5.0) Os IPs de onde a pessoa fala com os servidores abertos (o servidor aberto primeiro).</summary>
     public IReadOnlyList<System.Net.IPAddress> AddressesOf(Guid peer)
         => new[] { _active }.Concat(AllServers).Select(s => s.AddressOf(peer)).OfType<System.Net.IPAddress>().Distinct().ToList();
@@ -522,6 +528,7 @@ public sealed class RoomService
         foreach (var server in AllServers) server.OnBlobArrived(id);
         AppServices.Direct.OnBlobArrived(id);
         AppServices.VoiceNotes.OnBlobArrived(id);
+        AppServices.Stickers.OnBlobArrived(id);
         AppServices.Direct.OnPhotosChanged();
     }
 
@@ -607,6 +614,7 @@ public sealed class RoomService
         AppServices.Direct.Stop();
         AppServices.Files.Stop();
         AppServices.StopVoiceNotes();
+        AppServices.StopStickers();
         _hub?.Dispose();
         _hub = null;
     }

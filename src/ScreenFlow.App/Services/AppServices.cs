@@ -56,6 +56,17 @@ public static class AppServices
     /// <summary>(1.5.0) Para as mensagens de voz se elas chegaram a abrir (o ScreenFlow fechando).</summary>
     internal static void StopVoiceNotes() => _voiceNotes?.Shutdown();
 
+    private static StickerService? _stickers;
+
+    /// <summary>
+    /// (1.5.0) As figurinhas: a biblioteca deste PC, as que chegam no chat, o som delas e o envio. Criadas na thread da
+    /// interface.
+    /// </summary>
+    public static StickerService Stickers => _stickers ??= new StickerService(System.Windows.Threading.Dispatcher.CurrentDispatcher);
+
+    /// <summary>(1.5.0) Para o som das figurinhas se elas chegaram a abrir (o ScreenFlow fechando).</summary>
+    internal static void StopStickers() => _stickers?.Shutdown();
+
     /// <summary>
     /// (1.5.0) A chave deste PC para o que o chat guarda cifrado (os arquivos mandados, os downloads parados, as
     /// mensagens de voz ouvidas). Criada na primeira vez e gravada cifrada nas configurações (DPAPI).

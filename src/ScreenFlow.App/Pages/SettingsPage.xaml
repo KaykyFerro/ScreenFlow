@@ -431,6 +431,7 @@
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
 
+                <StackPanel>
                 <!-- Voz da rede -->
                 <Border Style="{StaticResource Card}">
                     <StackPanel>
@@ -507,6 +508,47 @@
                         <CheckBox x:Name="MessageSoundsToggle" Style="{StaticResource Switch}" Content="Som quando chega mensagem no chat ou numa conversa privada"/>
                     </StackPanel>
                 </Border>
+
+                <!-- Figurinhas (1.5.0) -->
+                <Border x:Name="StickerCard" Style="{StaticResource Card}" Margin="0,22,0,0">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,18">
+                            <Border Style="{StaticResource IconTileViolet}" Width="38" Height="38" CornerRadius="11" TextElement.FontSize="16">
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE76E;"/>
+                            </Border>
+                            <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource Heading}" Text="Figurinhas"/>
+                                <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap"
+                                           Text="Como as figurinhas aparecem no chat e o limite das que você cria."/>
+                            </StackPanel>
+                        </DockPanel>
+                        <CheckBox x:Name="StickerAnimateToggle" Style="{StaticResource Switch}" Margin="0,0,0,8"
+                                  Content="Animar as figurinhas no chat (desligado: anima só com o mouse em cima ou com o som tocando)"/>
+                        <CheckBox x:Name="StickerAutoPlayToggle" Style="{StaticResource Switch}" Margin="0,0,0,18"
+                                  Content="Tocar sozinho o som das figurinhas que chegam (desligado: só quando você aperta o play)"/>
+                        <DockPanel Margin="0,0,0,6">
+                            <TextBlock x:Name="StickerKbValue" DockPanel.Dock="Right" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                            <TextBlock Style="{StaticResource Label}" Text="Tamanho máximo de cada figurinha" Margin="0"/>
+                        </DockPanel>
+                        <Slider x:Name="StickerKbSlider" Minimum="128" Maximum="1900" SmallChange="64" LargeChange="256" Margin="0,0,0,14"
+                                ValueChanged="StickerLimit_Changed" AutomationProperties.Name="Tamanho máximo de cada figurinha"/>
+                        <DockPanel Margin="0,0,0,6">
+                            <TextBlock x:Name="StickerSecondsValue" DockPanel.Dock="Right" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                            <TextBlock Style="{StaticResource Label}" Text="Duração máxima da animação" Margin="0"/>
+                        </DockPanel>
+                        <Slider x:Name="StickerSecondsSlider" Minimum="1" Maximum="10" SmallChange="1" LargeChange="2" TickFrequency="1" IsSnapToTickEnabled="True"
+                                Margin="0,0,0,14" ValueChanged="StickerLimit_Changed" AutomationProperties.Name="Duração máxima da animação"/>
+                        <DockPanel Margin="0,0,0,6">
+                            <TextBlock x:Name="StickerAudioValue" DockPanel.Dock="Right" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                            <TextBlock Style="{StaticResource Label}" Text="Duração máxima do som" Margin="0"/>
+                        </DockPanel>
+                        <Slider x:Name="StickerAudioSlider" Minimum="1" Maximum="30" SmallChange="1" LargeChange="5" TickFrequency="1" IsSnapToTickEnabled="True"
+                                Margin="0,0,0,14" ValueChanged="StickerLimit_Changed" AutomationProperties.Name="Duração máxima do som"/>
+                        <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap"
+                                   Text="Os limites valem para as figurinhas que você cria: para caber, o criador diminui o tamanho, os quadros por segundo ou a qualidade. As que chegam abrem como vieram (até 512 px). As figurinhas e os pacotes ficam na pasta de dados do ScreenFlow, em figurinhas."/>
+                    </StackPanel>
+                </Border>
+                </StackPanel>
 
                 <!-- Chat guardado -->
                 <StackPanel Grid.Column="2">
