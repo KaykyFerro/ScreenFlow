@@ -579,7 +579,7 @@
                         <Grid>
                             <Border Padding="{TemplateBinding Padding}" IsHitTestVisible="False">
                                 <TextBlock x:Name="Placeholder" Text="{TemplateBinding Tag}" Foreground="{DynamicResource TextSubtle}" VerticalAlignment="Center"
-                                           FontFamily="{TemplateBinding FontFamily}" Visibility="Collapsed" Margin="2,0,0,0"/>
+                                           FontFamily="{TemplateBinding FontFamily}" Visibility="Collapsed" Margin="2,0,0,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
                             </Border>
                             <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
                         </Grid>
