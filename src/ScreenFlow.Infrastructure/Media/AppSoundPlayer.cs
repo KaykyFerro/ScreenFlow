@@ -51,32 +51,34 @@ public sealed class AppSoundPlayer : IDisposable
     public void Play(AppSound sound) => Add(new ToneClip(sound));
 
     /// <summary>
-    /// Toca um trecho de áudio (estéreo, 48 kHz, intercalado). Devolve o controle da reprodução (pausar, pular, parar,
-    /// velocidade); ele termina sozinho no fim.
+    /// Toca um trecho de áudio (48 kHz; <paramref name="channels"/> 2 = estéreo intercalado, 1 = mono, que sai igual
+    /// nos dois lados). Devolve o controle da reprodução (pausar, pular, parar, velocidade), que termina sozinho no fim,
+    /// ou null se a saída de som não abriu.
     /// </summary>
-    public ClipPlayback PlayClip(float[] stereo, double speed = 1, TimeSpan? start = null)
+    public ClipPlayback? PlayClip(float[] samples, int channels = AudioProfile.Channels, double speed = 1, TimeSpan? start = null)
     {
-        var playback = new ClipPlayback(stereo, speed, start ?? TimeSpan.Zero);
-        Add(playback);
-        return playback;
+        var playback = new ClipPlayback(samples, channels, speed, start ?? TimeSpan.Zero);
+        return Add(playback) ? playback : null;
     }
 
-    private void Add(ISampleProvider provider)
+    private bool Add(ISampleProvider provider)
     {
         lock (_gate)
         {
-            if (_disposed) return;
+            if (_disposed) return false;
             try
             {
                 EnsureOpen();
                 _mixer.AddMixerInput(provider);
                 _lastSoundTick = Environment.TickCount64;
                 _idle.Change(IdleClose, IdleClose);
+                return true;
             }
             catch (Exception exception)
             {
                 Log.Warn($"Não deu para tocar o som do app: {exception.Message}");
                 Close();
+                return false;
             }
         }
     }
@@ -199,8 +201,10 @@ public sealed class ClipPlayback : ISampleProvider
     private const int Channels = AudioProfile.Channels;
 
     private readonly object _gate = new();
-    private readonly float[] _stereo;
-    private readonly TimeStretcher _stretcher = new(AudioProfile.SampleRate, Channels);
+    private readonly float[] _source;
+    private readonly int _sourceChannels;
+    private readonly TimeStretcher _stretcher;
+    private float[] _scratch = [];
     private int _position; // em quadros (amostra por canal)
     private double _speed;
     private bool _paused;
@@ -208,14 +212,17 @@ public sealed class ClipPlayback : ISampleProvider
     private bool _endedRaised;
     private float _fade = 1f;
 
-    internal ClipPlayback(float[] stereo, double speed, TimeSpan start)
+    internal ClipPlayback(float[] samples, int channels, double speed, TimeSpan start)
     {
-        _stereo = stereo;
+        if (channels is not (1 or Channels)) throw new ArgumentOutOfRangeException(nameof(channels));
+        _source = samples;
+        _sourceChannels = channels;
+        _stretcher = new TimeStretcher(AudioProfile.SampleRate, channels);
         _speed = TimeStretcher.CleanSpeed(speed);
         _position = Math.Clamp((int)(start.TotalSeconds * AudioProfile.SampleRate), 0, Frames);
     }
 
-    private int Frames => _stereo.Length / Channels;
+    private int Frames => _source.Length / _sourceChannels;
 
     public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(AudioProfile.SampleRate, Channels);
 
@@ -288,15 +295,7 @@ public sealed class ClipPlayback : ISampleProvider
             else
             {
                 var output = buffer.AsSpan(offset, count - count % Channels);
-                int written;
-                if (Math.Abs(_speed - 1) < 0.001)
-                {
-                    var floats = Math.Min(output.Length, (Frames - _position) * Channels);
-                    _stereo.AsSpan(_position * Channels, floats).CopyTo(output);
-                    written = floats / Channels;
-                    _position += written;
-                }
-                else written = _stretcher.Process(_stereo, ref _position, output, _speed);
+                var written = _sourceChannels == Channels ? ReadStereo(output) : ReadMono(output);
                 // Rampa curta depois de um pulo ou de mudar a velocidade.
                 for (var f = 0; f < written && _fade < 1f; f++)
                 {
@@ -310,5 +309,33 @@ public sealed class ClipPlayback : ISampleProvider
         }
         if (ended) Ended?.Invoke(this);
         return produced;
+    }
+
+    private int ReadStereo(Span<float> output)
+    {
+        if (Math.Abs(_speed - 1) >= 0.001) return _stretcher.Process(_source, ref _position, output, _speed);
+        var floats = Math.Min(output.Length, (Frames - _position) * Channels);
+        _source.AsSpan(_position * Channels, floats).CopyTo(output);
+        var written = floats / Channels;
+        _position += written;
+        return written;
+    }
+
+    /// <summary>Mono (a mensagem de voz): lê um lado só e copia para os dois.</summary>
+    private int ReadMono(Span<float> output)
+    {
+        var frames = output.Length / Channels;
+        if (_scratch.Length < frames) _scratch = new float[frames];
+        var mono = _scratch.AsSpan(0, frames);
+        int written;
+        if (Math.Abs(_speed - 1) >= 0.001) written = _stretcher.Process(_source, ref _position, mono, _speed);
+        else
+        {
+            written = Math.Min(frames, Frames - _position);
+            _source.AsSpan(_position, written).CopyTo(mono);
+            _position += written;
+        }
+        for (var f = 0; f < written; f++) output[f * Channels] = output[f * Channels + 1] = mono[f];
+        return written;
     }
 }

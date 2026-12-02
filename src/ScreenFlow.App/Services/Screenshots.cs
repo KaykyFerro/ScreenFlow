@@ -221,6 +221,15 @@ public static class Screenshots
             await Go(window, window.ChatPage, 1200);
         });
         window.ChatPage.ShowFilesDemo([]);
+        // (1.5.0) Mensagens de voz: uma ainda não ouvida (a bolinha), uma tocando no meio e uma sua; embaixo, gravando.
+        await Shot("44-mensagens-de-voz.png", async () =>
+        {
+            AppServices.Room.Open.LoadDemoVoices();
+            AppServices.Room.SelectText("campeonato");
+            window.ChatPage.ShowRecordingDemo(DemoLiveLevels(), 7_400);
+            await Go(window, window.ChatPage, 900);
+        });
+        window.ChatPage.ShowRecordingDemo(null, 0);
         AppServices.Room.SelectText(null);
         ContextMenu? memberMenu = null;
         await Shot("28-volume-por-pessoa.png", async () =>
@@ -364,6 +373,19 @@ public static class Screenshots
         return failed == 0 && saved > 0;
     }
 
+
+    /// <summary>(1.5.0) A onda ao vivo de exemplo (uma fala com pausas), para a captura da gravação.</summary>
+    private static byte[] DemoLiveLevels()
+    {
+        var random = new Random(44);
+        var levels = new byte[160];
+        for (var i = 0; i < levels.Length; i++)
+        {
+            var word = Math.Abs(Math.Sin(i * 0.23)) * Math.Abs(Math.Sin(i * 0.071 + 1));
+            levels[i] = (byte)Math.Clamp(Math.Round(255 * (0.08 + 0.8 * word) * (0.7 + 0.3 * random.NextDouble())), 8, 235);
+        }
+        return levels;
+    }
 
     /// <summary>(1.5.0) Dois arquivos de verdade numa pasta temporária, para a captura dos anexos (uma imagem e uma planilha).</summary>
     private static IReadOnlyList<string> DemoAttachments()

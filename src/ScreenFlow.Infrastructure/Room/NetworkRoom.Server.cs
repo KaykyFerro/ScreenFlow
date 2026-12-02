@@ -173,6 +173,7 @@ public sealed partial class NetworkRoom
                 if (_historyAsked.TryGetValue(sender, out var asked) && now - asked < TimeSpan.FromSeconds(20) && _history.Add(message) >= 0)
                 {
                     if (message.Image is { } image) MaybeFetch(image.Blob, now, message.AuthorId);
+                    if (message.Voice is { } voice) MaybeFetch(voice.Blob, now, message.AuthorId);
                     MessageReceived?.Invoke(message);
                 }
                 break;

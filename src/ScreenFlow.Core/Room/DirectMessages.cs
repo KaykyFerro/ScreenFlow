@@ -163,13 +163,14 @@ public sealed record DirectRecord(
     DirectImage? Image = null,
     DirectState State = DirectState.Pending,
     DateTimeOffset? DeliveredAt = null,
-    ChatFile? File = null);
+    ChatFile? File = null,
+    ChatVoice? Voice = null);
 
 /// <summary>
 /// O que vai cifrado dentro de uma mensagem privada: o texto e (opcional) uma imagem e (1.5.0) um arquivo (a imagem,
 /// quando vem com o arquivo, é a prévia dele).
 /// </summary>
-public sealed record DirectPayload(string Text, DirectImage? Image = null, ChatFile? File = null);
+public sealed record DirectPayload(string Text, DirectImage? Image = null, ChatFile? File = null, ChatVoice? Voice = null);
 
 /// <summary>
 /// (1.5.0) O formato e a cifra do chat privado. A mensagem vai num pacote <see cref="RoomPacketType.Direct"/>, endereçada
@@ -305,6 +306,7 @@ public static class DirectCrypto
         var room = MaxPlainBytes - 3;
         if (payload.Image is not null) room -= ImageFieldBytes;
         if (payload.File is { IsValid: true } file) room -= 3 + ChatFiles.Encode(file).Length;
+        if (payload.Voice is { IsValid: true, Key.Length: 32 } voice) room -= 3 + ChatVoices.Encode(voice, withKey: true).Length;
         return Math.Clamp(room, 0, MaxTextBytes);
     }
 
@@ -338,6 +340,8 @@ public static class DirectCrypto
             stream.Write(two);
             stream.Write(value);
         }
+        // A mensagem de voz privada vai com a chave do arquivo cifrado (só dentro desta mensagem, que já vai cifrada).
+        if (payload.Voice is { IsValid: true, Key.Length: 32 } voice) stream.Write(ChatVoices.Field(voice, withKey: true));
         return stream.ToArray();
     }
 
@@ -351,6 +355,7 @@ public static class DirectCrypto
         var offset = 3 + length;
         DirectImage? image = null;
         ChatFile? file = null;
+        ChatVoice? voice = null;
         while (offset + 3 <= plain.Length)
         {
             var field = plain[offset];
@@ -369,9 +374,10 @@ public static class DirectCrypto
                     value[(RoomBlob.IdBytes + 8)..].ToArray());
             }
             else if (field == ChatFiles.FileField && ChatFiles.TryDecode(value, out var decoded)) file = decoded;
+            else if (field == ChatVoices.VoiceField && ChatVoices.TryDecode(value, withKey: true, out var note)) voice = note;
         }
-        if (text.Length == 0 && image is null && file is null) return false;
-        payload = new DirectPayload(text, image, file);
+        if (text.Length == 0 && image is null && file is null && voice is null) return false;
+        payload = new DirectPayload(text, image, file, voice);
         return true;
     }
 

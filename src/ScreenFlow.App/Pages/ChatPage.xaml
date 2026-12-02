@@ -121,6 +121,116 @@
             </Setter>
         </Style>
 
+        <!-- (1.5.0) O botão redondo de tocar e pausar das mensagens de voz -->
+        <Style x:Key="VoicePlayButton" TargetType="Button">
+            <Setter Property="Width" Value="38"/>
+            <Setter Property="Height" Value="38"/>
+            <Setter Property="Background" Value="{DynamicResource AccentGradient}"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnAccent}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Root" CornerRadius="19" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.88"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource Text}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Root" Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- (1.5.0) A velocidade das mensagens de voz (1×, 1,5×, 2×) -->
+        <Style x:Key="VoiceSpeedButton" TargetType="Button" BasedOn="{StaticResource ChipButton}">
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="MinWidth" Value="42"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+
+        <!--
+            (1.5.0) O player de uma mensagem de voz, como no WhatsApp: tocar e pausar, a onda (clique ou arraste para
+            pular), o tempo, a velocidade e a bolinha de "ainda não ouvida". O mesmo na conversa e na prévia antes de mandar.
+        -->
+        <DataTemplate x:Key="VoiceNoteTemplate">
+            <Border x:Name="Bubble" Style="{StaticResource InsetCard}" Padding="8,8,10,7" Width="340" HorizontalAlignment="Left">
+                <Border.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="Ouvir do começo" Click="VoiceRestart_Click" IsEnabled="{Binding IsReady}"/>
+                        <MenuItem Header="Voltar 5 segundos" InputGestureText="←" Click="VoiceBack_Click" IsEnabled="{Binding IsReady}"/>
+                        <MenuItem Header="Avançar 5 segundos" InputGestureText="→" Click="VoiceForward_Click" IsEnabled="{Binding IsReady}"/>
+                    </ContextMenu>
+                </Border.ContextMenu>
+                <DockPanel>
+                    <Button x:Name="PlayButton" DockPanel.Dock="Left" Style="{StaticResource VoicePlayButton}" VerticalAlignment="Center"
+                            IsEnabled="{Binding CanPlay}" ToolTip="{Binding ButtonHint}" Click="VoicePlay_Click" PreviewKeyDown="VoicePlay_PreviewKeyDown">
+                        <Grid Width="20" Height="20">
+                            <TextBlock x:Name="PlayGlyph" Style="{StaticResource Icon}" Text="{Binding Glyph}" FontSize="14" HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                            <Ellipse x:Name="Spinner" Width="18" Height="18" StrokeThickness="2" StrokeDashArray="4 2.5" Visibility="Collapsed"
+                                     Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" RenderTransformOrigin="0.5,0.5">
+                                <Ellipse.RenderTransform>
+                                    <RotateTransform/>
+                                </Ellipse.RenderTransform>
+                            </Ellipse>
+                        </Grid>
+                    </Button>
+                    <Button DockPanel.Dock="Right" Style="{StaticResource VoiceSpeedButton}" Content="{Binding SpeedText}" ToolTip="{Binding SpeedHint}"
+                            VerticalAlignment="Top" Margin="8,1,0,0" Click="VoiceSpeed_Click"/>
+                    <StackPanel VerticalAlignment="Center" Margin="10,0,0,0">
+                        <controls:VoiceWaveform Levels="{Binding Levels}" Progress="{Binding Progress, Mode=OneWay}" Height="26" IsEnabled="{Binding IsReady}"
+                                                PlayedBrush="{DynamicResource AccentText}" RestBrush="{DynamicResource TextSubtle}"
+                                                ToolTip="Clique ou arraste para pular" SeekRequested="VoiceWave_SeekRequested"/>
+                        <DockPanel Margin="0,3,0,0">
+                            <Ellipse DockPanel.Dock="Right" Width="8" Height="8" Fill="{DynamicResource AccentText}" VerticalAlignment="Center" Margin="8,0,2,0"
+                                     ToolTip="Você ainda não ouviu" Visibility="{Binding IsUnplayed, Converter={StaticResource BoolToVisibility}}"/>
+                            <TextBlock Text="{Binding TimeText}" Style="{StaticResource Caption}" FontSize="11.5"/>
+                            <TextBlock x:Name="VoiceStatus" Text="{Binding StatusText}" Style="{StaticResource Caption}" FontSize="11.5" Margin="8,0,0,0"
+                                       TextTrimming="CharacterEllipsis" Visibility="{Binding HasStatus, Converter={StaticResource BoolToVisibility}}"/>
+                        </DockPanel>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding IsReady}" Value="False">
+                    <Setter TargetName="PlayButton" Property="Background" Value="{DynamicResource SurfaceRaised}"/>
+                    <Setter TargetName="PlayButton" Property="BorderBrush" Value="{DynamicResource BorderStrong}"/>
+                    <Setter TargetName="PlayButton" Property="Foreground" Value="{DynamicResource TextMuted}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsProblem}" Value="True">
+                    <Setter TargetName="VoiceStatus" Property="Foreground" Value="{DynamicResource Amber}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsLoading}" Value="True">
+                    <Setter TargetName="PlayGlyph" Property="Visibility" Value="Collapsed"/>
+                    <Setter TargetName="Spinner" Property="Visibility" Value="Visible"/>
+                    <DataTrigger.EnterActions>
+                        <BeginStoryboard x:Name="SpinStoryboard">
+                            <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="Spinner" Storyboard.TargetProperty="(UIElement.RenderTransform).(RotateTransform.Angle)"
+                                                 From="0" To="360" Duration="0:0:0.9" RepeatBehavior="Forever"/>
+                            </Storyboard>
+                        </BeginStoryboard>
+                    </DataTrigger.EnterActions>
+                    <DataTrigger.ExitActions>
+                        <StopStoryboard BeginStoryboardName="SpinStoryboard"/>
+                    </DataTrigger.ExitActions>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
         <!-- Alguém num canal de voz (anel verde = falando; botão direito = volume só para você) -->
         <DataTemplate x:Key="MemberTemplate">
             <Border x:Name="Member" CornerRadius="7" Padding="6,3" Margin="0,1" Background="Transparent" ToolTip="{Binding Hint}"
@@ -624,6 +734,9 @@
                                                     </DataTemplate>
                                                 </ContentControl.ContentTemplate>
                                             </ContentControl>
+                                            <!-- (1.5.0) Mensagem de voz: o player (o arquivo fica neste PC, conferido pelo SHA-256) -->
+                                            <ContentControl Content="{Binding VoicePlayer}" ContentTemplate="{StaticResource VoiceNoteTemplate}" HorizontalAlignment="Left"
+                                                            Margin="0,3,0,6" Focusable="False" Visibility="{Binding HasVoice, Converter={StaticResource BoolToVisibility}}"/>
                                             <!-- (1.5.0) Mensagem direta sua: esperando, enviada ou entregue -->
                                             <StackPanel Orientation="Horizontal" Margin="0,0,0,4" ToolTip="{Binding DeliveryHint}"
                                                         Visibility="{Binding ShowDelivery, Converter={StaticResource BoolToVisibility}}">
@@ -761,7 +874,35 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <DockPanel>
+                            <!-- (1.5.0) Gravando uma mensagem de voz, ou ouvindo a prévia antes de mandar -->
+                            <Border x:Name="VoiceBar" Style="{StaticResource InsetCard}" Padding="6" MinHeight="44" Visibility="Collapsed">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Left" Style="{StaticResource IconButton}" Content="&#xE74D;" Width="40" Height="40" MinHeight="40"
+                                            VerticalAlignment="Center" ToolTip="Descartar a gravação (Esc)" Click="VoiceDiscard_Click"/>
+                                    <Button x:Name="VoiceSendButton" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Width="46" MinHeight="40" Height="40" Padding="0"
+                                            Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Mandar a mensagem de voz (Enter)" Click="VoiceSend_Click">
+                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE724;" FontSize="16"/>
+                                    </Button>
+                                    <StackPanel x:Name="VoiceRecordingButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button x:Name="VoicePauseButton" Style="{StaticResource IconButton}" Content="&#xE769;" Width="40" Height="40" MinHeight="40"
+                                                ToolTip="Pausar a gravação" Click="VoicePause_Click"/>
+                                        <Button Style="{StaticResource IconButton}" Content="&#xE71A;" Width="40" Height="40" MinHeight="40"
+                                                ToolTip="Parar e ouvir antes de mandar" Click="VoiceStop_Click"/>
+                                    </StackPanel>
+                                    <Grid VerticalAlignment="Center" Margin="6,0,6,0">
+                                        <DockPanel x:Name="VoiceLivePanel">
+                                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0,12,0">
+                                                <Ellipse x:Name="VoiceRecordingDot" Width="10" Height="10" Fill="{DynamicResource Live}" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                                                <TextBlock x:Name="VoiceClock" Text="0:00" FontSize="14" FontWeight="SemiBold" MinWidth="40" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <controls:VoiceWaveform x:Name="VoiceLiveWave" Live="True" Height="28" RestBrush="{DynamicResource Live}" IsHitTestVisible="False"/>
+                                        </DockPanel>
+                                        <ContentControl x:Name="VoicePreview" ContentTemplate="{StaticResource VoiceNoteTemplate}" Focusable="False" HorizontalAlignment="Left"
+                                                        Visibility="Collapsed"/>
+                                    </Grid>
+                                </DockPanel>
+                            </Border>
+                            <DockPanel x:Name="ComposerRow">
                                 <Button x:Name="SendButton" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Width="46" MinHeight="44" Height="44" Padding="0"
                                         Margin="10,0,0,0" VerticalAlignment="Bottom" ToolTip="Enviar (Enter)" Click="Send_Click">
                                     <TextBlock Style="{StaticResource Icon}" Text="&#xE724;" FontSize="16"/>
@@ -769,6 +910,10 @@
                                 <Button x:Name="AttachButton" DockPanel.Dock="Left" Style="{StaticResource IconButton}" Content="&#xE723;" Width="44" Height="44"
                                         Margin="0,0,10,0" VerticalAlignment="Bottom" BorderBrush="{DynamicResource BorderStrong}" Background="{DynamicResource SurfaceRaised}"
                                         ToolTip="Anexar arquivos (fotos, vídeos, qualquer arquivo até 4 GB; ou arraste para cá, ou cole com Ctrl+V)" Click="Attach_Click"/>
+                                <!-- (1.5.0) Gravar uma mensagem de voz (do microfone escolhido nas Configurações) -->
+                                <Button x:Name="MicButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE720;" Width="44" Height="44"
+                                        Margin="10,0,0,0" VerticalAlignment="Bottom" BorderBrush="{DynamicResource BorderStrong}" Background="{DynamicResource SurfaceRaised}"
+                                        ToolTip="Gravar uma mensagem de voz (até 5 minutos)" Click="Mic_Click"/>
                                 <TextBox x:Name="Composer" Tag="Conversar em #geral" MinHeight="44" MaxHeight="132" Padding="14,11" AcceptsReturn="True"
                                          TextWrapping="Wrap" VerticalContentAlignment="Top" MaxLength="500" VerticalScrollBarVisibility="Auto"
                                          PreviewKeyDown="Composer_PreviewKeyDown" TextChanged="Composer_TextChanged"/>

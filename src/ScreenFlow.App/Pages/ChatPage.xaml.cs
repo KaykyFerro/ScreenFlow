@@ -13,6 +13,7 @@ using ScreenFlow.App.Services;
 using ScreenFlow.App.Windows;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Room;
+using ScreenFlow.Infrastructure.Room;
 
 namespace ScreenFlow.App.Pages;
 
@@ -33,7 +34,7 @@ public partial class ChatPage : UserControl, IShellPage
     /// (1.5.0) O que estava escrito (e a imagem anexada) em cada servidor e em cada conversa privada, para não mandar no
     /// lugar errado. A chave é o <see cref="RoomServer"/> ou o id da pessoa da conversa.
     /// </summary>
-    private readonly Dictionary<object, (string Text, PreparedImage? Image, List<PendingFile> Files)> _drafts = [];
+    private readonly Dictionary<object, (string Text, PreparedImage? Image, List<PendingFile> Files, RecordedVoiceNote? Voice)> _drafts = [];
     private object? _draftOwner;
     /// <summary>(1.5.0) Os arquivos anexados na caixa de escrever (cada um vira uma mensagem ao mandar).</summary>
     private readonly ObservableCollection<PendingFile> _pendingFiles = [];
@@ -71,6 +72,7 @@ public partial class ChatPage : UserControl, IShellPage
         };
         ShowChannel();
         UpdateComposer();
+        InitializeVoice();
     }
 
     public void OnShown()
@@ -133,9 +135,12 @@ public partial class ChatPage : UserControl, IShellPage
     {
         var owner = ComposerOwner;
         if (Equals(owner, _draftOwner)) return;
+        // (1.5.0) Uma mensagem de voz gravando (ou esperando para ir) fica no rascunho de quem era, parada.
+        var voice = TakeVoiceDraft();
         if (_draftOwner is { } previous)
         {
-            if (Composer.Text.Length > 0 || _attachment is not null || _pendingFiles.Count > 0) _drafts[previous] = (Composer.Text, _attachment, _pendingFiles.ToList());
+            if (Composer.Text.Length > 0 || _attachment is not null || _pendingFiles.Count > 0 || voice is not null)
+                _drafts[previous] = (Composer.Text, _attachment, _pendingFiles.ToList(), voice);
             else _drafts.Remove(previous);
         }
         _draftOwner = owner;
@@ -146,6 +151,7 @@ public partial class ChatPage : UserControl, IShellPage
             Composer.CaretIndex = Composer.Text.Length;
             SetAttachment(draft.Image);
             foreach (var file in draft.Files) _pendingFiles.Add(file);
+            RestoreVoiceDraft(draft.Voice);
         }
         else
         {
@@ -425,6 +431,7 @@ public partial class ChatPage : UserControl, IShellPage
         KeyBanner.Visibility = Visibility.Collapsed;
         Composer.IsEnabled = true;
         AttachButton.IsEnabled = true;
+        MicButton.IsEnabled = true;
         PeopleToggle.ToolTip = room.Active.IsSpace ? "Mostrar ou esconder quem está no servidor" : "Mostrar ou esconder quem está na rede";
         if (_messages is not null) _messages.CollectionChanged -= OnMessagesChanged;
         _messages = room.Messages;
@@ -735,6 +742,11 @@ public partial class ChatPage : UserControl, IShellPage
     /// <summary>Num canal criado, avisa que quem está numa versão antiga não vê (eles só têm o #geral).</summary>
     private void UpdateComposerHint()
     {
+        if (VoiceBar.Visibility == Visibility.Visible)
+        {
+            UpdateVoiceHint();
+            return;
+        }
         var room = AppServices.Room;
         if (DirectMode)
         {
@@ -1133,6 +1145,7 @@ public partial class ChatPage : UserControl, IShellPage
         SafetyPill.Visibility = row is { HasKey: true } ? Visibility.Visible : Visibility.Collapsed;
         Composer.IsEnabled = row is not null && direct.IsAvailable;
         AttachButton.IsEnabled = Composer.IsEnabled;
+        MicButton.IsEnabled = Composer.IsEnabled;
         Composer.Tag = row is null ? "Escolha uma conversa" : $"Mensagem para {row.Name}";
         EmptyTitle.Text = row is null ? "Mensagens diretas" : $"Começo da conversa com {row.Name}";
         EmptyText.Text = row is null

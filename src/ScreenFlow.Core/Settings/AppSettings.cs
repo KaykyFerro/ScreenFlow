@@ -155,6 +155,8 @@ public sealed class AppSettings
     public bool VoiceLeveler { get; set; } = true;
     /// <summary>(1.5.0) Som curto quando chega mensagem no chat ou numa conversa privada (nos Sons do aplicativo).</summary>
     public bool MessageSounds { get; set; } = true;
+    /// <summary>(1.5.0) A velocidade das mensagens de voz (1, 1,5 ou 2), a mesma para todas, como no WhatsApp.</summary>
+    public double VoiceNoteSpeed { get; set; } = 1;
 
     /// <summary>
     /// (1.5.0) O mixer: o volume da voz (VOIP), o das transmissões e o dos sons do app, cada um de 0 a 100% e com o seu
@@ -325,6 +327,7 @@ public sealed class AppSettings
         CaptureMasks = (CaptureMasks ?? []).Where(m => m is not null).Select(m => m.Clean()).OfType<RelativeRect>().Take(CaptureArea.MaxMasks - 1).ToList();
         VoiceSensitivity = Math.Clamp(VoiceSensitivity, 0, 1);
         MicGainDb = Math.Clamp(double.IsFinite(MicGainDb) ? Math.Round(MicGainDb, 1) : 0, VoiceProcessor.MinManualGainDb, VoiceProcessor.MaxManualGainDb);
+        VoiceNoteSpeed = VoiceNote.CleanSpeed(VoiceNoteSpeed);
         Mixer ??= new AudioMixerSettings();
         Mixer.Normalize();
         if (!Room.RoomInvite.TryParse(PrivateRoomCode, out _)) PrivateRoomCode = null;

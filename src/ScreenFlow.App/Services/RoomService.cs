@@ -445,6 +445,12 @@ public sealed class RoomService
 
     public bool Send(string text, PreparedImage? image = null, ChatFile? file = null) => _active.Send(text, image, file);
 
+    /// <summary>(1.5.0) Manda uma mensagem de voz no canal de texto aberto do servidor aberto.</summary>
+    public bool SendVoice(RecordedVoiceNote note) => _active.SendVoice(note);
+
+    /// <summary>(1.5.0) Pede o arquivo de uma mensagem de voz pelo servidor da mensagem (null: a sala da rede).</summary>
+    internal bool FetchVoice(ChatVoice voice, Guid author, Guid? serverId) => (serverId is { } id ? FindServer(id) ?? Open : Open).FetchVoice(voice, author);
+
     /// <summary>(1.5.0) Os IPs de onde a pessoa fala com os servidores abertos (o servidor aberto primeiro).</summary>
     public IReadOnlyList<System.Net.IPAddress> AddressesOf(Guid peer)
         => new[] { _active }.Concat(AllServers).Select(s => s.AddressOf(peer)).OfType<System.Net.IPAddress>().Distinct().ToList();
@@ -515,6 +521,7 @@ public sealed class RoomService
         PhotosVersion++;
         foreach (var server in AllServers) server.OnBlobArrived(id);
         AppServices.Direct.OnBlobArrived(id);
+        AppServices.VoiceNotes.OnBlobArrived(id);
         AppServices.Direct.OnPhotosChanged();
     }
 
@@ -599,6 +606,7 @@ public sealed class RoomService
         foreach (var server in AllServers) await server.StopAsync();
         AppServices.Direct.Stop();
         AppServices.Files.Stop();
+        AppServices.StopVoiceNotes();
         _hub?.Dispose();
         _hub = null;
     }

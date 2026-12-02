@@ -138,10 +138,11 @@ public sealed record RoomPresence(
 /// prévia dele; as versões antigas mostram a prévia e o texto <see cref="ChatFile.Placeholder"/>).
 /// </summary>
 public sealed record RoomChatMessage(Guid AuthorId, string AuthorName, ulong MessageId, DateTimeOffset Time, string Text, bool History = false,
-    ChatImage? Image = null, string? Channel = null, ChatFile? File = null)
+    ChatImage? Image = null, string? Channel = null, ChatFile? File = null, ChatVoice? Voice = null)
 {
-    /// <summary>A legenda da imagem ou do arquivo (vazia quando o texto é só o aviso para as versões antigas).</summary>
-    public string Caption => (Image is not null && Text == RoomPacket.ImagePlaceholder) || (File is not null && Text == File.Placeholder) ? string.Empty : Text;
+    /// <summary>A legenda da imagem, do arquivo ou da voz (vazia quando o texto é só o aviso para as versões antigas).</summary>
+    public string Caption => (Image is not null && Text == RoomPacket.ImagePlaceholder) || (File is not null && Text == File.Placeholder)
+        || (Voice is not null && Text == Voice.Placeholder) ? string.Empty : Text;
 
     /// <summary>O canal de texto (as mensagens sem canal, das versões antigas, são do "geral").</summary>
     public string ChannelName => Channel is { Length: > 0 } channel ? channel : RoomChannels.DefaultTextName;
@@ -435,6 +436,7 @@ public static partial class RoomPacket
             | (extras.Length > 0 ? ExtrasFlag : 0));
         offset += WriteShortString(buffer.AsSpan(offset), CleanName(message.AuthorName), MaxNameLength * 4);
         var clean = CleanText(message.Text);
+        if (clean.Length == 0 && message.Voice is { IsValid: true } voice) clean = voice.Placeholder;
         if (clean.Length == 0 && message.File is { IsValid: true } file) clean = file.Placeholder;
         if (clean.Length == 0 && image.attached is not null) clean = ImagePlaceholder;
         // O texto fica com o que sobra depois do resto (um arquivo anexado ocupa até ~370 bytes).
@@ -464,19 +466,25 @@ public static partial class RoomPacket
     /// <summary>Os campos novos (1.5.0) de uma mensagem do chat: [tipo][tamanho (2 bytes)][valor].</summary>
     private static byte[] EncodeExtras(RoomChatMessage message)
     {
-        if (message.File is not { IsValid: true } file) return [];
-        var value = ChatFiles.Encode(file);
-        var field = new byte[3 + value.Length];
-        field[0] = ChatFiles.FileField;
-        BinaryPrimitives.WriteUInt16BigEndian(field.AsSpan(1), (ushort)value.Length);
-        value.CopyTo(field, 3);
-        return field;
+        using var fields = new MemoryStream();
+        if (message.File is { IsValid: true } file)
+        {
+            var value = ChatFiles.Encode(file);
+            Span<byte> head = [ChatFiles.FileField, 0, 0];
+            BinaryPrimitives.WriteUInt16BigEndian(head[1..], (ushort)value.Length);
+            fields.Write(head);
+            fields.Write(value);
+        }
+        // Na sala a voz vai sem chave (o arquivo vai aberto, como as imagens; numa sala privada ou num servidor, a sala cifra).
+        if (message.Voice is { IsValid: true, Key: null } voice) fields.Write(ChatVoices.Field(voice, withKey: false));
+        return fields.ToArray();
     }
 
     /// <summary>Lê os campos novos; os que esta versão não conhece são pulados.</summary>
-    private static bool TryReadExtras(ReadOnlySpan<byte> data, out ChatFile? file)
+    private static bool TryReadExtras(ReadOnlySpan<byte> data, out ChatFile? file, out ChatVoice? voice)
     {
         file = null;
+        voice = null;
         var offset = 0;
         while (offset < data.Length)
         {
@@ -486,6 +494,7 @@ public static partial class RoomPacket
             offset += 3;
             if (offset + size > data.Length) return false;
             if (type == ChatFiles.FileField && ChatFiles.TryDecode(data.Slice(offset, size), out var decoded)) file = decoded;
+            else if (type == ChatVoices.VoiceField && ChatVoices.TryDecode(data.Slice(offset, size), withKey: false, out var note)) voice = note;
             offset += size;
         }
         return true;
@@ -540,8 +549,9 @@ public static partial class RoomPacket
             if (RoomChannels.IsDefaultText(channel)) channel = null;
         }
         ChatFile? file = null;
-        if (hasExtras && (!imageComplete || !TryReadExtras(body[offset..], out file))) return false;
-        message = new RoomChatMessage(author, name, id, time, text, history, image, channel, file);
+        ChatVoice? voice = null;
+        if (hasExtras && (!imageComplete || !TryReadExtras(body[offset..], out file, out voice))) return false;
+        message = new RoomChatMessage(author, name, id, time, text, history, image, channel, file, voice);
         return true;
     }
 

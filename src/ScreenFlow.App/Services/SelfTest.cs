@@ -33,6 +33,7 @@ public static class SelfTest
     private const int ServerHostMediaPort = 47903, ServerHostControlPort = 47904, ServerHostDiscoveryPort = 47905;
     private const int ServerRoomA = 47913, ServerRoomB = 47914;
     private const int SpaceHubA = 47915, SpaceHubB = 47916;
+    private const int VoiceNoteRoomA = 47917, VoiceNoteRoomB = 47918;
     private const int ServerControlPort = 47920, ServerMediaPort = 47921, ServerRoomPort = 47922;
 
     public static async Task<(bool Ok, string Report)> RunAsync()
@@ -105,9 +106,10 @@ public static class SelfTest
         var roomOk = await RoomTestAsync(Line);
         var serverOk = await ServerTestAsync(Line);
         var spacesOk = await SpacesTestAsync(Line);
+        var voiceNoteOk = await VoiceNoteTestAsync(Line);
         var soundOk = await PcSoundTestAsync(Line);
         var cropOk = CaptureCropTest(Line);
-        var all = ok && followOk && roomOk && serverOk && spacesOk && soundOk && cropOk;
+        var all = ok && followOk && roomOk && serverOk && spacesOk && voiceNoteOk && soundOk && cropOk;
         Line(all ? "PASSOU: tudo certo." : "FALHOU: veja as linhas acima.");
         return (all, report.ToString());
     }
@@ -613,6 +615,156 @@ public static class SelfTest
             only?.Dispose();
             tone?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// (1.5.0) Mensagem de voz, do começo ao fim: grava ~1,5 s de um tom pelo mesmo caminho do microfone (o tratamento da
+    /// voz e o Opus de 24 kbps), manda de uma sala para a outra no 127.0.0.1 (o campo novo da mensagem e o arquivo, que B
+    /// baixa e confere pelo SHA-256), abre a cópia de B como se fosse de outro PC, decodifica e confere duração, tamanho,
+    /// onda e som. Confere também a versão cifrada da conversa privada e, com saída de som, toca em 2× nos sons do app.
+    /// </summary>
+    private static async Task<bool> VoiceNoteTestAsync(Action<string> line)
+    {
+        line("Mensagem de voz: gravando ~1,5 s de um tom de teste.");
+        RecordedVoiceNote? note;
+        try
+        {
+            var recorder = new VoiceNoteRecorder(new ToneVoiceInput(), manualGainDb: 0, autoGain: true);
+            recorder.Start();
+            var recorded = await WaitAsync(() => recorder.DurationMs >= 1500, 10);
+            note = recorder.Finish();
+            if (!recorded || note is null)
+            {
+                line($"FALHOU: a gravação não andou (ficou em {recorder.DurationMs} ms).");
+                return false;
+            }
+        }
+        catch (Exception exception)
+        {
+            Log.Error("Autoteste da mensagem de voz falhou", exception);
+            line($"FALHOU com erro ao gravar a mensagem de voz: {exception.GetType().Name}: {exception.Message}");
+            return false;
+        }
+        var kbps = note.Data.Length * 8 / Math.Max(1.0, note.DurationMs);
+        line($"Gravada: {VoiceNote.Clock(note.DurationMs)} ({note.DurationMs} ms) em {note.Data.Length / 1024.0:0.0} KB ({kbps:0.0} kbps), onda de {note.Waveform.Length} barras.");
+        var formatOk = note.DurationMs is >= 1500 and <= 3000 && kbps is > 4 and < 40 && note.Waveform.Length == VoiceNote.WaveformBars && note.Waveform.Max() > 100;
+        if (!formatOk) line("FALHOU: o arquivo da mensagem de voz não ficou como deveria (duração, tamanho ou onda).");
+
+        // De uma sala para a outra: o campo da mensagem e o arquivo.
+        var voice = new ChatVoice(RoomBlob.IdOf(note.Data), note.Data.Length, note.DurationMs, note.Waveform);
+        var filesA = new Dictionary<string, byte[]> { [voice.Id] = note.Data };
+        var filesB = new System.Collections.Concurrent.ConcurrentDictionary<string, byte[]>();
+        var a = new NetworkRoom(Guid.NewGuid(), VoiceNoteRoomA, new RoomLocalState("Autoteste voz A"))
+        {
+            BroadcastTargets = () => [],
+            OutputEnabled = false,
+            BlobSource = id => filesA.GetValueOrDefault(id),
+            HasBlob = filesA.ContainsKey,
+        };
+        var b = new NetworkRoom(Guid.NewGuid(), VoiceNoteRoomB, new RoomLocalState("Autoteste voz B"))
+        {
+            BroadcastTargets = () => [],
+            OutputEnabled = false,
+            BlobSource = id => filesB.GetValueOrDefault(id),
+            HasBlob = filesB.ContainsKey,
+        };
+        b.BlobReceived += (id, data) => filesB[id] = data;
+        var networkOk = false;
+        byte[]? copy = null;
+        try
+        {
+            a.Start();
+            b.Start();
+            a.AddManualPeer(IPAddress.Loopback, VoiceNoteRoomB);
+            b.AddManualPeer(IPAddress.Loopback, VoiceNoteRoomA);
+            if (!await WaitAsync(() => a.Peers.Count == 1 && b.Peers.Count == 1, 8))
+            {
+                line("FALHOU: as salas da mensagem de voz não se encontraram em 8 segundos.");
+            }
+            else
+            {
+                var received = new TaskCompletionSource<RoomChatMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+                b.MessageReceived += message =>
+                {
+                    if (message.AuthorId == a.SelfId && message.Voice is not null) received.TrySetResult(message);
+                };
+                var started = Stopwatch.StartNew();
+                a.SendChat(string.Empty, voice: voice);
+                var arrived = await Task.WhenAny(received.Task, Task.Delay(5000)) == received.Task;
+                var field = arrived ? received.Task.Result.Voice : null;
+                var fieldOk = field is not null && field.Id == voice.Id && field.Size == voice.Size && field.DurationMs == voice.DurationMs
+                              && field.Waveform.AsSpan().SequenceEqual(voice.Waveform) && received.Task.Result.Caption.Length == 0;
+                var fileOk = fieldOk && await WaitAsync(() => filesB.ContainsKey(voice.Id), 15);
+                copy = filesB.GetValueOrDefault(voice.Id);
+                networkOk = fileOk && copy is not null && RoomBlob.IdOf(copy) == voice.Id;
+                line(networkOk
+                    ? $"Pela sala: B recebeu a mensagem ({received.Task.Result.Text}) e baixou o arquivo de A em {started.ElapsedMilliseconds} ms, com o hash conferido."
+                    : fieldOk ? "FALHOU: a mensagem de voz chegou em B, mas o arquivo não." : "FALHOU: a mensagem de voz não chegou em B com o campo certo.");
+            }
+        }
+        catch (Exception exception)
+        {
+            Log.Error("Autoteste da mensagem de voz pela sala falhou", exception);
+            line($"FALHOU com erro na sala da mensagem de voz: {exception.GetType().Name}: {exception.Message}");
+        }
+        finally
+        {
+            await a.DisposeAsync();
+            await b.DisposeAsync();
+        }
+
+        // A cópia de B abre como a de um PC qualquer: o contêiner, a duração e o som.
+        var decodeOk = false;
+        float[]? pcm = null;
+        if (VoiceNote.TryDecode(copy ?? note.Data) is { } opened)
+        {
+            pcm = VoiceNoteAudio.Decode(opened);
+            var tone = pcm.AsSpan(0, Math.Min(pcm.Length, VoiceFormat.SampleRate)); // o primeiro segundo é o tom
+            double sum = 0;
+            foreach (var sample in tone) sum += sample * sample;
+            var rms = Math.Sqrt(sum / Math.Max(1, tone.Length));
+            decodeOk = opened.DurationMs == note.DurationMs && Math.Abs(pcm.Length - note.DurationMs * VoiceFormat.SampleRate / 1000) <= VoiceFormat.FrameSamples && rms > 0.02;
+            line(decodeOk
+                ? $"Decodificada: {pcm.Length} amostras ({pcm.Length / (double)VoiceFormat.SampleRate:0.00} s), volume {20 * Math.Log10(rms):0.0} dBFS no tom."
+                : $"FALHOU: a mensagem de voz decodificada não bate ({pcm.Length} amostras, volume {rms:0.000}).");
+        }
+        else line("FALHOU: o arquivo da mensagem de voz não abriu.");
+
+        // Na conversa privada o arquivo vai cifrado: só a chave que vai dentro da mensagem abre.
+        var (sealedBlob, key) = DirectCrypto.SealBlob(note.Data);
+        var sealedOk = DirectCrypto.OpenBlob(sealedBlob, key) is { } plain && plain.AsSpan().SequenceEqual(note.Data)
+                       && DirectCrypto.OpenBlob(sealedBlob, RandomNumberGenerator.GetBytes(32)) is null && VoiceNote.TryDecode(sealedBlob) is null;
+        line(sealedOk ? "Privada: o arquivo cifrado só abre com a chave da mensagem." : "FALHOU: a mensagem de voz cifrada não se comportou como deveria.");
+
+        // Tocando em 2× nos sons do app (com o tom preservado): termina em mais ou menos metade do tempo.
+        var playOk = true;
+        if (pcm is not null && HasSpeakers())
+        {
+            var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var clock = Stopwatch.StartNew();
+            var playback = AppSoundPlayer.Shared.PlayClip(pcm, channels: 1, speed: 2);
+            if (playback is null)
+            {
+                playOk = false;
+                line("FALHOU: a saída de som não abriu para a mensagem de voz.");
+            }
+            else
+            {
+                playback.Ended += _ => ended.TrySetResult();
+                var finished = await Task.WhenAny(ended.Task, Task.Delay(TimeSpan.FromSeconds(10))) == ended.Task;
+                var seconds = clock.Elapsed.TotalSeconds;
+                playOk = finished && seconds < note.DurationMs / 1000.0 * 0.85;
+                line(playOk
+                    ? $"Tocou em 2× nos sons do app: {note.DurationMs / 1000.0:0.0} s de mensagem em {seconds:0.00} s."
+                    : $"FALHOU: tocando em 2× levou {seconds:0.00} s (a mensagem tem {note.DurationMs / 1000.0:0.0} s){(finished ? string.Empty : " e não terminou")}.");
+                playback.Stop();
+            }
+        }
+        else if (pcm is not null) line("Sem saída de som neste PC: a reprodução não foi conferida.");
+
+        var ok = formatOk && networkOk && decodeOk && sealedOk && playOk;
+        line(ok ? "PASSOU: a mensagem de voz grava, vai pela sala, chega conferida, abre e toca." : "FALHOU: a mensagem de voz não funcionou como deveria.");
+        return ok;
     }
 
     private static bool HasSpeakers()

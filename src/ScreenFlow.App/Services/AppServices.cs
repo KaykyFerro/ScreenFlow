@@ -48,6 +48,29 @@ public static class AppServices
     /// <summary>(1.5.0) Os arquivos do chat (mandar e baixar direto de um PC para o outro). Criados na thread da interface.</summary>
     public static FileService Files => _files ??= new FileService(System.Windows.Threading.Dispatcher.CurrentDispatcher);
 
+    private static VoiceNoteService? _voiceNotes;
+
+    /// <summary>(1.5.0) As mensagens de voz (gravar, tocar e as já ouvidas). Criadas na thread da interface.</summary>
+    public static VoiceNoteService VoiceNotes => _voiceNotes ??= new VoiceNoteService(System.Windows.Threading.Dispatcher.CurrentDispatcher);
+
+    /// <summary>(1.5.0) Para as mensagens de voz se elas chegaram a abrir (o ScreenFlow fechando).</summary>
+    internal static void StopVoiceNotes() => _voiceNotes?.Shutdown();
+
+    /// <summary>
+    /// (1.5.0) A chave deste PC para o que o chat guarda cifrado (os arquivos mandados, os downloads parados, as
+    /// mensagens de voz ouvidas). Criada na primeira vez e gravada cifrada nas configurações (DPAPI).
+    /// </summary>
+    public static byte[] FilesKey()
+    {
+        var settings = Settings.Current;
+        if (settings.FilesKey is not { Length: 32 })
+        {
+            settings.FilesKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+            Settings.Save();
+        }
+        return settings.FilesKey;
+    }
+
     /// <summary>(1.4.1) O que o instalador pediu ao abrir o ScreenFlow (instalar o Tailscale ou o Radmin VPN junto).</summary>
     public static StartupOptions Startup { get; set; } = StartupOptions.None;
 

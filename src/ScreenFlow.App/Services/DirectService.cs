@@ -325,6 +325,31 @@ public sealed class DirectService : IDirectTransport
         return chat.Send(row.Id, new DirectPayload(text, attached, file), DateTimeOffset.UtcNow) is null ? "A mensagem está vazia." : null;
     }
 
+    /// <summary>
+    /// (1.5.0) Manda uma mensagem de voz na conversa aberta. O arquivo vai cifrado com uma chave só dele, que vai dentro
+    /// da mensagem (cifrada só para a pessoa): quem baixar o arquivo da sala não ouve nada. Retorna o motivo quando não deu.
+    /// </summary>
+    public string? SendVoice(RecordedVoiceNote note)
+    {
+        if (_current is not { } row) return "Escolha uma conversa.";
+        if (note.Data.Length > RoomBlob.MaxImageBytes - DirectCrypto.NonceBytes - DirectCrypto.TagBytes) return "A mensagem de voz é grande demais para mandar.";
+        if (_demo)
+        {
+            var demo = new ChatVoice(AppServices.Blobs.Put(note.Data), note.Data.Length, note.DurationMs, note.Waveform);
+            AddRow(new DirectRecord((ulong)Random.Shared.NextInt64(1, long.MaxValue), AppServices.Room.SelfId, DateTimeOffset.Now, string.Empty,
+                State: DirectState.Delivered, DeliveredAt: DateTimeOffset.Now, Voice: demo), row);
+            return null;
+        }
+        if (_chat is not { } chat) return Problem ?? "O chat privado não está funcionando neste PC.";
+        var (sealedBlob, key) = DirectCrypto.SealBlob(note.Data);
+        var voice = new ChatVoice(AppServices.Blobs.Put(sealedBlob), sealedBlob.Length, note.DurationMs, note.Waveform, key);
+        if (!voice.IsValid) return "A mensagem de voz não ficou pronta para mandar.";
+        return chat.Send(row.Id, new DirectPayload(string.Empty, Voice: voice), DateTimeOffset.UtcNow) is null ? "A mensagem de voz não foi enviada." : null;
+    }
+
+    /// <summary>(1.5.0) Pede de novo o arquivo (cifrado) de uma mensagem de voz a quem mandou. false se a pessoa não está em nenhuma sala.</summary>
+    internal bool FetchVoice(Guid peer, ChatVoice voice) => !_demo && Fetch(peer, voice.Blob);
+
     /// <summary>Aceita a chave nova da pessoa da conversa aberta (depois de conferir o código de segurança com ela).</summary>
     public void AcceptKey()
     {
@@ -368,7 +393,7 @@ public sealed class DirectService : IDirectTransport
             LoadPicture(row);
             return;
         }
-        if (!Fetch(conversation.Id, image)) row.ImageState = ChatImageState.Failed;
+        if (!Fetch(conversation.Id, image.Blob)) row.ImageState = ChatImageState.Failed;
     }
 
     /// <summary>Um arquivo chegou (por qualquer servidor): pode ser a imagem de uma mensagem privada.</summary>
@@ -391,7 +416,9 @@ public sealed class DirectService : IDirectTransport
     {
         if (_current?.Id == peer && Find(peer) is { } current) AddRow(record, current);
         if (record.State != DirectState.Received) return;
-        if (record.Image is { } image && !AppServices.Blobs.Has(image.BlobId)) Fetch(peer, new ChatImage(image.BlobId, image.Size, image.Width, image.Height));
+        if (record.Image is { } image && !AppServices.Blobs.Has(image.BlobId)) Fetch(peer, new RoomBlobRef(image.BlobId, image.Size));
+        // (1.5.0) A mensagem de voz é pequena: baixa logo (cifrada), para estar pronta quando você abrir a conversa.
+        if (record.Voice is { } voice && !AppServices.Blobs.Has(voice.Id)) Fetch(peer, voice.Blob);
         if (IsShowing(peer))
         {
             _chat?.MarkRead(peer);
@@ -519,7 +546,7 @@ public sealed class DirectService : IDirectTransport
         }
         var name = mine ? AppServices.Room.SelfName : conversation.Name;
         var image = record.Image is { } attached ? new ChatImage(attached.BlobId, attached.Size, attached.Width, attached.Height) : null;
-        var message = new RoomChatMessage(record.Author, name, record.Id, record.Time, record.Text, Image: image, File: record.File);
+        var message = new RoomChatMessage(record.Author, name, record.Id, record.Time, record.Text, Image: image, File: record.File, Voice: record.Voice);
         var row = new ChatRow(message, mine)
         {
             Photo = PhotoOf(record.Author),
@@ -569,11 +596,11 @@ public sealed class DirectService : IDirectTransport
         row.ImageState = row.Picture is null ? ChatImageState.Failed : ChatImageState.Ready;
     }
 
-    /// <summary>Baixa a imagem (cifrada) de uma mensagem privada de quem mandou, pela sala em que ela está.</summary>
-    private bool Fetch(Guid peer, ChatImage image)
+    /// <summary>Baixa o arquivo (cifrado) de uma mensagem privada, a imagem ou a voz, de quem mandou, pela sala em que ela está.</summary>
+    private bool Fetch(Guid peer, RoomBlobRef blob)
     {
         if (_chat?.Store.Find(peer)?.IdentityKey is not { } key || Route(peer, key) is not { } server) return false;
-        server.FetchBlob(image.Blob, peer);
+        server.FetchBlob(blob, peer);
         return true;
     }
 

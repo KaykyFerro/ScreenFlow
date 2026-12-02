@@ -476,20 +476,27 @@ public sealed class RoomServer
     {
         Refresh();
         var referenced = false;
+        var voiced = false;
         foreach (var row in AllMessages())
         {
+            if (row.Message.Voice?.Id == id) voiced = true;
             if (row.Image?.Id != id) continue;
             referenced = true;
             LoadPicture(row);
         }
-        // A imagem de uma mensagem que já está na pasta do chat guardado vai para lá também.
-        if (referenced && _archive is { } archive && AppServices.Blobs.Get(id) is { } data) archive.AddImage(id, data);
+        // A imagem (ou, 1.5.0, a mensagem de voz) de uma mensagem que já está na pasta do chat guardado vai para lá também.
+        if ((referenced || voiced) && _archive is { } archive && AppServices.Blobs.Get(id) is { } data)
+        {
+            if (referenced) archive.AddImage(id, data);
+            if (voiced) archive.AddVoice(id, data);
+        }
     }
 
     private void OnBlobFailed(string id)
     {
         foreach (var row in AllMessages())
             if (row.Image?.Id == id && row.Picture is null) row.ImageState = ChatImageState.Failed;
+        AppServices.VoiceNotes.OnBlobFailed(id);
     }
 
     private IEnumerable<ChatRow> AllMessages() => _textRows.Values.SelectMany(channel => channel.Messages);
@@ -1345,6 +1352,34 @@ public sealed class RoomServer
         return _room is { IsRunning: true } room && room.SendChat(text, attached, channel, file) is not null;
     }
 
+    /// <summary>
+    /// (1.5.0) Manda uma mensagem de voz no canal de texto aberto. O arquivo fica neste PC e quem recebe baixa daqui (ou
+    /// de quem já baixou), conferido pelo SHA-256 como as imagens. false quando a sala está desligada.
+    /// </summary>
+    public bool SendVoice(RecordedVoiceNote note)
+    {
+        var voice = new ChatVoice(AppServices.Blobs.Put(note.Data), note.Data.Length, note.DurationMs, note.Waveform);
+        if (!voice.IsValid) return false;
+        var channel = _currentText.IsDefaultText ? null : _currentText.Name;
+        if (_demo)
+        {
+            AddMessage(new RoomChatMessage(SelfId, SelfName, (ulong)Random.Shared.NextInt64(), DateTimeOffset.Now, voice.Placeholder, Channel: channel, Voice: voice));
+            return true;
+        }
+        return _room is { IsRunning: true } room && room.SendChat(string.Empty, null, channel, null, voice) is not null;
+    }
+
+    /// <summary>
+    /// (1.5.0) Pede o arquivo de uma mensagem de voz a quem mandou e a todo mundo da sala (quem já ouviu também tem).
+    /// false quando a sala está desligada.
+    /// </summary>
+    internal bool FetchVoice(ChatVoice voice, Guid author)
+    {
+        if (_room is not { IsRunning: true } room) return false;
+        room.FetchBlob(voice.Blob, [author, .. People.Select(p => p.Id).Where(id => id != author)]);
+        return true;
+    }
+
     /// <summary>(1.5.0) O IP de onde a pessoa fala com este servidor (para baixar os arquivos dela direto).</summary>
     public System.Net.IPAddress? AddressOf(Guid peer) => _room is { IsRunning: true } room ? room.AddressOf(peer) : null;
 
@@ -1409,6 +1444,23 @@ public sealed class RoomServer
         else OnBlobFailed(id); // "Tentar de novo" pede para quem está na sala
     }
 
+    /// <summary>
+    /// (1.5.0) A mensagem de voz de uma mensagem guardada já saiu deste PC: busca na pasta do chat. Se não estiver lá, o
+    /// player já pediu para quem está na sala.
+    /// </summary>
+    private async void RestoreVoiceFromArchive(string id)
+    {
+        if (_archive is not { } archive || !_restoring.Add(id)) return;
+        var restored = false;
+        try
+        {
+            var data = await Task.Run(() => archive.ReadVoice(id));
+            restored = data is not null && AppServices.Blobs.Save(id, data);
+        }
+        catch (Exception exception) { Log.Debug($"Mensagem de voz do chat guardado: {exception.Message}"); }
+        if (restored) AppServices.VoiceNotes.OnBlobArrived(id);
+    }
+
     /// <summary>(1.5.0) Marca como lidos todos os canais do servidor (menu do servidor).</summary>
     public void MarkAllRead()
     {
@@ -1435,6 +1487,8 @@ public sealed class RoomServer
         var row = AddMessage(message);
         if (row is null) return;
         _archive?.Add(message, message.Image is { } image ? AppServices.Blobs.Get(image.Id) : null);
+        // (1.5.0) A sua mensagem de voz (ou uma que já chegou) vai para a pasta do chat junto.
+        if (_archive is { } archive && message.Voice is { } voice && AppServices.Blobs.Get(voice.Id) is { } recording) archive.AddVoice(voice.Id, recording);
         // (1.5.0) O servidor por rede guarda a conversa neste PC (cifrada), para continuar lá depois de fechar.
         _history?.Append(message with { History = false });
         if (row.IsMine || message.History) return;
@@ -1465,6 +1519,7 @@ public sealed class RoomServer
         while (index > 0 && messages[index - 1].Time > row.Time) index--;
         if (index == 0 && messages.Count >= ChannelCapacity) return null; // mais antiga que tudo o que cabe na tela
         LoadPicture(row);
+        if (fromArchive && message.Voice is { } voice && !AppServices.Blobs.Has(voice.Id)) RestoreVoiceFromArchive(voice.Id);
         messages.Insert(index, row);
         while (messages.Count > ChannelCapacity)
         {
@@ -1862,6 +1917,40 @@ public sealed class RoomServer
         AddMessage(new RoomChatMessage(SelfId, SelfName, 23, at(21, 7), "Regulamento atualizado", Channel: "campeonato", File: rules));
         files.DemoState(files.ItemFor(zip, bruno, "Bruno", mine: false), Core.Files.FileDownloadState.Downloading, 46, 3.4 * 1024 * 1024);
         files.ItemFor(rules, SelfId, SelfName, mine: true).UploadText = "Bruno está baixando · 62%";
+    }
+
+    /// <summary>
+    /// (1.5.0) Mensagens de voz de exemplo para as capturas: uma que você ainda não ouviu, uma tocando no meio e uma sua
+    /// (só a aparência: nada toca e nada vai para a rede).
+    /// </summary>
+    internal void LoadDemoVoices()
+    {
+        if (!_demo) return;
+        var ana = new Guid("0d6f3a52-8b1e-4c9a-a7f2-5e3b9c1d2f42");
+        var bruno = new Guid("9a2c7e14-3f5b-4d8a-b6e1-7c4f2a9d3e51");
+        var today = DateTimeOffset.Now.Date;
+        var at = (int h, int m) => new DateTimeOffset(today.AddHours(h).AddMinutes(m));
+        var first = DemoVoice(1, 23_400);
+        var second = DemoVoice(2, 41_800);
+        var mine = DemoVoice(3, 8_600);
+        AddMessage(new RoomChatMessage(bruno, "Bruno", 30, at(21, 10), first.Placeholder, Channel: "campeonato", Voice: first));
+        AddMessage(new RoomChatMessage(ana, "Ana Lu", 31, at(21, 12), second.Placeholder, Channel: "campeonato", Voice: second));
+        AddMessage(new RoomChatMessage(SelfId, SelfName, 32, at(21, 13), mine.Placeholder, Channel: "campeonato", Voice: mine));
+        VoiceNoteService.DemoState(AppServices.VoiceNotes.ItemFor(second, ana, false, null, Space?.Id), 0.42, playing: true);
+    }
+
+    /// <summary>Uma mensagem de voz de exemplo: a onda com jeito de fala (frases e pausas), sempre a mesma.</summary>
+    private static ChatVoice DemoVoice(int seed, int durationMs)
+    {
+        var random = new Random(seed);
+        var bars = new byte[VoiceNote.WaveformBars];
+        for (var i = 0; i < bars.Length; i++)
+        {
+            var phrase = 0.3 + 0.55 * Math.Abs(Math.Sin(i * 0.31 + seed));
+            var pause = random.NextDouble() < 0.1 ? 0.12 : 1;
+            bars[i] = (byte)Math.Clamp(Math.Round(255 * phrase * pause * (0.65 + 0.35 * random.NextDouble())), 10, 235);
+        }
+        return new ChatVoice(RoomBlob.IdOf(BitConverter.GetBytes(seed * 7919)), durationMs * 3, durationMs, bars);
     }
 
     /// <summary>

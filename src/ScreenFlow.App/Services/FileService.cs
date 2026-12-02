@@ -307,12 +307,7 @@ public sealed class FileService
         try
         {
             var settings = AppServices.Settings.Current;
-            if (settings.FilesKey is not { Length: 32 })
-            {
-                settings.FilesKey = RandomNumberGenerator.GetBytes(32);
-                AppServices.Settings.Save();
-            }
-            _key = settings.FilesKey;
+            _key = AppServices.FilesKey();
             _folder = Path.Combine(AppInfo.DataDirectory, "arquivos");
             Directory.CreateDirectory(StatesFolder);
             _shares = new FileShareRegistry(Path.Combine(_folder, "mandados.dat"), _key);

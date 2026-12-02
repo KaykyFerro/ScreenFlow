@@ -411,6 +411,18 @@ public sealed class ChatRow : RoomRowBase
     public FileTransferItem? Transfer { get; }
     public bool HasFile => Transfer is not null;
 
+    private VoiceNoteItem? _voicePlayer;
+
+    /// <summary>
+    /// (1.5.0) O player da mensagem de voz (null sem mensagem de voz). Criado na primeira vez que a tela pede, quando o
+    /// servidor e a conversa da mensagem já estão preenchidos.
+    /// </summary>
+    public VoiceNoteItem? VoicePlayer => Message.Voice is { IsValid: true } voice
+        ? _voicePlayer ??= AppServices.VoiceNotes.ItemFor(voice, AuthorId, IsMine, DirectPeer, ServerId)
+        : null;
+
+    public bool HasVoice => Message.Voice is { IsValid: true };
+
     /// <summary>A prévia é de um vídeo (mostra o botão de tocar e a duração por cima).</summary>
     public bool IsVideoPreview => HasImage && Transfer is { IsVideo: true };
     public string VideoDuration => Transfer is { File.Duration: > 0 } item ? FileTransferItem.DurationText(item.File.Duration) : string.Empty;
