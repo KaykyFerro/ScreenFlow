@@ -106,7 +106,7 @@ public class ReleaseConsistencyTests
     public void EveryProjectOfTheSolutionIsBuiltAndTheTestsRunInTheWindowsPipeline()
     {
         var solution = Read("ScreenFlow.sln");
-        foreach (var project in new[] { "ScreenFlow.App", "ScreenFlow.Core", "ScreenFlow.Infrastructure", "ScreenFlow.Server", "ScreenFlow.Tests" })
+        foreach (var project in new[] { "ScreenFlow.App", "ScreenFlow.Core", "ScreenFlow.Infrastructure", "ScreenFlow.Server", "ScreenFlow.Tests", "ScreenFlow.WindowsTests" })
             Assert.Contains($"\"{project}\"", solution);
         var windows = Read(".github/workflows/windows-build.yml");
         Assert.Contains("dotnet test ScreenFlow.sln", windows);
