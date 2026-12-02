@@ -470,16 +470,12 @@ public static partial class RoomPacket
         using var fields = new MemoryStream();
         if (message.File is { IsValid: true } file)
         {
-            var value = ChatFiles.Encode(file);
-            Span<byte> head = [ChatFiles.FileField, 0, 0];
-            BinaryPrimitives.WriteUInt16BigEndian(head[1..], (ushort)value.Length);
-            fields.Write(head);
-            fields.Write(value);
+            RoomFields.Write(fields, ChatFiles.FileField, ChatFiles.Encode(file));
         }
         // Na sala a voz vai sem chave (o arquivo vai aberto, como as imagens; numa sala privada ou num servidor, a sala cifra).
-        if (message.Voice is { IsValid: true, Key: null } voice) fields.Write(ChatVoices.Field(voice, withKey: false));
+        if (message.Voice is { IsValid: true, Key: null } voice) RoomFields.Write(fields, ChatVoices.VoiceField, ChatVoices.Encode(voice, withKey: false));
         // A figurinha também vai sem chave na sala (como as imagens).
-        if (message.Sticker is { IsValid: true, Key: null } sticker) fields.Write(ChatStickers.Field(sticker, withKey: false));
+        if (message.Sticker is { IsValid: true, Key: null } sticker) RoomFields.Write(fields, ChatStickers.StickerField, ChatStickers.Encode(sticker, withKey: false));
         return fields.ToArray();
     }
 

@@ -329,23 +329,13 @@ public static class DirectCrypto
             BinaryPrimitives.WriteUInt16BigEndian(value.AsSpan(RoomBlob.IdBytes + 4), (ushort)Math.Clamp(image.Width, 0, ushort.MaxValue));
             BinaryPrimitives.WriteUInt16BigEndian(value.AsSpan(RoomBlob.IdBytes + 6), (ushort)Math.Clamp(image.Height, 0, ushort.MaxValue));
             image.Key.CopyTo(value, RoomBlob.IdBytes + 8);
-            stream.WriteByte(ImageField);
-            BinaryPrimitives.WriteUInt16BigEndian(two, (ushort)value.Length);
-            stream.Write(two);
-            stream.Write(value);
+            RoomFields.Write(stream, ImageField, value);
         }
-        if (payload.File is { IsValid: true } file)
-        {
-            var value = ChatFiles.Encode(file);
-            stream.WriteByte(ChatFiles.FileField);
-            BinaryPrimitives.WriteUInt16BigEndian(two, (ushort)value.Length);
-            stream.Write(two);
-            stream.Write(value);
-        }
+        if (payload.File is { IsValid: true } file) RoomFields.Write(stream, ChatFiles.FileField, ChatFiles.Encode(file));
         // A mensagem de voz privada vai com a chave do arquivo cifrado (só dentro desta mensagem, que já vai cifrada).
-        if (payload.Voice is { IsValid: true, Key.Length: 32 } voice) stream.Write(ChatVoices.Field(voice, withKey: true));
+        if (payload.Voice is { IsValid: true, Key.Length: 32 } voice) RoomFields.Write(stream, ChatVoices.VoiceField, ChatVoices.Encode(voice, withKey: true));
         // A figurinha privada também vai com a chave do arquivo cifrado.
-        if (payload.Sticker is { IsValid: true, Key.Length: 32 } sticker) stream.Write(ChatStickers.Field(sticker, withKey: true));
+        if (payload.Sticker is { IsValid: true, Key.Length: 32 } sticker) RoomFields.Write(stream, ChatStickers.StickerField, ChatStickers.Encode(sticker, withKey: true));
         return stream.ToArray();
     }
 

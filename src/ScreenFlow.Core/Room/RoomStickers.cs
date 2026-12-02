@@ -114,17 +114,6 @@ public static class ChatStickers
         return true;
     }
 
-    /// <summary>[tipo][tamanho (2)][valor], pronto para ir nos campos novos.</summary>
-    internal static byte[] Field(ChatSticker sticker, bool withKey)
-    {
-        var value = Encode(sticker, withKey);
-        var field = new byte[3 + value.Length];
-        field[0] = StickerField;
-        BinaryPrimitives.WriteUInt16BigEndian(field.AsSpan(1), (ushort)value.Length);
-        value.CopyTo(field, 3);
-        return field;
-    }
-
     /// <summary>A figurinha que descreve um arquivo já conferido (<paramref name="data"/> é o contêiner aberto em <paramref name="sticker"/>).</summary>
     public static ChatSticker Describe(string id, int size, Sticker sticker, string? name, byte[]? key = null)
         => new(id, size, sticker.Width, sticker.Height, sticker.IsAnimated, sticker.AudioMs, CleanName(name), key);
