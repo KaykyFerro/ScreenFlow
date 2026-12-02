@@ -69,6 +69,12 @@ public sealed class FileTransferTests : IDisposable
         Assert.True(FileNames.IsDangerous("planilha.xlsm"));
         Assert.False(FileNames.IsDangerous("fotos.zip"));
         Assert.False(FileNames.IsDangerous("video.mp4"));
+        // (auditoria 1.5.0) Atalhos do Windows, temas, área de trabalho remota, suplementos e scripts também.
+        foreach (var name in new[] { "x.search-ms", "x.library-ms", "x.settingcontent-ms", "x.theme", "x.themepack", "x.rdp", "x.one",
+                     "x.accde", "x.xla", "x.py", "x.wsb", "x.diagcab", "x.mht" })
+            Assert.True(FileNames.IsDangerous(name), name);
+        Assert.False(FileNames.IsDangerous("relatorio.docx"));
+        Assert.False(FileNames.IsDangerous("planilha.xls"));
         Assert.Equal(ChatFileKind.Image, FileNames.KindOf("a.JPG"));
         Assert.Equal(ChatFileKind.Video, FileNames.KindOf("a.mkv"));
         Assert.Equal(ChatFileKind.Audio, FileNames.KindOf("a.mp3"));
