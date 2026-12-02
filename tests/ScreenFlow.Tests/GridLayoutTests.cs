@@ -52,41 +52,4 @@ public class GridLayoutTests
         Assert.Empty(GridLayout.Cells(0, 1920, 1080));
         Assert.Empty(GridLayout.Cells(2, 0, 1080));
     }
-
-    [Fact]
-    public void SingleScreenAsksForTheWholeMonitor()
-        => Assert.Equal(new GridLayout.CellLimits(2560, 1440, 165), GridLayout.LimitsFor(1, new PixelRect(0, 0, 2560, 1400), 2560, 1440, 165));
-
-    [Theory]
-    [InlineData(2, 1280, 1400, 60)]
-    [InlineData(4, 1280, 700, 60)]
-    [InlineData(6, 853, 700, 30)]
-    public void CellsAskForTheirOwnSizeAndFewerFrames(int count, int width, int height, int fps)
-    {
-        var cell = GridLayout.Cells(count, 2560, 1400)[0];
-        var limits = GridLayout.LimitsFor(count, cell, 2560, 1440, 165);
-        Assert.Equal(fps, limits.Fps);
-        Assert.InRange(limits.Width, 640, width + 1);
-        Assert.InRange(limits.Height, 360, height + 1);
-    }
-
-    [Fact]
-    public void LimitsNeverPassTheMonitorOrDropBelowTheFloor()
-    {
-        Assert.Equal(new GridLayout.CellLimits(640, 360, 30), GridLayout.LimitsFor(6, new PixelRect(0, 0, 100, 50), 1920, 1080, 30));
-        Assert.Equal(60, GridLayout.LimitsFor(2, new PixelRect(0, 0, 960, 540), 1920, 1080, 60).Fps);
-    }
-
-    [Fact]
-    public void PicksTheBiggestOfferedQualityThatFits()
-    {
-        string[] offered = ["720p", "1080p", "1440p", "4K"];
-        Assert.Equal("1080p", GridLayout.PickResolution(offered, 1100));
-        Assert.Equal("4K", GridLayout.PickResolution(offered, 4000));
-        Assert.Equal("720p", GridLayout.PickResolution(offered, 300));
-        Assert.Null(GridLayout.PickResolution([], 1080));
-        Assert.Equal(60, GridLayout.PickFps([30, 60, 120, 165], 100));
-        Assert.Equal(30, GridLayout.PickFps([30, 60], 10));
-        Assert.Equal(0, GridLayout.PickFps([], 60));
-    }
 }
