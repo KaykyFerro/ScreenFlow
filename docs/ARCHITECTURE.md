@@ -165,6 +165,51 @@ O `TailscaleCli` acha o `tailscale.exe`, lê o estado com `tailscale status --js
 
 Sem o Radmin VPN, a Visão geral e a Transmissão oferecem **Instalar o Radmin VPN**. O `RadminInstaller` lê a página oficial e pega o link do instalador mais novo (`RadminDownload`, no Core, com testes: só HTTPS, só os endereços da Famatech e só um arquivo `Radmin_VPN_x.y.z.exe`; se a página mudar, usa a última versão conhecida). Baixa com barra de progresso, confere a assinatura Authenticode com o `WinVerifyTrust` (arquivo íntegro, certificado confiável) e exige que quem assinou seja a Famatech; se não conferir, apaga o arquivo. Depois roda o instalador (Inno Setup) com `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-` como administrador (o Windows pede permissão), explica o código de saída e abre o Radmin VPN para a pessoa entrar numa rede. Com o Radmin já instalado e sem rede, o botão vira **Abrir o Radmin VPN** (o programa é achado pelo registro de desinstalação).
 
+## Seguir a troca de quem transmite (1.5.0)
+
+O `bye` ganhou `code`, `resumeSeconds` e `nextMode`. Com o botão **Trocar** (tela, câmera ou festa de música), o host manda o `bye` com o modo novo e 45 s de espera; ao encerrar, manda 180 s (o máximo aceito é 600). Quem assiste fica esperando e entra sozinho na transmissão nova, direto ou pelo servidor ScreenFlow, que também segura a transmissão esperando o host. Quem já assistia volta sem pedir aprovação de novo. Uma versão antiga lê só o `reason` e reconecta como numa queda.
+
+## Tratamento da voz e mixer (1.5.0)
+
+- **Quem fala** (`VoiceProcessing`, no Core, com testes): volume do microfone (−12 a +24 dB), ganho automático que só aprende nos trechos com fala (não sobe o ruído), compressor leve e limitador. **Quem ouve**: um nivelador por pessoa (até +12 dB para quem chega baixo ou numa versão antiga) e um limitador no fim do mix.
+- **Buffer da voz**: o fim de uma frase não conta mais como buraco da rede (antes o atraso subia 10 ms por frase, até 240 ms), e o som entra e sai em rampa, sem estalos.
+- **Mixer** (`AudioMixer`, `MixerPanel`): três barramentos independentes, `Voip`, `Streams` e `AppSounds`, cada um de 0 a 100% na curva do ouvido (`MixerCurve`), com mudo. Eles só se juntam na saída do Windows, então um nunca muda o outro, e o volume do Windows não é tocado. A voz da sala vai no `Voip`, o som das transmissões no `Streams` e os avisos, as mensagens de voz e as figurinhas no `AppSounds` (`AppSoundPlayer`). Vale na hora e fica guardado sozinho; todos os mixers abertos andam juntos.
+
+## Servidores por rede do Radmin (1.5.0)
+
+- **Chave** (`SpaceKeys`, no Core): PBKDF2-SHA256 (200 000 rodadas) do nome da rede do Radmin (sem espaços sobrando, sem invisíveis, em minúsculas) e da senha dela, ou a chave de um convite `SF2-…`. Quem está na mesma rede chega na mesma chave sem trocar nada; quem está em outra rede não abre nada, mesmo vendo os mesmos PCs pelo adaptador do Radmin.
+- **Porta** (`RoomHub`): a UDP 47802 é dividida entre a sala da rede e os servidores. Cada pacote lacrado (AES-256-GCM, `RoomSeal`) vai só para o servidor cuja chave tem a mesma etiqueta; o resto (anúncios das transmissões, sala aberta e sala privada) vai para a sala da rede.
+- **Canais** replicados entre os PCs (o último a mudar vale, com lápides para os apagados). Quem está no servidor conta aos outros quem mais está nele, só com endereços das redes deste PC.
+- **App**: um `RoomServer` por servidor e o `RoomService` como coordenador (a voz fica em um servidor por vez). A lista fica em `servers.json` e o histórico de cada servidor em `servers/{id}.history`, cifrado (`EncryptedLog`, AES-256-GCM, com a chave protegida pelo DPAPI).
+
+## Conversas privadas (1.5.0)
+
+- **Identidade** (`DirectIdentity`): cada pessoa tem uma chave P-256, guardada com o DPAPI. A chave pública vai na presença e é fixada na primeira vez (TOFU). Uma chave diferente depois disso bloqueia a conversa até a pessoa aceitar, e o código de segurança (20 números, SHA-256 das duas chaves públicas) permite conferir com a outra pessoa.
+- **Mensagens** (`DirectChat`, pacotes `Direct`/`DirectAck`): AES-GCM com a chave do par (ECDH + HKDF), confirmação de entrega assinada, fila com novas tentativas e sem duplicar. Imagens, arquivos, mensagens de voz e figurinhas vão lacrados com uma chave própria (`DirectCrypto.SealBlob`), que só viaja dentro da mensagem cifrada.
+- **Neste PC** (`DirectStore`): histórico e lista de conversas cifrados.
+
+## Arquivos do chat (TCP 47803, 1.5.0)
+
+- O arquivo fica no PC de quem mandou (`FileShares`, até 2000, por 30 dias) e vem direto de lá por TCP (`FileTransferServer`, `FileDownload`, protocolo `SFF1`). A mensagem leva o nome, o tamanho, o SHA-256, a prévia e a chave; pelo servidor ScreenFlow, os endereços de quem mandou vêm só da mensagem.
+- **Cifra**: sessão por HKDF a partir da chave da mensagem, prova HMAC de que quem pede tem a chave, blocos de 256 KB em AES-GCM.
+- **Download**: em `{destino}.sfpart`, com o estado cifrado em `arquivos/baixando` (continua depois de fechar o app), até 3 ao mesmo tempo, SHA-256 conferido no fim (se não bater, o pedaço é apagado) e `Zone.Identifier` com `ZoneId=3`. Nomes limpos por `FileNames` (sem caminho, sem nomes reservados do Windows, sem extensão escondida). Programas e scripts nunca abrem pelo app.
+- Limites: até 10 arquivos por vez e 4 GB cada. Vídeos tocam na `ChatVideoWindow` (MediaElement, codecs do Windows, fora do mixer).
+
+## Mensagens de voz (1.5.0)
+
+Opus 24 kbps mono, quadros de 20 ms, até 5 minutos (cerca de 190 KB por minuto), no contêiner `SFV1` (`VoiceNote`). A gravação usa o mesmo tratamento do microfone da voz. Vai como arquivo da sala (até 2 MB, conferido por SHA-256) no campo 3 dos extras do chat (`ChatVoice`); no privado, lacrada com a chave dentro da mensagem. Toca pelo `AppSoundPlayer` no barramento **Sons do aplicativo**, com velocidade 1,5× e 2× sem mudar o tom (`TimeStretcher`). Versões antigas veem um aviso para atualizar.
+
+## Figurinhas (1.5.0)
+
+- **Arquivo** `SFS1` (`Sticker`): até 512 px de lado, 300 quadros, 20 s de animação e 30 s de som Opus; quadros PNG, JPEG ou JPEG com transparência em PNG cinza, cada um trocando só o retângulo que muda. Tudo é conferido antes de abrir (o tamanho que o PNG e o JPEG dizem ter também), e o arquivo cabe como anexo da sala, mesmo cifrado no privado.
+- **Chat**: campo 4 dos extras (`ChatSticker`); no privado, o arquivo vai cifrado e a chave dentro da mensagem. Versões antigas veem o nome da figurinha com um aviso.
+- **Biblioteca** (`StickerLibrary`, pasta `figurinhas`): até 100 pacotes de 120 figurinhas, favoritas, recentes e busca sem acento; pacotes `.sfpack` para exportar e importar, conferidos antes de entrar.
+- **Criador** (`StickerEditorWindow`): abre imagem (WIC), GIF, WebP (pelo FFmpeg, também animado) e vídeo (Media Foundation); recorte, tamanho (512, 384 ou 256), tirar fundo de cor lisa, trecho, quadros por segundo, repetições e som com atraso. A figurinha é montada de novo fora da thread da interface a cada mudança, nos limites das Configurações (tamanho, duração e som).
+
+## Senhas guardadas (1.5.0)
+
+Senhas, PIN e convites das configurações são gravados com o DPAPI da conta do Windows (`SecretProtection`, `WindowsSecretProtector`). As configurações antigas são convertidas uma vez, na primeira abertura.
+
 ## Canal de controle (TCP 47801)
 
 Mensagens JSON com 4 bytes de tamanho.
@@ -184,12 +229,12 @@ Mensagens JSON com 4 bytes de tamanho.
 
 ## Firewall
 
-O instalador cria as regras (UDP 47800, TCP 47801, UDP 47802 e o próprio `ScreenFlow.exe`) uma vez só, com os mesmos nomes que o app usa, e as remove na desinstalação. O app confere as regras ao abrir e só pede permissão de novo (pelo sininho) se as portas mudarem.
+O instalador cria as regras (UDP 47800, TCP 47801, UDP 47802, TCP 47803 desde a 1.5.0 e o próprio `ScreenFlow.exe`) uma vez só, com os mesmos nomes que o app usa, e as remove na desinstalação. O app confere as regras ao abrir e só pede permissão de novo (pelo sininho) se as portas mudarem.
 
 A regra do `ScreenFlow.exe` também cobre o servidor dentro do app (47810/tcp, 47811/udp e 47812/udp). O programa do servidor no Windows precisa de uma regra própria, e no Linux o `install-server.sh` libera as portas no `ufw` ou no `firewalld`.
 
 ## Bandeja e encerramento
 
-- Fechar ou minimizar a janela (com **Configurações › Fechar e minimizar levam o ScreenFlow para a bandeja**, ligado por padrão) só esconde a janela: a transmissão, a voz e o chat continuam. Quando a transmissão acaba ou o player fecha, a janela volta sozinha (dá para desligar nas Configurações). A dica do ícone mostra se está ao vivo e o que está indo (tela, som, câmera), quantas pessoas assistem e a voz; o menu do botão direito tem abrir, transmitir ou encerrar, os controles da voz, o chat e **Sair do ScreenFlow**.
+- Fechar a janela no X (com **Configurações › Geral › Fechar (X) leva o ScreenFlow para a bandeja**, ligado por padrão) só esconde a janela. Desde a 1.5.0, minimizar deixa o app na barra de tarefas, como qualquer programa: a transmissão, a voz e o chat continuam. Quando a transmissão acaba ou o player fecha, a janela volta sozinha (dá para desligar nas Configurações). A dica do ícone mostra se está ao vivo e o que está indo (tela, som, câmera), quantas pessoas assistem e a voz; o menu do botão direito tem abrir, transmitir ou encerrar, os controles da voz, o chat e **Sair do ScreenFlow**.
 - Só uma cópia do app roda por vez (mutex `Local\ScreenFlow.Instancia`). Abrir de novo mostra a janela que já estava aberta.
 - **Sair do ScreenFlow** (ou fechar com a bandeja desligada, ou o Windows desligando) encerra a sessão (manda `bye`, para áudio, pipeline, sockets, libera encoder/decoder/texturas/device D3D11), sai da sala da rede e só então fecha.
