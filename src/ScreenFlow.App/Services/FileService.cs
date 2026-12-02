@@ -190,7 +190,8 @@ public sealed class FileTransferItem : RoomRowBase
     public bool CanPause => _state is FileDownloadState.Connecting or FileDownloadState.Downloading or FileDownloadState.Waiting;
     public bool CanResume => _state == FileDownloadState.Paused;
     public bool CanCancel => _state is FileDownloadState.Connecting or FileDownloadState.Downloading or FileDownloadState.Paused or FileDownloadState.Waiting;
-    public bool CanOpen => _state == FileDownloadState.Completed && SavedExists && !IsDangerous;
+    // O nome salvo também conta: na hora de salvar dá para trocar a extensão ("foto.png" salvo como "foto.bat").
+    public bool CanOpen => _state == FileDownloadState.Completed && SavedExists && !IsDangerous && !FileNames.IsDangerous(_savedPath!);
     public bool CanShowFolder => (_state == FileDownloadState.Completed && SavedExists) || (IsMine && _sharedPath is not null && System.IO.File.Exists(_sharedPath));
     public bool CanStopSharing => IsMine && !_sharingStopped && _sharedPath is not null;
 

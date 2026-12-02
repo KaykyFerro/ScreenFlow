@@ -49,4 +49,13 @@ public static class UpdateIntegrity
 
     /// <summary>O download chegou inteiro (o GitHub informa o tamanho do arquivo; 0 quando não informa).</summary>
     public static bool SizeMatches(long expected, long actual) => expected <= 0 || expected == actual;
+
+    /// <summary>
+    /// (1.5.0, auditoria) O maior instalador que o ScreenFlow aceita baixar quando o GitHub não informa o tamanho (o de
+    /// verdade tem uns 90 MB): um download sem fim nunca enche o disco.
+    /// </summary>
+    public const long MaxInstallerBytes = 1024L * 1024 * 1024;
+
+    /// <summary>O download já passou do que podia ter: do tamanho anunciado ou, sem ele, de <see cref="MaxInstallerBytes"/>.</summary>
+    public static bool TooLarge(long expected, long received) => received > (expected > 0 ? expected : MaxInstallerBytes);
 }

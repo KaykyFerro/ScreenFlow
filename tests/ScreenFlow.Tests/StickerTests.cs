@@ -241,6 +241,9 @@ public sealed class StickerTests : IDisposable
     {
         Assert.Equal("Gato dançando", ChatStickers.CleanName("  Gato\tdançando\n "));
         Assert.Equal(string.Empty, ChatStickers.CleanName("\u0007"));
+        // (auditoria 1.5.0) Marcas de direção e espaços invisíveis saem; o juntador dos emojis fica.
+        Assert.Equal("gatoexe.png", ChatStickers.CleanName("gato\u202Eexe.png\u200B"));
+        Assert.Equal("👨\u200D👩", ChatStickers.CleanName("👨\u200D👩"));
         Assert.Equal(40, ChatStickers.CleanName(new string('x', 90)).Length);
         Assert.Equal("🖼️ Figurinha: Oi · atualize o ScreenFlow para ver", ChatStickers.Placeholder("Oi"));
         Assert.Equal("🖼️ Figurinha · atualize o ScreenFlow para ver", ChatStickers.Placeholder(""));

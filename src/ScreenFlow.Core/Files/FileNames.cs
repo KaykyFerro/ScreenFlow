@@ -36,6 +36,14 @@ public static class FileNames
         ".hta", ".sct", ".jar", ".lnk", ".url", ".scf", ".reg", ".inf", ".chm", ".application", ".appref-ms", ".gadget",
         ".appx", ".appxbundle", ".msix", ".msixbundle", ".iso", ".img", ".vhd", ".vhdx",
         ".docm", ".dotm", ".xlsm", ".xltm", ".xlam", ".xll", ".pptm", ".potm", ".ppam", ".ppsm", ".sldm",
+        // (1.5.0, auditoria) Mais tipos que rodam algo ao abrir: suplementos do Office, Access e OneNote (que levam programas
+        // dentro); atalhos do Windows (pesquisa, biblioteca, configurações, diagnóstico); temas que buscam arquivos na rede
+        // (vazam a senha do Windows); conexão de área de trabalho remota; scripts e apps que o Windows roda direto. Os
+        // documentos comuns do Office (.doc, .xls, .ppt) ficam de fora: o Office já abre o que veio de fora no modo protegido.
+        ".xla", ".xlm", ".ppa", ".mdb", ".mde", ".accdb", ".accde", ".accda", ".ade", ".adp", ".one", ".onepkg",
+        ".search-ms", ".searchconnector-ms", ".library-ms", ".settingcontent-ms", ".diagcab",
+        ".theme", ".themepack", ".deskthemepack", ".rdp", ".website", ".mht", ".mhtml", ".xbap", ".jnlp", ".wsb", ".vsto",
+        ".msh", ".msh1", ".msh2", ".mshxml", ".msh1xml", ".msh2xml", ".py", ".pyw", ".pyz", ".pyc", ".mof", ".job",
     };
 
     private static readonly HashSet<string> Images = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".jfif", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".ico" };

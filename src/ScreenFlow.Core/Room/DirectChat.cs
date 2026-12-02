@@ -45,11 +45,19 @@ public sealed class DirectChat
     public static readonly TimeSpan SlowRetry = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan MaxFuture = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan MaxPast = TimeSpan.FromDays(30);
+    /// <summary>
+    /// (1.5.0, auditoria) Quantas conversas novas, puxadas por outras pessoas, podem abrir de uma vez, e depois uma por
+    /// minuto. Sem isso, alguém na sala trocando de id e de chave enchia a lista com centenas de conversas falsas (e o
+    /// disco). A mensagem que passa do limite não é confirmada: quem mandou de verdade reenvia sozinho e ela entra depois.
+    /// </summary>
+    public const int NewConversationBurst = 10;
+    public const double NewConversationsPerSecond = 1.0 / 60;
 
     private readonly DirectIdentity _identity;
     private readonly IDirectTransport _transport;
     private readonly Dictionary<(Guid Peer, ulong Id), Outgoing> _outbox = [];
     private readonly Dictionary<Guid, HashSet<ulong>> _seen = [];
+    private readonly RateLimiter<bool> _newConversations = new(NewConversationBurst, NewConversationsPerSecond);
 
     public DirectChat(Guid self, DirectIdentity identity, DirectStore store, IDirectTransport transport)
     {
@@ -245,6 +253,8 @@ public sealed class DirectChat
         if (!DirectCrypto.TryOpenMessage(pair, sender, Self, body, out var id, out var time, out var payload)) return DirectReceive.Ignored;
         if (contact is null)
         {
+            // Alguém novo abrindo conversas demais em pouco tempo: espera (sem confirmar, então quem mandou tenta de novo).
+            if (!_newConversations.TryTake(true, now)) return DirectReceive.Ignored;
             // Primeira mensagem desta pessoa: a chave com que ela abriu fica guardada.
             contact = Store.Upsert(sender, RoomPacket.CleanName(senderName), evict: false);
             if (contact is null) return DirectReceive.Ignored; // conversas demais: não apaga nenhuma sua por causa de alguém novo

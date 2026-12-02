@@ -73,8 +73,10 @@ public sealed class Updater : IDisposable
                 int n;
                 while ((n = await source.ReadAsync(buffer, token)) > 0)
                 {
-                    await target.WriteAsync(buffer.AsMemory(0, n), token);
                     read += n;
+                    if (UpdateIntegrity.TooLarge(release.InstallerSize, read))
+                        throw new InvalidDataException("O download do instalador passou do tamanho anunciado. Atualização cancelada.");
+                    await target.WriteAsync(buffer.AsMemory(0, n), token);
                     if (total > 0) progress?.Report(Math.Min(1, read / (double)total));
                 }
             }
