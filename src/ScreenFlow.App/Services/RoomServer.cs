@@ -473,10 +473,14 @@ public sealed class RoomServer
 
     private ImageSource? PhotoOf(Guid person) => PhotoFor(person == SelfId ? AppServices.Settings.Current.AvatarId : _owner.AvatarOf(person));
 
-    /// <summary>Um arquivo chegou: pode ser a foto de alguém ou uma imagem do chat (quem avisa é o <see cref="RoomService"/>).</summary>
-    internal void OnBlobArrived(string id)
+    /// <summary>
+    /// Um arquivo chegou: pode ser a foto de alguém (<paramref name="photo"/>) ou um anexo do chat (quem avisa é o
+    /// <see cref="RoomService"/>).
+    /// </summary>
+    internal void OnBlobArrived(string id, bool photo)
     {
-        Refresh();
+        // A lista de pessoas e as fotos das mensagens só mudam com uma foto nova.
+        if (photo) Refresh();
         var referenced = false;
         var voiced = false;
         var stuck = false;
@@ -1380,12 +1384,7 @@ public sealed class RoomServer
     /// (1.5.0) Pede o arquivo de uma mensagem de voz a quem mandou e a todo mundo da sala (quem já ouviu também tem).
     /// false quando a sala está desligada.
     /// </summary>
-    internal bool FetchVoice(ChatVoice voice, Guid author)
-    {
-        if (_room is not { IsRunning: true } room) return false;
-        room.FetchBlob(voice.Blob, [author, .. People.Select(p => p.Id).Where(id => id != author)]);
-        return true;
-    }
+    internal bool FetchVoice(ChatVoice voice, Guid author) => FetchFromRoom(voice.Blob, author);
 
     /// <summary>
     /// (1.5.0) Manda uma figurinha (o arquivo já conferido) no canal de texto aberto. O arquivo fica neste PC e quem recebe
@@ -1410,10 +1409,16 @@ public sealed class RoomServer
     /// (1.5.0) Pede o arquivo de uma figurinha a quem mandou e a todo mundo da sala (quem já recebeu também tem). false
     /// quando a sala está desligada.
     /// </summary>
-    internal bool FetchSticker(ChatSticker sticker, Guid author)
+    internal bool FetchSticker(ChatSticker sticker, Guid author) => FetchFromRoom(sticker.Blob, author);
+
+    /// <summary>
+    /// Pede um arquivo da sala primeiro a quem mandou e depois a todo mundo que está nela (quem já baixou também tem).
+    /// false quando a sala está desligada.
+    /// </summary>
+    private bool FetchFromRoom(RoomBlobRef blob, Guid author)
     {
         if (_room is not { IsRunning: true } room) return false;
-        room.FetchBlob(sticker.Blob, [author, .. People.Select(p => p.Id).Where(id => id != author)]);
+        room.FetchBlob(blob, [author, .. People.Select(p => p.Id).Where(id => id != author)]);
         return true;
     }
 
@@ -1469,15 +1474,8 @@ public sealed class RoomServer
     /// <summary>A imagem de uma mensagem guardada já saiu deste PC: busca na pasta do chat (fora da thread da interface).</summary>
     private async void RestoreFromArchive(string id)
     {
-        if (_archive is not { } archive || !_restoring.Add(id)) return;
-        var restored = false;
-        try
-        {
-            var data = await Task.Run(() => archive.ReadImage(id));
-            restored = data is not null && AppServices.Blobs.Save(id, data);
-        }
-        catch (Exception exception) { Log.Debug($"Imagem do chat guardado: {exception.Message}"); }
-        if (restored) OnBlobArrived(id);
+        if (await RestoreBlobAsync(id, (archive, blob) => archive.ReadImage(blob), "Imagem do chat guardado") is not { } restored) return;
+        if (restored) OnBlobArrived(id, photo: false);
         else OnBlobFailed(id); // "Tentar de novo" pede para quem está na sala
     }
 
@@ -1487,15 +1485,8 @@ public sealed class RoomServer
     /// </summary>
     private async void RestoreVoiceFromArchive(string id)
     {
-        if (_archive is not { } archive || !_restoring.Add(id)) return;
-        var restored = false;
-        try
-        {
-            var data = await Task.Run(() => archive.ReadVoice(id));
-            restored = data is not null && AppServices.Blobs.Save(id, data);
-        }
-        catch (Exception exception) { Log.Debug($"Mensagem de voz do chat guardado: {exception.Message}"); }
-        if (restored) AppServices.VoiceNotes.OnBlobArrived(id);
+        if (await RestoreBlobAsync(id, (archive, blob) => archive.ReadVoice(blob), "Mensagem de voz do chat guardado") == true)
+            AppServices.VoiceNotes.OnBlobArrived(id);
     }
 
     /// <summary>
@@ -1504,15 +1495,27 @@ public sealed class RoomServer
     /// </summary>
     private async void RestoreStickerFromArchive(string id)
     {
-        if (_archive is not { } archive || !_restoring.Add(id)) return;
-        var restored = false;
+        if (await RestoreBlobAsync(id, (archive, blob) => archive.ReadSticker(blob), "Figurinha do chat guardado") == true)
+            AppServices.Stickers.OnBlobArrived(id);
+    }
+
+    /// <summary>
+    /// Lê um arquivo da pasta do chat guardado (fora da thread da interface) e põe de volta entre os arquivos deste PC.
+    /// null quando não há pasta do chat ou o arquivo já está sendo buscado; senão, se voltou.
+    /// </summary>
+    private async Task<bool?> RestoreBlobAsync(string id, Func<ChatArchive, string, byte[]?> read, string what)
+    {
+        if (_archive is not { } archive || !_restoring.Add(id)) return null;
         try
         {
-            var data = await Task.Run(() => archive.ReadSticker(id));
-            restored = data is not null && AppServices.Blobs.Save(id, data);
+            var data = await Task.Run(() => read(archive, id));
+            return data is not null && AppServices.Blobs.Save(id, data);
         }
-        catch (Exception exception) { Log.Debug($"Figurinha do chat guardado: {exception.Message}"); }
-        if (restored) AppServices.Stickers.OnBlobArrived(id);
+        catch (Exception exception)
+        {
+            Log.Debug($"{what}: {exception.Message}");
+            return false;
+        }
     }
 
     /// <summary>(1.5.0) Marca como lidos todos os canais do servidor (menu do servidor).</summary>

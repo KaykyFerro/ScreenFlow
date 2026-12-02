@@ -431,6 +431,9 @@ public sealed class DirectService : IDirectTransport
             if (row.Image?.Id == id) LoadPicture(row);
     }
 
+    /// <summary>Alguém do privado usa este arquivo como foto (mesmo quem não está online agora).</summary>
+    internal bool UsesAvatar(string id) => _chat?.Store.Contacts.Any(c => c.Avatar == id) == true;
+
     internal void OnPhotosChanged()
     {
         if (_chat is not { } chat) return;

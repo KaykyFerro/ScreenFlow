@@ -520,17 +520,24 @@ public sealed class RoomService
         PhotosVersion++;
     }
 
-    /// <summary>Um arquivo chegou (por qualquer servidor): a foto de alguém ou uma imagem do chat.</summary>
+    /// <summary>Um arquivo chegou (por qualquer servidor): a foto de alguém ou um anexo do chat (imagem, voz, figurinha).</summary>
     internal void OnBlobArrived(string id)
     {
         _photos.Remove(id);
-        PhotosVersion++;
-        foreach (var server in AllServers) server.OnBlobArrived(id);
+        // Só uma foto de perfil muda as listas de pessoas e as fotos das mensagens. Um anexo não: refazer tudo isso (em todos
+        // os servidores e no privado) a cada figurinha ou mensagem de voz que chega deixava a interface mais pesada à toa.
+        var photo = IsPhoto(id);
+        if (photo) PhotosVersion++;
+        foreach (var server in AllServers) server.OnBlobArrived(id, photo);
         AppServices.Direct.OnBlobArrived(id);
         AppServices.VoiceNotes.OnBlobArrived(id);
         AppServices.Stickers.OnBlobArrived(id);
-        AppServices.Direct.OnPhotosChanged();
+        if (photo) AppServices.Direct.OnPhotosChanged();
     }
+
+    /// <summary>O arquivo é a foto de alguém que aparece agora (nos servidores ou no privado), ou a sua.</summary>
+    private bool IsPhoto(string id)
+        => id == AppServices.Settings.Current.AvatarId || _avatars.ContainsValue(id) || AppServices.Direct.UsesAvatar(id);
 
     // ───────────────────────── Juntando todos ─────────────────────────
 
