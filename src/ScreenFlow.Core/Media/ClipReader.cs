@@ -60,10 +60,10 @@ public sealed class ClipReader
         set { lock (_gate) _paused = value; }
     }
 
-    /// <summary>Chegou ao fim ou foi parado: não toca mais nada.</summary>
+    /// <summary>Chegou ao fim (ou começou nele) ou foi parado: não toca mais nada. O aviso de fim sai na primeira leitura.</summary>
     public bool IsFinished
     {
-        get { lock (_gate) return _stopped || _finished; }
+        get { lock (_gate) return _stopped || _finished || _position >= Frames; }
     }
 
     /// <summary>Velocidade (0,5 a 2), sem mudar o tom.</summary>

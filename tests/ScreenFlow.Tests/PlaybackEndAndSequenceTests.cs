@@ -72,6 +72,18 @@ public class PlaybackEndAndSequenceTests
     }
 
     [Fact]
+    public void AClipThatStartsAtTheEndIsFinishedAtOnceAndStillReportsTheEndOnce()
+    {
+        var reader = new ClipReader(new float[2000], 1, Rate, 1, TimeSpan.FromMinutes(5));
+        Assert.True(reader.IsFinished);
+        Assert.Equal(0, reader.Read(new float[480], out var ended));
+        Assert.True(ended);
+        Assert.Equal(0, reader.Read(new float[480], out ended));
+        Assert.False(ended);
+        Assert.True(new ClipReader([], 1, Rate, 1, TimeSpan.Zero).IsFinished);
+    }
+
+    [Fact]
     public void PausedClipKeepsTheMixFedAndDoesNotEnd()
     {
         var reader = new ClipReader(new float[2000], 1, Rate, 1, TimeSpan.Zero) { Paused = true };
