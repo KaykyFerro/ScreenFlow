@@ -30,7 +30,12 @@ public sealed class AppAudioMixer : IWaveIn
     private readonly ProcessLoopbackCapture _clock;
     private readonly object _gate = new();
     private readonly Dictionary<int, Source> _sources = new();
-    private readonly HashSet<int> _failed = new();
+    /// <summary>
+    /// Apps cuja captura falhou: não tenta de novo a cada segundo. Guarda a hora em que o processo começou, porque o
+    /// Windows reaproveita os números de processo: sem isso, um app novo que pegasse o número de um que falhou nunca era
+    /// capturado (o som dele sumia da transmissão sem aviso).
+    /// </summary>
+    private readonly Dictionary<int, long> _failed = new();
     private readonly ManualResetEventSlim _stopScan = new(false);
     private Thread? _scanner;
     private float[] _mix = [];
@@ -114,7 +119,8 @@ public sealed class AppAudioMixer : IWaveIn
         {
             removed = _sources.Values.Where(s => !wanted.Contains(s.ProcessId) || !s.Alive).ToList();
             foreach (var source in removed) _sources.Remove(source.ProcessId);
-            added = wanted.Where(id => !_sources.ContainsKey(id) && !_failed.Contains(id)).ToArray();
+            foreach (var stale in _failed.Where(f => StartedAt(table, f.Key) != f.Value).Select(f => f.Key).ToList()) _failed.Remove(stale);
+            added = wanted.Where(id => !_sources.ContainsKey(id) && !_failed.ContainsKey(id)).ToArray();
         }
         foreach (var source in removed)
         {
@@ -128,7 +134,7 @@ public sealed class AppAudioMixer : IWaveIn
             var exe = table.TryGetValue(id, out var entry) ? entry.Exe : "?";
             try
             {
-                var source = new Source(this, id, exe, ProcessLoopbackCapture.OnlyProcess(id));
+                var source = new Source(this, id, StartedAt(table, id), exe, ProcessLoopbackCapture.OnlyProcess(id));
                 lock (_gate)
                 {
                     if (_stopped) { source.Capture.Dispose(); return; }
@@ -139,11 +145,14 @@ public sealed class AppAudioMixer : IWaveIn
             }
             catch (Exception exception)
             {
-                lock (_gate) _failed.Add(id);
+                lock (_gate) _failed[id] = StartedAt(table, id);
                 Log.Warn($"Som do PC: não deu para capturar {exe} ({id}): {exception.Message}");
             }
         }
     }
+
+    /// <summary>Quando o processo começou (−1 se ele não está mais na tabela; 0 se o Windows não deixou ler).</summary>
+    private static long StartedAt(Dictionary<int, ProcessEntry> table, int id) => table.TryGetValue(id, out var entry) ? entry.StartedAt : -1;
 
     private void OnClock(object? sender, WaveInEventArgs e)
     {
@@ -195,7 +204,7 @@ public sealed class AppAudioMixer : IWaveIn
     {
         private readonly AppAudioMixer _owner;
 
-        public Source(AppAudioMixer owner, int processId, string exe, ProcessLoopbackCapture capture)
+        public Source(AppAudioMixer owner, int processId, long startedAt, string exe, ProcessLoopbackCapture capture)
         {
             _owner = owner;
             ProcessId = processId;
@@ -207,7 +216,7 @@ public sealed class AppAudioMixer : IWaveIn
             {
                 if (e.Exception is null) return;
                 Alive = false;
-                lock (_owner._gate) _owner._failed.Add(processId); // não tenta de novo a cada segundo
+                lock (_owner._gate) _owner._failed[processId] = startedAt; // não tenta de novo a cada segundo (este mesmo processo)
                 Log.Warn($"Som do PC: a captura de {exe} ({processId}) parou: {e.Exception.Message}");
             };
         }
