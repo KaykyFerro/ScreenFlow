@@ -169,6 +169,11 @@ O servidor do app usa os padrões. Na prática, o limite costuma ser o upload do
   chega). O chat fica em `ScreenFlow Chat` dentro da pasta de dados, por canal e por dia.
 - **A sala privada** (1.4.0) funciona pelo servidor: a presença, o chat, a voz e as imagens vão lacrados com a chave do
   convite, e o servidor só repassa, sem conseguir ler nem guardar.
+- **As conversas privadas** (1.5.0) passam pelo servidor lacradas com a chave das duas pessoas: o servidor repassa sem
+  conseguir ler.
+- **Os arquivos do chat** (1.5.0) não passam pelo servidor: quem baixa busca direto no PC de quem mandou, pela porta
+  TCP 47803, nos endereços que vão dentro da mensagem. Os dois PCs precisam se alcançar (mesma rede do Tailscale, do
+  Radmin VPN ou da rede local), e a porta 47803 precisa estar liberada no PC de quem mandou.
 
 ## Quando uma conexão cai
 

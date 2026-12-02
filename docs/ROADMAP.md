@@ -49,8 +49,18 @@
 - [x] 1.4.1: Tailscale pelo app: estado, ligar com o login no navegador da pessoa (sem chave de autenticação) e instalar o MSI oficial (SHA-256 publicado e assinatura da Tailscale conferidos); sem servidor, a sala e os anúncios vão direto para os PCs da rede do Tailscale, que não repassa broadcast
 - [x] 1.4.1: instalador com as opções de instalar o Tailscale e o Radmin VPN junto e de escolher o modo do servidor (o app lê o pedido quando abre)
 - [x] 1.4.1: a sala guarda até 512 pessoas (o máximo do servidor), e a voz deixou de ordenar a lista da sala a cada quadro
+- [x] 1.5.0: servidores por rede do Radmin, como no Discord: quem tem o nome e a senha da mesma rede cai no mesmo servidor (chave por PBKDF2-SHA256), ou entra por convite `SF2-…`; cada servidor com os próprios canais, pessoas, voz e conversa, tudo lacrado com AES-256-GCM e o histórico cifrado neste PC
+- [x] 1.5.0: conversas privadas cifradas entre duas pessoas (ECDH P-256 + HKDF, AES-GCM), chave pública fixada na primeira vez, bloqueio e código de segurança quando a chave muda, confirmação de entrega e histórico cifrado
+- [x] 1.5.0: arquivos pelo chat direto de PC para PC (TCP 47803, cifrados), até 10 por vez e 4 GB cada, com pasta escolhida, pausar, continuar depois de fechar o app, cancelar, SHA-256 conferido e marca de "veio da internet"
+- [x] 1.5.0: mensagens de voz (Opus 24 kbps, até 5 min) com prévia antes de mandar e player com onda e velocidade 1×, 1,5× e 2× sem mudar o tom, nos canais e no privado
+- [x] 1.5.0: figurinhas paradas, animadas e com som: painel com recentes, favoritas, pacotes e busca; criador a partir de imagem, GIF, WebP ou vídeo; pacotes `.sfpack` para exportar e importar
+- [x] 1.5.0: voz mais alta: volume do microfone, ganho automático, compressor e limitador em quem fala; nivelador e limitador em quem ouve; buffer que não cresce a cada fim de frase e som sem estalos
+- [x] 1.5.0: mixer com 3 volumes independentes (Voz, Transmissões e Sons do aplicativo), sem mexer no volume do Windows
+- [x] 1.5.0: quem assiste segue sozinho a troca de quem transmite entre tela, câmera e festa (botão Trocar), direto ou pelo servidor; minimizar fica na barra de tarefas e só o X vai para a bandeja
+- [x] 1.5.0: várias transmissões ao mesmo tempo (até 6), organizadas em grade no monitor, com o som só na última que você clicou
+- [x] 1.5.0: senhas, PIN e convites cifrados nas configurações com o DPAPI do Windows
 - [x] Detecção do Radmin VPN, bind no IP 26.x, instalação pelo app
-- [x] Portas configuráveis (47800 UDP mídia, 47801 TCP controle, 47802 UDP descoberta) e regras do firewall com UAC
+- [x] Portas configuráveis (47800 UDP mídia, 47801 TCP controle, 47802 UDP descoberta e, na 1.5.0, 47803 TCP arquivos do chat) e regras do firewall com UAC
 - [x] Descoberta de hosts por broadcast na rede do Radmin
 - [x] Conexão só pelo IP, handshake com versão, decoders e negociação de codec; reconexão com backoff
 - [x] PIN opcional, aprovação de cada viewer, limite de tentativas erradas, criptografia ECDH + AES-GCM
@@ -105,6 +115,15 @@
 - 1.4.1: a sala direta pelo Tailscale, sem servidor, achando os PCs da rede sozinha.
 - 1.4.1: os 10 temas de cor em todas as telas, no escuro e no claro.
 
+- 1.5.0: servidores por rede entre PCs reais no Radmin VPN: duas redes diferentes com os mesmos PCs (uma não vê a outra), convite, troca de servidor e a voz em um servidor por vez.
+- 1.5.0: conversas privadas entre PCs reais, com uma pessoa desligada (a fila manda depois) e com a chave trocada (reinstalar o Windows ou outra conta).
+- 1.5.0: arquivos grandes (vários GB) entre dois PCs pelo Radmin e pelo Tailscale, a retomada depois de fechar o ScreenFlow, o firewall da porta 47803 e o antivírus com a marca de "veio da internet".
+- 1.5.0: mensagens de voz e o volume da voz com microfones reais (headsets, microfones de mesa e de notebook), com o mixer de ouvido.
+- 1.5.0: figurinhas com som tocando em placas de som reais, o criador com GIFs, WebP e vídeos de verdade e a importação de pacotes feitos em outro PC.
+- 1.5.0: troca de modo (tela, câmera, festa) com pessoas assistindo de outros PCs, direto e pelo servidor.
+- 1.5.0: grade com 4 a 6 transmissões em GPUs reais (vários decoders e players ao mesmo tempo), em monitores com escala de 125% e 150% e em dois monitores.
+- 1.5.0: atualização da 1.4.1 para a 1.5.0 pelo app (conversão das senhas para o DPAPI e o pedido da regra nova do firewall).
+
 ## Próximos passos
 
 O estado de cada item do plano está em [PLANO-DE-MELHORIAS.md](PLANO-DE-MELHORIAS.md), e o servidor ScreenFlow em [SERVIDOR.md](SERVIDOR.md).
@@ -113,4 +132,4 @@ O estado de cada item do plano está em [PLANO-DE-MELHORIAS.md](PLANO-DE-MELHORI
 - Modo relay: um viewer repassa o vídeo para outros, para passar do limite de upload do host. Na 1.4.1, o servidor ScreenFlow já faz isso para quem assiste por ele; sem servidor, continua pendente.
 - Servidor público na internet, sem VPN (contas, STUN e relay), descrito no fim de [SERVIDOR.md](SERVIDOR.md).
 - Controle remoto de mouse e teclado, com autorização separada.
-- Fora da sala privada, a voz e o chat da rede continuam contando com o túnel do Radmin VPN ou do Tailscale (e, pelo servidor, com a confiança no PC servidor).
+- Fora da sala privada, dos servidores por rede (1.5.0) e das conversas privadas (1.5.0), a voz e o chat da sala da rede continuam contando com o túnel do Radmin VPN ou do Tailscale (e, pelo servidor ScreenFlow, com a confiança no PC servidor).
