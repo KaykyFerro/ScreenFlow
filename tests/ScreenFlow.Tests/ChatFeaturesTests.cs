@@ -109,13 +109,15 @@ public sealed class ChatFeaturesTests : IDisposable
         var poll = Guid.NewGuid();
         using var signer = SpaceSigner.Create();
         var vote = new PollVoteNotice(poll, Beto, 123456789, true, signer.PublicKey, new byte[SpaceSigner.SignatureBytes]);
+        var delete = new DeleteNotice(Ana, 77, signer.Sign(ChatControlSigning.DeleteStatement(Ana, Ana, 77)));
+        var start = new PollStartNotice(poll, Beto, 123456789, 5, signer.Sign(KickPolls.StartData(Tag, poll, Beto, 123456789, 5, Ana)));
         ChatControlMessage[] messages =
         [
             new TypingNotice(ChatActivity.Typing, null),
             new TypingNotice(ChatActivity.Recording, "prints-e-clipes"),
             new TypingNotice(ChatActivity.None, null),
-            new DeleteNotice(Ana, 77),
-            new PollStartNotice(poll, Beto, 123456789, 5),
+            delete,
+            start,
             vote,
         ];
         foreach (var message in messages)
@@ -365,8 +367,23 @@ public sealed class ChatFeaturesTests : IDisposable
         return governance;
     }
 
-    private static KickPoll PassedPoll(SpaceGovernance governance, Person initiator, Person target, IReadOnlyList<Person> voters, int eligible, long? started = null)
+    private static void BindMembers(SpaceGovernance governance, Person owner, params Person[] people)
     {
+        var time = Now.AddMilliseconds(1);
+        foreach (var person in people.DistinctBy(p => p.Id))
+        {
+            if (governance.State.KeyOf(person.Id) is not null) continue;
+            var entry = governance.SetMemberRoles(owner.Signer, owner.Id, person.Id, person.Signer.PublicKey, [], time, out var problem);
+            Assert.NotNull(entry);
+            Assert.Null(problem);
+            Assert.Equal(1, governance.Merge([entry!], time));
+            time = time.AddMilliseconds(1);
+        }
+    }
+
+    private static KickPoll PassedPoll(SpaceGovernance governance, Person owner, Person initiator, Person target, IReadOnlyList<Person> voters, int eligible, long? started = null)
+    {
+        BindMembers(governance, owner, [initiator, target, .. voters]);
         var poll = new KickPoll(Guid.NewGuid(), target.Id, initiator.Id, started ?? Now.ToUnixTimeMilliseconds(), eligible, Now);
         foreach (var voter in voters.Prepend(initiator).DistinctBy(v => v.Id))
             Assert.True(poll.Add(voter.Id, KickPolls.SignVote(voter.Signer, governance.Tag.ToArray(), poll, voter.Id, true)));
@@ -384,13 +401,14 @@ public sealed class ChatFeaturesTests : IDisposable
         var governance = Owned(owner);
         // 4 podem votar (sem o alvo): precisa de 3.
         Assert.Equal(3, KickPolls.Required(4));
-        var poll = PassedPoll(governance, a, target, [b, c], eligible: 4);
+        var poll = PassedPoll(governance, owner, a, target, [b, c], eligible: 4);
         Assert.True(poll.Passed);
         var entry = KickPolls.BuildEntry(Tag, a.Signer, poll, Now)!;
         Assert.NotNull(entry);
 
-        // Outro PC, que nunca viu a enquete, só recebe o registro e confere a prova.
+        // Outro PC, que nunca viu a enquete, recebe as chaves registradas e confere a prova.
         var other = Owned(owner);
+        Assert.Equal(governance.Entries.Count, other.Merge(governance.Entries, Now));
         Assert.Equal(1, other.Merge([entry], Now));
         Assert.True(other.State.IsExcluded(target.Id, Now.AddMinutes(1)));
         Assert.False(other.State.IsExcluded(target.Id, Now.AddHours(2)));
@@ -408,7 +426,7 @@ public sealed class ChatFeaturesTests : IDisposable
         using var b = new Person();
         using var target = new Person();
         var governance = Owned(owner);
-        var poll = PassedPoll(governance, a, target, [b], eligible: 4); // 2 de 3 necessários
+        var poll = PassedPoll(governance, owner, a, target, [b], eligible: 4); // 2 de 3 necessários
         Assert.False(poll.Passed);
         Assert.Null(KickPolls.BuildEntry(Tag, a.Signer, poll, Now));
         Assert.Equal(2, KickPolls.Required(0));
@@ -424,7 +442,7 @@ public sealed class ChatFeaturesTests : IDisposable
         using var c = new Person();
         using var target = new Person();
         var governance = Owned(owner);
-        var poll = PassedPoll(governance, a, target, [b, c], eligible: 4);
+        var poll = PassedPoll(governance, owner, a, target, [b, c], eligible: 4);
         var good = KickPolls.BuildEntry(Tag, a.Signer, poll, Now)!;
         var sanction = GovernancePayload.ReadSanction(good.Payload)!;
 
@@ -483,12 +501,14 @@ public sealed class ChatFeaturesTests : IDisposable
         using var b = new Person();
         using var c = new Person();
         var governance = Owned(owner);
+        BindMembers(governance, owner, a, b, c);
+        Assert.False(KickPolls.CanVote(governance.State, Guid.NewGuid(), owner.Id)); // ID sem chave registrada não pode votar
         Assert.False(KickPolls.CanStart(governance.State, a.Id, owner.Id));
         Assert.False(KickPolls.CanStart(governance.State, a.Id, a.Id));
         Assert.True(KickPolls.CanStart(governance.State, a.Id, b.Id));
         Assert.False(KickPolls.CanVote(governance.State, b.Id, b.Id));
         // Mesmo com votos válidos, o dono nunca sai.
-        var poll = PassedPoll(governance, a, owner, [b, c], eligible: 4);
+        var poll = PassedPoll(governance, owner, a, owner, [b, c], eligible: 4);
         var entry = KickPolls.BuildEntry(Tag, a.Signer, poll, Now)!;
         Assert.Equal(0, Owned(owner).Merge([entry], Now));
         // O alvo votando no próprio caso (a favor) não conta.
@@ -509,6 +529,7 @@ public sealed class ChatFeaturesTests : IDisposable
         using var c = new Person();
         using var target = new Person();
         var governance = Owned(owner);
+        BindMembers(governance, owner, a, b, c, target);
         // O dono tira as enquetes do "@todos" e dá o poder só a um cargo.
         var everyone = SpaceRole.Everyone(SpacePermissions.EveryoneDefault & ~SpacePermission.StartKickPoll & ~SpacePermission.VoteKick);
         var saved = governance.SaveRole(owner.Signer, owner.Id, SpaceRole.EveryoneId, new RoleDefinition(everyone.Name, everyone.Color, everyone.Permissions, everyone.Position), Now.AddSeconds(1), out var problem);
@@ -516,7 +537,7 @@ public sealed class ChatFeaturesTests : IDisposable
         Assert.False(KickPolls.CanStart(governance.State, a.Id, target.Id));
         Assert.False(KickPolls.CanVote(governance.State, b.Id, target.Id));
         // Votos sem a permissão invalidam a prova.
-        var poll = PassedPoll(governance, a, target, [b, c], eligible: 4);
+        var poll = PassedPoll(governance, owner, a, target, [b, c], eligible: 4);
         var entry = KickPolls.BuildEntry(Tag, a.Signer, poll, Now)!;
         Assert.Equal(0, governance.Merge([entry], Now));
     }
@@ -530,6 +551,7 @@ public sealed class ChatFeaturesTests : IDisposable
         using var c = new Person();
         using var target = new Person();
         var governance = Owned(owner);
+        BindMembers(governance, owner, a, b, c, target);
         var state = governance.State;
         var book = new KickPollBook();
         var changes = 0;
@@ -575,7 +597,7 @@ public sealed class ChatFeaturesTests : IDisposable
         try
         {
             var governance = Owned(owner);
-            var poll = PassedPoll(governance, voters[0], target, voters, eligible: 200);
+            var poll = PassedPoll(governance, owner, voters[0], target, voters, eligible: 200);
             var proof = KickPolls.BuildProof(poll)!;
             Assert.True(proof.Length <= SpaceSanction.MaxProofBytes);
             var entry = KickPolls.BuildEntry(Tag, voters[0].Signer, poll, Now)!;
