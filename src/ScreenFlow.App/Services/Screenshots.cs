@@ -290,8 +290,8 @@ public static class Screenshots
             };
             AllowAnySize(player);
             player.Show();
+            Resize(player, new Size(1280, 720));
             player.View.ShowDemo(mode, state, camera);
-            player.ShowDemo(mode, state, camera);
             return player;
         }
 
@@ -306,8 +306,11 @@ public static class Screenshots
             await Shot(name, () =>
             {
                 player = OpenPlayer(mode, state, camera);
-            if (player is not null) await player.View.ShutdownAsync();
+                return Task.Delay(700);
             }, () => WindowRoot(player!));
+            if (player is not null) await player.View.ShutdownAsync();
+        }
+
         FrameworkElement? liveStage = null;
         // (1.6.0) Modo janela única: o player dentro da janela do ScreenFlow, ao lado do menu.
         PlayerView? embedded = null;
@@ -343,27 +346,24 @@ public static class Screenshots
             return Task.CompletedTask;
         }, () => liveStage!);
 
-            if (player is not null) await player.ShutdownAsync();
-        }
-
         // Controles de quem assiste (1.2.0): as janelinhas de qualidade e de apps do som, abertas pelo player.
         PlayerWindow? remote = null;
-            remote.View.ShowQualityDemo();
-        }, () => (FrameworkElement)remote!.View.RemoteQualityPopup.Child);
+        await Shot("23-player-trocar-qualidade.png", () =>
+        {
             remote = OpenPlayer(StreamMode.Screen, ConnectionState.Connected, true);
-            remote.View.RemoteQualityPopup.IsOpen = false;
+            remote.View.ShowQualityDemo();
             return Task.Delay(700);
+        }, () => (FrameworkElement)remote!.View.RemoteQualityPopup.Child);
+        if (remote is not null)
+        {
+            remote.View.RemoteQualityPopup.IsOpen = false;
+            await Shot("24-player-tirar-som-de-apps.png", () =>
+            {
                 remote.View.ShowAppsDemo();
+                return Task.Delay(400);
             }, () => (FrameworkElement)remote.View.RemoteAppsPopup.Child);
             remote.View.RemoteAppsPopup.IsOpen = false;
             await remote.View.ShutdownAsync();
-            await Shot("24-player-tirar-som-de-apps.png", () =>
-            {
-                remote.ShowAppsDemo();
-                return Task.Delay(400);
-            }, () => (FrameworkElement)remote.RemoteAppsPopup.Child);
-            remote.RemoteAppsPopup.IsOpen = false;
-            await remote.ShutdownAsync();
         }
 
         Window? dialog = null;
