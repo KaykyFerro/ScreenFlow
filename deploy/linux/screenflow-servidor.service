@@ -1,4 +1,4 @@
-# Servidor ScreenFlow (1.4.1) como serviço do systemd. O install-server.sh instala este arquivo em
+# Servidor ScreenFlow (1.6.0) como serviço do systemd. O install-server.sh instala este arquivo em
 # /etc/systemd/system/. A configuração (nome, senha, porta) fica em /etc/screenflow-servidor.env, legível só pelo root.
 [Unit]
 Description=Servidor ScreenFlow (tela, chat e voz para todo mundo)
