@@ -133,12 +133,18 @@ public static partial class EmbedLinks
         return result;
     }
 
-    /// <summary>Endereço de navegação permitido para esse player (só https e só os sites da lista dele).</summary>
-    public static bool IsAllowedNavigation(EmbedInfo info, string? address)
+    /// <summary>
+    /// (1.6.4) A página local mínima que carrega o player. O YouTube recusa o embed sem um site de origem (erro 153), então o
+    /// player nunca é aberto direto: ele vai num iframe desta página, servida por um nome de site virtual em https. A página
+    /// só pode carregar o iframe dos sites daquele player (CSP) e não tem scripts.
+    /// </summary>
+    public static string BuildHostPage(EmbedInfo info)
     {
-        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri)) return false;
-        if (address!.StartsWith("about:blank", StringComparison.OrdinalIgnoreCase)) return true;
-        if (uri.Scheme != Uri.UriSchemeHttps) return false;
-        return Array.Exists(info.AllowedHosts, h => string.Equals(h, uri.IdnHost, StringComparison.OrdinalIgnoreCase));
+        var sources = string.Join(' ', info.AllowedHosts.Select(host => "https://" + host));
+        return "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"referrer\" content=\"strict-origin-when-cross-origin\">" +
+               $"<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; frame-src {sources}; style-src 'unsafe-inline'\">" +
+               "<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}iframe{border:0;width:100%;height:100%}</style></head><body>" +
+               $"<iframe src=\"{System.Net.WebUtility.HtmlEncode(info.EmbedUrl.AbsoluteUri)}\" referrerpolicy=\"strict-origin-when-cross-origin\" " +
+               "allow=\"autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture; web-share\" allowfullscreen></iframe></body></html>";
     }
 }

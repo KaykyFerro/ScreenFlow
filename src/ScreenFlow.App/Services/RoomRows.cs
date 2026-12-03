@@ -480,6 +480,34 @@ public sealed class ChatRow : RoomRowBase
     private bool _embedLooked;
 
     public bool HasEmbed => Embed is not null;
+
+    private EmbedInfo? _playingEmbed;
+
+    /// <summary>(1.6.4) O player que está tocando dentro desta mensagem (null: só o cartão "Assistir aqui").</summary>
+    public EmbedInfo? PlayingEmbed => _playingEmbed;
+
+    public bool IsEmbedPlaying => _playingEmbed is not null;
+    public bool ShowEmbedCard => HasEmbed && _playingEmbed is null;
+
+    /// <summary>Tamanho do mini player: horizontal para vídeos comuns, vertical para Instagram e TikTok.</summary>
+    public double EmbedPlayerWidth => Embed?.Provider switch { "TikTok" => 325, "Instagram" => 380, _ => 460 };
+    public double EmbedPlayerHeight => Embed?.Provider switch { "TikTok" => 580, "Instagram" => 520, "Google Drive" or "Google Docs" => 320, _ => 259 };
+
+    /// <summary>Começa a tocar aqui na mensagem (só depois do clique de quem quer assistir).</summary>
+    public void PlayEmbed()
+    {
+        if (Embed is not { } embed) return;
+        _playingEmbed = embed;
+        Notify(nameof(PlayingEmbed), nameof(IsEmbedPlaying), nameof(ShowEmbedCard));
+    }
+
+    /// <summary>Volta ao cartão (o player fecha e o som para).</summary>
+    public void StopEmbed()
+    {
+        if (_playingEmbed is null) return;
+        _playingEmbed = null;
+        Notify(nameof(PlayingEmbed), nameof(IsEmbedPlaying), nameof(ShowEmbedCard));
+    }
     public string EmbedTitle => Embed?.Title ?? string.Empty;
     public string EmbedHint => Embed is { } e ? $"{e.Provider} · toque para assistir aqui, sem sair do ScreenFlow" : string.Empty;
 
