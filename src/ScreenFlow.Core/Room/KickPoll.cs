@@ -81,6 +81,9 @@ public static class KickPolls
     /// <summary>Quantos votos cabem na prova (cada um tem 144 bytes e a prova tem no máximo 900).</summary>
     public const int MaxProofVotes = 6;
 
+    /// <summary>Limite de eleitores para que a maioria real caiba na prova assinada (6 de 11).</summary>
+    public const int MaxEligibleVoters = MaxProofVotes * 2 - 1;
+
     /// <summary>Quanto tempo uma pessoa espera para abrir outra enquete.</summary>
     public static readonly TimeSpan Cooldown = TimeSpan.FromMinutes(5);
 
@@ -88,8 +91,8 @@ public static class KickPolls
     private const int VoteBytes = 16 + CompactKeyBytes + SpaceSigner.SignatureBytes;
     private const int ProofHeaderBytes = 2 + 16 + 8 + 1 + 1;
 
-    /// <summary>Quantos "sim" a enquete precisa: mais da metade de quem pode votar, de 2 a <see cref="MaxProofVotes"/>.</summary>
-    public static int Required(int eligible) => Math.Clamp(eligible / 2 + 1, 2, MaxProofVotes);
+    /// <summary>Maioria absoluta. Enquetes com eleitorado maior que a prova comporta são recusadas.</summary>
+    public static int Required(int eligible) => eligible > MaxEligibleVoters ? int.MaxValue : Math.Max(2, eligible / 2 + 1);
 
     /// <summary>O texto que cada voto assina (preso à etiqueta do servidor, à enquete, a quem vota e ao voto).</summary>
     public static byte[] VoteData(ReadOnlySpan<byte> tag, Guid pollId, Guid target, long started, Guid voter, bool yes)
@@ -131,7 +134,7 @@ public static class KickPolls
     public static bool VerifyStart(ReadOnlySpan<byte> tag, SpaceGovernanceState state, Guid initiator, PollStartNotice start)
     {
         if (start.PollId == Guid.Empty || start.Target == Guid.Empty || start.Signature.Length != SpaceSigner.SignatureBytes
-            || start.Eligible < MinEligible || start.Eligible != EligibleVoterCount(state, start.Target)
+            || start.Eligible < MinEligible || start.Eligible > MaxEligibleVoters || start.Eligible != EligibleVoterCount(state, start.Target)
             || !CanStart(state, initiator, start.Target)) return false;
         if (state.KeyOf(initiator) is not { } key) return false;
         return SpaceSigner.Verify(key, StartData(tag, start.PollId, start.Target, start.Started, start.Eligible, initiator), start.Signature);
@@ -206,7 +209,7 @@ public static class KickPolls
         var started = BinaryPrimitives.ReadInt64BigEndian(proof.AsSpan(18));
         int eligible = proof[26], count = proof[27];
         if (pollId == Guid.Empty || count == 0 || count > MaxProofVotes || proof.Length != ProofHeaderBytes + count * VoteBytes) return false;
-        if (eligible < MinEligible || eligible != EligibleVoterCount(state, target) || count < Required(eligible)) return false;
+        if (eligible < MinEligible || eligible > MaxEligibleVoters || eligible != EligibleVoterCount(state, target) || count < Required(eligible)) return false;
         if (entry.Version < started || entry.Version - started > (long)SignWindow.TotalMilliseconds) return false;
         var fake = new KickPoll(pollId, target, entry.Author, started, eligible, DateTimeOffset.UnixEpoch);
         var seen = new HashSet<Guid>();
@@ -258,7 +261,7 @@ public sealed class KickPollBook
     public KickPoll? Start(SpaceGovernanceState state, Guid initiator, Guid pollId, Guid target, long started, int eligible, DateTimeOffset now)
     {
         if (!KickPolls.CanStart(state, initiator, target) || eligible < KickPolls.MinEligible
-            || eligible != KickPolls.EligibleVoterCount(state, target) || pollId == Guid.Empty) return null;
+            || eligible > KickPolls.MaxEligibleVoters || eligible != KickPolls.EligibleVoterCount(state, target) || pollId == Guid.Empty) return null;
         if ((DateTimeOffset.FromUnixTimeMilliseconds(Math.Clamp(started, 0, 253402300799999)) - now).Duration() > TimeSpan.FromMinutes(2)) return null;
         KickPoll poll;
         lock (_gate)
