@@ -18,6 +18,15 @@ A 1.6.0 junta quatro partes: **servidores com cargos**, **chat melhor**, **tela 
 | Chat | Responder, excluir (assinado), cancelar envio, "digitando…" e "gravando…", links só `http(s)` que abrem no navegador padrão, convite vira botão "Entrar no servidor", enquete para expulsar. |
 | Controle remoto | Mouse, teclado e controle de jogo virtual, só quando quem transmite libera; tecla de pânico Ctrl+Alt+F12. |
 
+## Auditoria de segurança
+
+Feita antes do fechamento e já incluída: o mouse do controle remoto fica preso na área transmitida (e não anda com a
+janela minimizada); o cargo "Pedir controle remoto" é conferido a cada pacote (quem perde o cargo ou é expulso perde o
+controle na hora); o instalador do driver do controle virtual só roda se tiver o SHA-256 e o tamanho fixos do arquivo
+oficial (conferidos de forma independente) e a assinatura exata do autor, com o arquivo travado até o fim; a enquete não
+tira quem está acima de quem a abre; o cadastro automático das chaves dos membros só vale para a chave fixada da primeira
+vez e tem limite. O que a auditoria **não** resolve está em "Limites honestos".
+
 ## O que foi verificado (CI do Windows, na integração)
 
 - Build Release do app, testes automáticos (792 do núcleo e 26 do Windows na última execução da integração) e instalador.
