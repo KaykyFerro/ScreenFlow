@@ -18,7 +18,12 @@ public enum ConnectionState { Idle, Connecting, WaitingApproval, Connected, Reco
 /// <param name="StreamId">Pelo servidor ScreenFlow (1.4.1): qual transmissão do servidor assistir (o id de quem transmite).</param>
 /// <param name="ViaServer">Está assistindo pelo servidor: <paramref name="Pin"/> é a senha do servidor.</param>
 public sealed record ViewerOptions(string Host, int ControlPort, string DeviceName, string? Pin, float Volume, VideoCodec[] Decoders, int MaxWidth, int MaxHeight, int MaxFps,
-    bool AudioOutput = true, string? StreamId = null, bool ViaServer = false);
+    bool AudioOutput = true, string? StreamId = null, bool ViaServer = false,
+    IReadOnlyList<string>? AlternateHosts = null, string? ServerAccess = null, Func<byte[], Core.Room.StreamMemberProof?>? MemberProof = null);
+
+// (1.6.0) AlternateHosts: os outros IPs em que o host atende; o viewer tenta os que alcança e fica com o primeiro que
+// conectar (Core.Network.ConnectionCandidates). ServerAccess: o acesso do servidor (StreamAccess.ServerAccess), para as
+// transmissões só para membros. MemberProof: assina a transcrição do handshake com a chave de assinatura de quem assiste.
 
 public sealed class ConnectionRejectedException(string code, string message) : Exception(message)
 {
@@ -46,6 +51,7 @@ public sealed class ViewerSession : IAsyncDisposable
     private readonly Backoff _backoff = new();
     private Task? _runner;
     private string? _pin;
+    private IPAddress? _lastWorked;
     private float _volume;
     private AudioPlayer? _audio;
     private ViewerStatistics? _lastStats;
@@ -335,16 +341,37 @@ public sealed class ViewerSession : IAsyncDisposable
         // Um IP (26.x do Radmin, 100.x do Tailscale, da rede local) ou, para o servidor, também o nome dele (MagicDNS).
         if (!LocalNetworks.TrySplitHostPort(_options.Host, _options.ControlPort, out var hostText, out var controlPort))
             throw new ConnectionRejectedException("address", "Digite um IP válido, por exemplo 26.12.34.56 ou 100.101.102.103.");
-        var hostAddress = await LocalNetworks.ResolveAsync(hostText, token)
+        var mainAddress = await LocalNetworks.ResolveAsync(hostText, token)
                           ?? throw new SocketException((int)SocketError.HostNotFound);
-
-        using var client = new TcpClient(AddressFamily.InterNetwork) { NoDelay = true };
-        using (var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(token))
+        // (1.6.0) Todos os IPs do host (Radmin, Tailscale, rede local): tenta primeiro os da rede que este PC também tem.
+        var candidates = new List<IPAddress> { mainAddress };
+        foreach (var alternate in _options.AlternateHosts ?? [])
+            if (IPAddress.TryParse(alternate, out var other) && other.AddressFamily == AddressFamily.InterNetwork && !candidates.Contains(other)) candidates.Add(other);
+        var ordered = candidates.Count == 1 ? candidates : ConnectionCandidates.Order(candidates, LocalNetworks.List(), _lastWorked);
+        var (client, hostAddress) = await ConnectionCandidates.RaceAsync(ordered, async (address, cancel) =>
         {
+            var attempt = new TcpClient(AddressFamily.InterNetwork) { NoDelay = true };
+            using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
             connectTimeout.CancelAfter(TimeSpan.FromSeconds(5));
-            try { await client.ConnectAsync(hostAddress, controlPort, connectTimeout.Token); }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new TimeoutException(); }
-        }
+            try
+            {
+                await attempt.ConnectAsync(address, controlPort, connectTimeout.Token);
+                return attempt;
+            }
+            catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+            {
+                attempt.Dispose();
+                throw new TimeoutException();
+            }
+            catch
+            {
+                attempt.Dispose();
+                throw;
+            }
+        }, ConnectionCandidates.DefaultStagger, token);
+        using var _ = client;
+        if (!hostAddress.Equals(mainAddress) && !hostAddress.Equals(_lastWorked)) Log.Info($"Viewer: conectado pelo {hostAddress} (o host também atende lá).");
+        _lastWorked = hostAddress;
         var stream = client.GetStream();
         var local = (client.Client.LocalEndPoint as IPEndPoint)?.Address ?? IPAddress.Any;
         using var udp = MediaSender.CreateUdp(local, 0);
@@ -359,7 +386,11 @@ public sealed class ViewerSession : IAsyncDisposable
         if (first is not ChallengeMessage challenge) throw new InvalidDataException("Resposta inesperada do host.");
         HostName = challenge.HostName;
 
-        if (challenge.PinRequired && (string.IsNullOrEmpty(_pin) || askPinAgain))
+        // (1.6.0) Só para membros: o acesso do servidor vai na prova sozinho; o PIN só é pedido se o host recusar.
+        var serverAccess = challenge.MembersOnly ? _options.ServerAccess : null;
+        if (challenge.MembersOnly && (serverAccess is null || _options.MemberProof is null))
+            throw new ConnectionRejectedException(RejectedMessage.Denied, "Esta transmissão é só para quem está no servidor de quem transmite.");
+        if (challenge.PinRequired && (serverAccess is null ? string.IsNullOrEmpty(_pin) || askPinAgain : askPinAgain))
         {
             _pin = PinProvider is null ? null : await PinProvider(askPinAgain);
             if (string.IsNullOrEmpty(_pin))
@@ -368,7 +399,12 @@ public sealed class ViewerSession : IAsyncDisposable
 
         var secret = exchange.DeriveSharedSecret(challenge.PublicKey);
         var transcript = SessionCrypto.Transcript(exchange.PublicKey, challenge.PublicKey, challenge.Nonce);
-        await ControlFraming.WriteAsync(stream, new AuthMessage(SessionCrypto.CreateProof(secret, challenge.PinRequired ? _pin : null, transcript)), token);
+        var proofSecret = serverAccess is not null ? Core.Room.StreamAccess.ProofSecret(_pin, serverAccess) : challenge.PinRequired ? _pin : null;
+        var member = serverAccess is not null ? _options.MemberProof!(transcript) : null;
+        if (serverAccess is not null && member is null)
+            throw new ConnectionRejectedException(RejectedMessage.Denied, "Sem a chave de assinatura deste PC não dá para entrar numa transmissão só para membros.");
+        await ControlFraming.WriteAsync(stream, new AuthMessage(SessionCrypto.CreateProof(secret, proofSecret, transcript),
+            member?.Member.ToString("N"), member?.PublicKey, member?.Signature), token);
         var key = SessionCrypto.DeriveMediaKey(secret, transcript);
 
         WelcomeMessage welcome;

@@ -355,6 +355,12 @@
                                                 <TextBlock Text="{Binding Initials}" Foreground="{Binding Colors.Foreground}" FontWeight="Bold" FontSize="15"
                                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                             </Border>
+                                            <!-- (1.6.0) A foto do servidor, quando o dono pôs uma -->
+                                            <Border CornerRadius="23" Visibility="{Binding HasPhoto, Converter={StaticResource BoolToVisibility}}">
+                                                <Border.Background>
+                                                    <ImageBrush ImageSource="{Binding Photo}" Stretch="UniformToFill"/>
+                                                </Border.Background>
+                                            </Border>
                                             <Border x:Name="NetworkIcon" CornerRadius="23" Background="{DynamicResource AccentGradient}"
                                                     Visibility="{Binding IsNetworkRoom, Converter={StaticResource BoolToVisibility}}">
                                                 <TextBlock Style="{StaticResource Icon}" Text="&#xE8F2;" FontSize="19" Foreground="{DynamicResource OnAccent}"/>

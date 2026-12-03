@@ -186,6 +186,41 @@ A tela Assistir guarda até 6 players abertos (`WatchPage.MaxGrid`), cada um com
 - **Canais** replicados entre os PCs (o último a mudar vale, com lápides para os apagados). Quem está no servidor conta aos outros quem mais está nele, só com endereços das redes deste PC.
 - **App**: um `RoomServer` por servidor e o `RoomService` como coordenador (a voz fica em um servidor por vez). A lista fica em `servers.json` e o histórico de cada servidor em `servers/{id}.history`, cifrado (`EncryptedLog`, AES-256-GCM, com a chave protegida pelo DPAPI).
 
+## Cargos, dono e transmissão só para membros (1.6.0)
+
+- **Por que assinatura**: a chave de um servidor só prova que a pessoa está nele, não quem ela é. Por isso cada PC tem
+  uma chave de assinatura P-256 própria (`SpaceSigner`, separada da chave das conversas privadas, guardada com o DPAPI em
+  `SigningKey`). A chave pública vai na presença do servidor (campo 7) e é fixada na primeira vez (`SpaceMemberDirectory`).
+- **Dono** (`SpaceCharter`): uma certidão assinada (id do dono, chave, data, época). Cada PC fixa a primeira que vê, ou a
+  que o convite `SF3-…` indica (o convite leva o id do dono e o começo do hash da chave dele); outra certidão vira um aviso
+  (`ConflictDetected`) e só passa a valer se a pessoa aceitar. Só o dono passa o servidor para outra pessoa (a nova
+  certidão é assinada pelo dono anterior, em cadeia de até 8). Quem cria um servidor por convite vira o dono na hora; os
+  servidores pela rede do Radmin e os da 1.5 começam sem dono, e quem criou reivindica em Cargos.
+- **Registros** (`GovernanceEntry`, pacote `Governance` = 19, lacrado com a chave do servidor): cargo, cargos de uma
+  pessoa, expulsão/banimento e perfil do servidor (nome, foto até 96 KB e cor), cada um assinado por quem fez. Vão a quem
+  chega e de minuto em minuto, com limite de taxa por pessoa. `SpaceGovernance` calcula o mesmo resultado em todos os
+  PCs, em qualquer ordem de chegada: primeiro o que o dono assinou, depois quem manda, do cargo mais alto para o mais
+  baixo, cada um só podendo mexer no que está abaixo dele e só dando permissões que tem. Tirar o poder de alguém desfaz
+  o que essa pessoa fez com ele; o registro anterior de outra pessoa sobre a mesma coisa volta a valer.
+- **Permissões** (`SpacePermission`): assistir, transmitir, mandar mensagens, voz, apagar mensagens de outros, expulsar
+  (até 24 h), banir, abrir e votar em enquete de expulsão, gerenciar canais, cargos e servidor, criar convites, pedir
+  controle remoto, silenciar e administrador (tudo). O "@todos" vale para todo mundo; o dono pode tudo e ninguém age contra ele.
+- **Expulsos e banidos**: cada PC deixa de ouvir a pessoa (presença, chat, voz e arquivos dela são ignorados) e tira ela
+  da lista na hora. Limite honesto: num servidor pela rede do Radmin, quem foi banido ainda sabe a senha da rede e consegue
+  ler o que passa; só trocar a senha da rede tira a chave dele.
+- **Transmissão só para membros** (`StreamAccess`, "Quem pode assistir" na tela de Transmitir): sem anúncio aberto; só a
+  presença cifrada do servidor diz que a pessoa está ao vivo (com todos os IPs). No handshake, um segredo derivado da chave
+  do servidor e do id de quem transmite (HKDF) entra na prova junto com o PIN, e quem assiste assina a transcrição com a
+  chave de assinatura dele; o host confere a assinatura e os cargos (`MemberGate`: expulso, banido ou sem "Assistir" é
+  recusado). A cópia pelo servidor ScreenFlow fica desligada nesse modo, porque o servidor não conferiria quem é membro.
+- **Conexão automática** (`ConnectionCandidates`): quem transmite atende também no Radmin e no Tailscale deste PC (e na
+  rede local, quando a transmissão é só para membros) e anuncia todos os IPs (até 6). Quem assiste tenta primeiro o IP que
+  funcionou da última vez e os da rede que também tem, um a cada 300 ms (ou na hora, se o anterior falhar), e fica com o
+  primeiro que conectar.
+- **App**: `RoomServer.Governance` (estado, `Can`, `CanActOn`, `Sanction`, `SaveRole`, `SetMemberRoles`, `SetProfile`,
+  `ClaimOwnership`, `TransferOwnership`) e a janela `ServerRolesWindow` (menu do servidor › Cargos). Os registros ficam em
+  `servers.json` (`Governance`, `Members`).
+
 ## Conversas privadas (1.5.0)
 
 - **Identidade** (`DirectIdentity`): cada pessoa tem uma chave P-256, guardada com o DPAPI. A chave pública vai na presença e é fixada na primeira vez (TOFU). Uma chave diferente depois disso bloqueia a conversa até a pessoa aceitar, e o código de segurança (20 números, SHA-256 das duas chaves públicas) permite conferir com a outra pessoa.

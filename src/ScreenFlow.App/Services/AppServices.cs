@@ -82,6 +82,35 @@ public static class AppServices
         return settings.FilesKey;
     }
 
+    private static Core.Room.SpaceSigner? _signer;
+    private static readonly object SignerGate = new();
+
+    /// <summary>
+    /// (1.6.0) A chave de assinatura dos servidores deste PC (dono, cargos, transmissões só para membros). Criada na
+    /// primeira vez e gravada cifrada nas configurações (DPAPI).
+    /// </summary>
+    public static Core.Room.SpaceSigner Signer
+    {
+        get
+        {
+            lock (SignerGate)
+            {
+                if (_signer is not null) return _signer;
+                var settings = Settings.Current;
+                var signer = Core.Room.SpaceSigner.Import(settings.SigningKey);
+                if (signer is null)
+                {
+                    if (settings.SigningKey is not null) Log.Warn("A chave de assinatura dos servidores guardada não abriu: este PC passa a ter uma nova.");
+                    signer = Core.Room.SpaceSigner.Create();
+                    settings.SigningKey = signer.Export();
+                    try { Settings.Save(); }
+                    catch (Exception exception) { Log.Warn($"Configurações não salvas: {exception.Message}"); }
+                }
+                return _signer = signer;
+            }
+        }
+    }
+
     /// <summary>(1.4.1) O que o instalador pediu ao abrir o ScreenFlow (instalar o Tailscale ou o Radmin VPN junto).</summary>
     public static StartupOptions Startup { get; set; } = StartupOptions.None;
 

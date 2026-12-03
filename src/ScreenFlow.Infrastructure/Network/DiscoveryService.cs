@@ -100,7 +100,9 @@ public sealed class DiscoveryAnnouncer : IAsyncDisposable
     }
 }
 
-public sealed record DiscoveredHost(DiscoveryAnnouncement Announcement, IPAddress Source, DateTimeOffset LastSeen)
+/// <param name="Person">(1.6.0) O id na sala de quem transmite (quando veio pela presença).</param>
+/// <param name="Space">(1.6.0) A etiqueta do servidor por onde a transmissão apareceu (null: sala aberta ou anúncio).</param>
+public sealed record DiscoveredHost(DiscoveryAnnouncement Announcement, IPAddress Source, DateTimeOffset LastSeen, Guid? Person = null, string? Space = null)
 {
     public string Display => $"{Announcement.HostName} · {Announcement.Address}" + (Announcement.PinRequired ? " · PIN" : string.Empty);
 }

@@ -216,6 +216,9 @@ public sealed class AppSettings
     [JsonIgnore] public string? ServerPassword { get; set; }
     /// <summary>No servidor, a sua transmissão vai para ele e quem está nele assiste por ele (desligado: direto, como antes).</summary>
     public bool TransmitViaServer { get; set; } = true;
+
+    /// <summary>(1.6.0) A transmissão é só para quem está neste servidor (o id dele). Null: qualquer pessoa que alcançar o IP.</summary>
+    public Guid? TransmitServer { get; set; }
     /// <summary>O nome do servidor quando este PC é o servidor (vazio: o nome do PC).</summary>
     public string? HostedServerName { get; set; }
     /// <summary>A senha do servidor quando este PC é o servidor (vazio: sem senha, entra quem alcançar o PC). Gravada cifrada (1.5.0).</summary>
@@ -243,6 +246,13 @@ public sealed class AppSettings
     [JsonIgnore] public byte[]? FilesKey { get; set; }
     [JsonInclude, JsonPropertyName("FilesKeyProtected")]
     private string? FilesKeyProtected { get => ProtectBytes(FilesKey); set => FilesKey = UnprotectBytes(value) ?? FilesKey; }
+    /// <summary>
+    /// (1.6.0) A chave de assinatura dos servidores deste PC (ECDSA P-256): prova quem é o dono e quem tem cargo. Gravada
+    /// cifrada; se não abrir (outro PC ou outra conta), o PC passa a ter outra e os cargos dados à chave antiga não valem.
+    /// </summary>
+    [JsonIgnore] public byte[]? SigningKey { get; set; }
+    [JsonInclude, JsonPropertyName("SigningKeyProtected")]
+    private string? SigningKeyProtected { get => ProtectBytes(SigningKey); set => SigningKey = UnprotectBytes(value) ?? SigningKey; }
     [JsonInclude, JsonPropertyName("DirectIdentityProtected")]
     private string? DirectIdentityProtected { get => ProtectBytes(DirectIdentityKey); set => DirectIdentityKey = UnprotectBytes(value) ?? DirectIdentityKey; }
     [JsonInclude, JsonPropertyName("DirectHistoryKeyProtected")]

@@ -29,6 +29,9 @@ public sealed partial class NetworkRoom
     /// <summary>Os canais do servidor (null: esta sala não é um servidor por rede).</summary>
     public SpaceChannelTable? SpaceChannels { get; init; }
 
+    /// <summary>(1.6.0) A etiqueta do servidor em hexa (a mesma do <see cref="RoomSpace.Tag"/>); null fora dos servidores.</summary>
+    public string? SpaceTag { get; init; }
+
     /// <summary>É um servidor por rede do Radmin (1.5.0).</summary>
     public bool IsSpace => SpaceChannels is not null;
 
@@ -86,6 +89,7 @@ public sealed partial class NetworkRoom
             _lastTable = now;
             SpaceChannels!.Expire(now);
             PublishChannels(SpaceChannels.Snapshot());
+            SendGovernance(null);
         }
         foreach (var (endpoint, until) in _candidates)
             if (now > until) _candidates.TryRemove(endpoint, out _);
@@ -95,6 +99,7 @@ public sealed partial class NetworkRoom
     private void OnSpacePeerJoined(RoomPeer peer)
     {
         foreach (var packet in RoomPacket.ChannelTable(SelfId, SpaceChannels!.Snapshot())) SendTo(packet, peer);
+        SendGovernance(peer);
         var others = _peers.All().Where(p => p.Id != peer.Id).Select(p => new RoomPeerHint(p.Id, p.EndPoint)).ToList();
         if (others.Count > 0) SendTo(RoomPacket.PeerList(SelfId, others), peer);
     }
