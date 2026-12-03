@@ -34,7 +34,7 @@ public static class LinkText
                 block.Inlines.Add(new Run(part.Text));
                 continue;
             }
-            var link = new Hyperlink(new Run(part.Text)) { ToolTip = url.AbsoluteUri, Cursor = Cursors.Hand, TextDecorations = null };
+            var link = new Hyperlink(new Run(part.Text)) { ToolTip = $"Domínio real: {url.IdnHost}\n{url.AbsoluteUri}", Cursor = Cursors.Hand, TextDecorations = null };
             link.SetResourceReference(TextElement.ForegroundProperty, "AccentText");
             link.Click += (_, _) => Open(url);
             block.Inlines.Add(link);
