@@ -1,6 +1,6 @@
 # Servidor independente: distribuição pausada
 
-<badge>Arquivado para desenvolvimento futuro</badge>
+**Status: arquivado para desenvolvimento futuro.**
 
 A distribuição do **servidor independente** para Windows e Linux está pausada nesta linha do ScreenFlow.
 
