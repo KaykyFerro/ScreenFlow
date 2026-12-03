@@ -21,10 +21,10 @@ public abstract record ChatControlMessage;
 public sealed record TypingNotice(ChatActivity Activity, string? Channel) : ChatControlMessage;
 
 /// <summary>Quem mandou o pacote excluiu (ou cancelou o envio de) a mensagem <see cref="MessageId"/> de <see cref="Author"/>.</summary>
-public sealed record DeleteNotice(Guid Author, ulong MessageId) : ChatControlMessage;
+public sealed record DeleteNotice(Guid Author, ulong MessageId, byte[] Signature) : ChatControlMessage;
 
 /// <summary>Quem mandou o pacote abriu uma enquete para expulsar <see cref="Target"/> (<see cref="Eligible"/> pessoas podem votar).</summary>
-public sealed record PollStartNotice(Guid PollId, Guid Target, long Started, int Eligible) : ChatControlMessage;
+public sealed record PollStartNotice(Guid PollId, Guid Target, long Started, int Eligible, byte[] Signature) : ChatControlMessage;
 
 /// <summary>O voto de quem mandou o pacote (assinado com a chave dele, como os cargos).</summary>
 public sealed record PollVoteNotice(Guid PollId, Guid Target, long Started, bool Yes, byte[] Key, byte[] Signature) : ChatControlMessage;
@@ -50,17 +50,19 @@ public static partial class RoomPacket
                 offset += WriteShortString(buffer.AsSpan(offset), channel, MaxChannelBytes);
                 break;
             }
-            case DeleteNotice delete:
+            case DeleteNotice delete when delete.Signature.Length == SpaceSigner.SignatureBytes:
                 buffer[offset++] = ControlDelete;
                 delete.Author.TryWriteBytes(buffer.AsSpan(offset, 16), bigEndian: true, out _); offset += 16;
                 BinaryPrimitives.WriteUInt64BigEndian(buffer.AsSpan(offset), delete.MessageId); offset += 8;
+                delete.Signature.CopyTo(buffer, offset); offset += SpaceSigner.SignatureBytes;
                 break;
-            case PollStartNotice start:
+            case PollStartNotice start when start.Signature.Length == SpaceSigner.SignatureBytes:
                 buffer[offset++] = ControlPollStart;
                 start.PollId.TryWriteBytes(buffer.AsSpan(offset, 16), bigEndian: true, out _); offset += 16;
                 start.Target.TryWriteBytes(buffer.AsSpan(offset, 16), bigEndian: true, out _); offset += 16;
                 BinaryPrimitives.WriteInt64BigEndian(buffer.AsSpan(offset), start.Started); offset += 8;
                 buffer[offset++] = (byte)Math.Clamp(start.Eligible, 0, byte.MaxValue);
+                start.Signature.CopyTo(buffer, offset); offset += SpaceSigner.SignatureBytes;
                 break;
             case PollVoteNotice vote when SpaceSigner.IsValidPublicKey(vote.Key) && vote.Signature.Length == SpaceSigner.SignatureBytes:
                 buffer[offset++] = ControlPollVote;
@@ -101,20 +103,20 @@ public static partial class RoomPacket
             }
             case ControlDelete:
             {
-                if (rest.Length != 24) return false;
+                if (rest.Length != 24 + SpaceSigner.SignatureBytes) return false;
                 var author = new Guid(rest[..16], bigEndian: true);
                 var id = BinaryPrimitives.ReadUInt64BigEndian(rest[16..]);
                 if (author == Guid.Empty) return false;
-                message = new DeleteNotice(author, id);
+                message = new DeleteNotice(author, id, rest[24..].ToArray());
                 return true;
             }
             case ControlPollStart:
             {
-                if (rest.Length != 16 + 16 + 8 + 1) return false;
+                if (rest.Length != 16 + 16 + 8 + 1 + SpaceSigner.SignatureBytes) return false;
                 var poll = new Guid(rest[..16], bigEndian: true);
                 var target = new Guid(rest.Slice(16, 16), bigEndian: true);
                 if (poll == Guid.Empty || target == Guid.Empty) return false;
-                message = new PollStartNotice(poll, target, BinaryPrimitives.ReadInt64BigEndian(rest[32..]), rest[40]);
+                message = new PollStartNotice(poll, target, BinaryPrimitives.ReadInt64BigEndian(rest[32..]), rest[40], rest[41..].ToArray());
                 return true;
             }
             case ControlPollVote:
@@ -131,5 +133,21 @@ public static partial class RoomPacket
             default:
                 return false;
         }
+    }
+}
+
+
+/// <summary>Bytes assinados dos comandos administrativos do chat, para impedir alteração ou falsificação do emissor.</summary>
+public static class ChatControlSigning
+{
+    /// <summary>A assinatura da exclusão prende o ator, o autor original e o id da mensagem.</summary>
+    public static byte[] DeleteStatement(Guid actor, Guid author, ulong messageId)
+    {
+        var data = new byte[9 + 16 + 16 + 8];
+        "SFDELETE1"u8.CopyTo(data);
+        actor.TryWriteBytes(data.AsSpan(9, 16), bigEndian: true, out _);
+        author.TryWriteBytes(data.AsSpan(25, 16), bigEndian: true, out _);
+        BinaryPrimitives.WriteUInt64BigEndian(data.AsSpan(41), messageId);
+        return data;
     }
 }
