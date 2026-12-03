@@ -405,7 +405,7 @@ public sealed class ChatFeaturesTests : IDisposable
             var entry = governance.SetMemberRoles(owner.Signer, owner.Id, person.Id, person.Signer.PublicKey, [], time, out var problem);
             Assert.NotNull(entry);
             Assert.Null(problem);
-            Assert.Equal(1, governance.Merge([entry!], time));
+            Assert.True(governance.State.KeyOf(person.Id) is { } registered && registered.AsSpan().SequenceEqual(person.Signer.PublicKey));
             time = time.AddMilliseconds(1);
         }
     }
