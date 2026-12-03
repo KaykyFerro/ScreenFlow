@@ -224,12 +224,12 @@
                 <ContentControl.RenderTransform>
                     <TranslateTransform x:Name="HostTranslate"/>
                 </ContentControl.RenderTransform>
+            </ContentControl>
 
             <!-- (1.6.0) Modo janela única: o player (ou a grade de players) fica por cima da página, sem abrir outra janela -->
             <Border x:Name="PlayerLayer" Grid.Row="1" Background="{DynamicResource VideoBackground}" Visibility="Collapsed">
                 <windows:PlayerPane x:Name="PlayerPaneHost"/>
             </Border>
-            </ContentControl>
         </Grid>
 
         <!-- Avisos rápidos -->

@@ -187,11 +187,11 @@
                         <CheckBox x:Name="TrayToggle" Style="{StaticResource Switch}" Margin="0,0,0,14"
                                   Content="Fechar (X) leva o ScreenFlow para a bandeja, perto do relógio (a transmissão, a voz e o chat continuam). Minimizar deixa na barra de tarefas"/>
                         <CheckBox x:Name="ReopenToggle" Style="{StaticResource Switch}" Margin="0,0,0,14"
+                                  Content="Abrir o ScreenFlow de novo quando a transmissão acabar ou o player fechar (se ele estiver na bandeja)"/>
                         <CheckBox x:Name="SingleWindowToggle" Style="{StaticResource Switch}" Margin="0,0,0,14"
                                   Content="Janela única: o player e as grades de transmissões abrem dentro do ScreenFlow, sem outras janelas (vale para as próximas transmissões que você abrir)"/>
                         <CheckBox x:Name="LiveOverlayToggle" Style="{StaticResource Switch}"
                                   Content="Mostrar &quot;AO VIVO&quot; e as fotos de quem assiste, quase transparentes, por cima da tela que eu transmito (não aparece na transmissão)"/>
-                                  Content="Abrir o ScreenFlow de novo quando a transmissão acabar ou o player fechar (se ele estiver na bandeja)"/>
                     </StackPanel>
                 </Border>
             </Grid>
@@ -834,11 +834,11 @@
                                 <TextBlock Style="{StaticResource Heading}" Text="Rede e firewall"/>
                                 <TextBlock Style="{StaticResource Caption}" Text="Portas usadas pelo ScreenFlow na rede (Radmin VPN ou Tailscale)."/>
                             </StackPanel>
+                        </DockPanel>
                         <!-- (1.6.0) Rede da call e da transmissão -->
                         <TextBlock Style="{StaticResource Label}" Text="Rede da call e da transmissão"/>
                         <ComboBox x:Name="NetworkPrefCombo" Margin="0,0,0,8" AutomationProperties.Name="Rede preferida para a call e a transmissão"/>
                         <TextBlock x:Name="NetworkPrefNote" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,16"/>
-                        </DockPanel>
                         <Grid Margin="{DynamicResource FieldGap}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
