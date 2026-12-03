@@ -728,7 +728,7 @@ public sealed partial class NetworkRoom : IAsyncDisposable
             _inVoice && !defaultVoice ? channel : null, _createdChannels,
             Keys.Active ? _exchange.PublicKey : null, IdentityKey,
             local.Live && local.LiveAddresses is { Count: > 0 } others ? new ValueList<IPAddress>(others) : null,
-            IsSpace ? SigningKey : null);
+            SigningKey);
     }
 
     private byte[] PresencePacket(bool wantsReply) => RoomPacket.Presence(SelfId, LocalPresence(wantsReply));
