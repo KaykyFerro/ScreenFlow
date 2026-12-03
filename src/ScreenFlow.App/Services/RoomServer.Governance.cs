@@ -152,6 +152,12 @@ public sealed partial class RoomServer
     }
 
     /// <summary>Quem está no servidor agora fica anotado (nome, chave de assinatura e quando), para a tela de cargos.</summary>
+    /// <summary>(Segurança) Até quantas pessoas o app cadastra sozinho (dá para cadastrar mais dando um cargo).</summary>
+    private const int AutoRegisterCap = 256;
+
+    /// <summary>(Segurança) Cadastros automáticos: 6 de uma vez e depois 1 a cada 10 segundos.</summary>
+    private readonly RateLimiter<int> _autoRegisterLimit = new(burst: 6, perSecond: 0.1);
+
     private void ObserveMembers(IReadOnlyList<RoomPeer> peers)
     {
         if (_members is not { } members) return;
@@ -163,8 +169,14 @@ public sealed partial class RoomServer
 
             // O dono (ou alguém que pode gerenciar cargos) registra a chave de cada membro no estado assinado do servidor.
             // Isso deixa todos os PCs com a mesma lista de identidades verificáveis para enquetes e ações administrativas.
-            if (_governance is not { } governance || governance.State.KeyOf(peer.Id) is not null
-                || SpaceSigner.DecodePublicKey(peer.Presence.SigningKey) is not { } key) continue;
+            // (Segurança) Só a chave fixada da primeira vez, e só se a presença ainda anuncia a mesma (a presença não prova
+            // quem é quem); poucas por minuto e até um teto, para ninguém encher os registros com ids inventados e
+            // travar os cargos (o limite de registros vale para todo mundo, inclusive para o dono expulsar alguém).
+            if (_governance is not { } governance || governance.State.KeyOf(peer.Id) is not null || !governance.State.Can(SelfId, SpacePermission.ManageRoles)
+                || members.Find(peer.Id) is not { KeyChanged: false } || members.KeyOf(peer.Id) is not { } key
+                || SpaceSigner.DecodePublicKey(peer.Presence.SigningKey) is not { } announced || !announced.AsSpan().SequenceEqual(key)) continue;
+            if (governance.State.Members.Count >= AutoRegisterCap || !_autoRegisterLimit.TryTake(0, now)) continue;
+            if (!governance.State.CanActOn(SelfId, peer.Id, SpacePermission.ManageRoles)) continue;
             var entry = governance.SetMemberRoles(AppServices.Signer, SelfId, peer.Id, key, governance.State.RoleIdsOf(peer.Id), now, out _);
             if (entry is not null) _room?.PublishGovernance([entry]);
         }
