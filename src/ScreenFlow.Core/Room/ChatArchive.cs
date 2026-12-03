@@ -86,10 +86,20 @@ public sealed class ChatArchive : IDisposable
             var folder = Path.Combine(Folder, HistoryFolder);
             if (!Directory.Exists(folder)) return [];
             // Os dois últimos meses bastam para o chat de agora (e para não gravar de novo o que já está lá).
+            var deleted = new HashSet<(Guid, ulong)>();
+            var read = new List<RoomChatMessage>();
             foreach (var file in Directory.EnumerateFiles(folder, "*.jsonl").Order(StringComparer.Ordinal).TakeLast(2))
             foreach (var line in File.ReadLines(file, Encoding.UTF8))
             {
-                if (Parse(line) is not { } message) continue;
+                var entry = ParseEntry(line);
+                if (entry is null) continue;
+                // (1.6.0) Mensagem excluída: a linha seguinte do arquivo marca que ela saiu.
+                if (entry.Deleted) { deleted.Add((entry.Author, entry.Id)); continue; }
+                if (entry.ToMessage() is { } message) read.Add(message);
+            }
+            foreach (var message in read)
+            {
+                if (deleted.Contains((message.AuthorId, message.MessageId))) continue;
                 lock (_gate)
                 {
                     if (!_saved.Add((message.AuthorId, message.MessageId))) continue;
@@ -148,6 +158,22 @@ public sealed class ChatArchive : IDisposable
             Directory.CreateDirectory(Path.GetDirectoryName(history)!);
             File.AppendAllText(history, JsonSerializer.Serialize(Entry.From(message), Json) + "\n", Encoding.UTF8);
             if (image is not null && message.Image is { } attached) WriteImage(attached.Id, image);
+        });
+    }
+
+    /// <summary>
+    /// (1.6.0) A mensagem foi excluída: o chat guardado não mostra mais quando o ScreenFlow abre (o arquivo de texto do
+    /// dia fica como estava, é só um registro; a próxima mensagem igual não volta porque o id fica marcado).
+    /// </summary>
+    public void Delete(Guid author, ulong messageId, DateTimeOffset time)
+    {
+        lock (_gate) _saved.Add((author, messageId));
+        Enqueue(() =>
+        {
+            var history = Path.Combine(Folder, HistoryFolder, $"{time.UtcDateTime:yyyy-MM}.jsonl");
+            Directory.CreateDirectory(Path.GetDirectoryName(history)!);
+            var tombstone = new Entry(author, "-", messageId, time.ToUnixTimeMilliseconds(), "-", Deleted: true);
+            File.AppendAllText(history, JsonSerializer.Serialize(tombstone, Json) + "\n", Encoding.UTF8);
         });
     }
 
@@ -281,10 +307,10 @@ public sealed class ChatArchive : IDisposable
         return clean.Length == 0 ? RoomChannels.DefaultTextName : clean;
     }
 
-    private static RoomChatMessage? Parse(string line)
+    private static Entry? ParseEntry(string line)
     {
         if (string.IsNullOrWhiteSpace(line)) return null;
-        try { return JsonSerializer.Deserialize<Entry>(line, Json)?.ToMessage(); }
+        try { return JsonSerializer.Deserialize<Entry>(line, Json); }
         catch (JsonException) { return null; }
     }
 
@@ -302,13 +328,15 @@ public sealed class ChatArchive : IDisposable
         [property: JsonPropertyName("h")] int ImageHeight = 0,
         [property: JsonPropertyName("f")] ChatFile? File = null,
         [property: JsonPropertyName("v")] ChatVoice? Voice = null,
-        [property: JsonPropertyName("st")] ChatSticker? Sticker = null)
+        [property: JsonPropertyName("st")] ChatSticker? Sticker = null,
+        [property: JsonPropertyName("rp")] ChatReply? Reply = null,
+        [property: JsonPropertyName("d")] bool Deleted = false)
     {
         public static Entry From(RoomChatMessage message) => new(message.AuthorId, message.AuthorName, message.MessageId,
             message.Time.ToUnixTimeMilliseconds(), message.Text, message.InDefaultChannel ? null : message.ChannelName,
             message.Image?.Id, message.Image?.Size ?? 0, message.Image?.Width ?? 0, message.Image?.Height ?? 0,
             message.File is { IsValid: true } file ? file : null, message.Voice is { IsValid: true, Key: null } voice ? voice : null,
-            message.Sticker is { IsValid: true, Key: null } sticker ? sticker : null);
+            message.Sticker is { IsValid: true, Key: null } sticker ? sticker : null, message.Reply is { IsValid: true } reply ? reply : null);
 
         public RoomChatMessage? ToMessage()
         {
@@ -324,7 +352,8 @@ public sealed class ChatArchive : IDisposable
                 ? new ChatImage(ImageId!, ImageSize, ImageWidth, ImageHeight)
                 : null;
             return new RoomChatMessage(Author, name, Id, time, text, Image: image, Channel: channel, File: File is { IsValid: true } file ? file : null,
-                Voice: Voice is { IsValid: true, Key: null } voice ? voice : null, Sticker: Sticker is { IsValid: true, Key: null } sticker ? sticker : null);
+                Voice: Voice is { IsValid: true, Key: null } voice ? voice : null, Sticker: Sticker is { IsValid: true, Key: null } sticker ? sticker : null,
+                Reply: Reply is { IsValid: true } reply ? reply : null);
         }
     }
 }

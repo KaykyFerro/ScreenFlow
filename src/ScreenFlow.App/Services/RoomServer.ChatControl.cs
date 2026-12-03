@@ -1,0 +1,148 @@
+using System.Collections.ObjectModel;
+using System.Windows.Threading;
+using ScreenFlow.Core.Diagnostics;
+using ScreenFlow.Core.Room;
+using ScreenFlow.Infrastructure.Room;
+
+namespace ScreenFlow.App.Services;
+
+/// <summary>
+/// (1.6.0) O chat além das mensagens: "fulano está digitando", excluir e cancelar o envio, responder uma mensagem e a
+/// enquete para expulsar alguém.
+/// </summary>
+public sealed partial class RoomServer
+{
+    private DispatcherTimer? _pollTimer;
+
+    /// <summary>As enquetes de expulsão deste servidor (abertas e as que acabaram há pouco).</summary>
+    public ObservableCollection<PollRow> Polls { get; } = [];
+
+    /// <summary>Quem está digitando ou gravando mudou.</summary>
+    public event Action? TypingChanged;
+
+    private void WireChatControl(NetworkRoom room)
+    {
+        Polls.Clear();
+        room.TypingChanged += () => _dispatcher.BeginInvoke(DispatcherPriority.Background, () => TypingChanged?.Invoke());
+        room.MessageDeleted += (author, id) => _dispatcher.BeginInvoke(() => OnMessageDeleted(author, id));
+        room.Polls.Changed += poll => _dispatcher.BeginInvoke(() => OnPollChanged(poll));
+    }
+
+    // ───────────────────────── Digitando ─────────────────────────
+
+    private string? CurrentChannelName => _currentText.IsDefaultText ? null : _currentText.Name;
+
+    /// <summary>"Fulano está digitando…" no canal aberto (vazio sem ninguém; você mesmo nunca aparece).</summary>
+    public string TypingText
+        => _room is { } room ? TypingTracker.Describe(room.Typing.Active(CurrentChannelName, DateTimeOffset.UtcNow, SelfId)) : string.Empty;
+
+    /// <summary>Alguém no canal aberto está gravando áudio (a animação muda do texto para o microfone).</summary>
+    public bool SomeoneRecording
+        => _room is { } room && room.Typing.Active(CurrentChannelName, DateTimeOffset.UtcNow, SelfId).Any(a => a.Activity == ChatActivity.Recording);
+
+    /// <summary>Avisa a sala que você está digitando/gravando no canal aberto (ou parou). Pode ser chamado a cada tecla.</summary>
+    public void SetActivity(ChatActivity activity)
+    {
+        if (_demo || _room is not { IsRunning: true } room) return;
+        room.SetActivity(activity, CurrentChannelName);
+    }
+
+    // ───────────────────────── Responder ─────────────────────────
+
+    /// <summary>A citação de uma mensagem para responder (null nas mensagens de conversa privada).</summary>
+    public ChatReply? ReplyTo(ChatRow row) => row.DirectPeer is null ? ChatReplies.For(row.Message) : null;
+
+    // ───────────────────────── Excluir e cancelar o envio ─────────────────────────
+
+    /// <summary>Você pode excluir esta mensagem: é sua, ou você tem a permissão de apagar mensagens neste servidor.</summary>
+    public bool CanDelete(ChatRow row)
+        => row.DirectPeer is null && (row.IsMine || (_room is { } room && room.CanDelete(SelfId, row.AuthorId)));
+
+    /// <summary>A mensagem é sua e ainda está saindo (alguém não confirmou, ou o arquivo está sendo compartilhado): dá para cancelar o envio.</summary>
+    public bool CanCancelSend(ChatRow row)
+        => row.IsMine && row.DirectPeer is null
+           && (_room?.IsDelivering(row.AuthorId, row.MessageId) == true || row.Transfer is { CanStopSharing: true });
+
+    /// <summary>Exclui a mensagem para todo mundo. Devolve por que não deu, ou null.</summary>
+    public string? Delete(ChatRow row)
+    {
+        if (!CanDelete(row)) return "Você não pode excluir esta mensagem.";
+        if (_demo || _room is not { IsRunning: true } room)
+        {
+            OnMessageDeleted(row.AuthorId, row.MessageId);
+            return null;
+        }
+        return room.DeleteMessage(row.AuthorId, row.MessageId);
+    }
+
+    /// <summary>Cancela o envio: para de compartilhar o arquivo (se tem) e tira a mensagem de todo mundo.</summary>
+    public string? CancelSend(ChatRow row)
+    {
+        if (row.Transfer is { CanStopSharing: true } item) AppServices.Files.StopSharing(item);
+        return Delete(row);
+    }
+
+    private void OnMessageDeleted(Guid author, ulong id)
+    {
+        foreach (var channel in _textRows.Values)
+        {
+            var messages = channel.Messages;
+            var index = -1;
+            for (var i = 0; i < messages.Count; i++)
+                if (messages[i].AuthorId == author && messages[i].MessageId == id) { index = i; break; }
+            if (index < 0) continue;
+            var time = messages[index].Time;
+            messages.RemoveAt(index);
+            Regroup(messages, Math.Max(0, index - 1));
+            _archive?.Delete(author, id, time);
+        }
+        _history?.Remove(m => m.AuthorId == author && m.MessageId == id);
+    }
+
+    // ───────────────────────── Enquete de expulsão ─────────────────────────
+
+    /// <summary>Você pode abrir uma enquete para expulsar esta pessoa (precisa ser um servidor e ter o poder para isso).</summary>
+    public bool CanStartKickPoll(Guid target) => IsSpace && _room is { IsRunning: true } && KickPolls.CanStart(Rules, SelfId, target);
+
+    /// <summary>Abre a enquete. Devolve por que não deu, ou null.</summary>
+    public string? StartKickPoll(Guid target)
+        => _room is { IsRunning: true } room ? room.StartKickPoll(target) : "O servidor ainda não abriu.";
+
+    public string? VotePoll(PollRow row, bool yes)
+        => _room is { IsRunning: true } room ? room.VotePoll(row.Id, yes) : "O servidor ainda não abriu.";
+
+    private void OnPollChanged(KickPoll poll)
+    {
+        var row = Polls.FirstOrDefault(r => r.Id == poll.Id);
+        if (row is null)
+        {
+            var name = _peers.TryGetValue(poll.Target, out var peer) ? peer.Presence.Name
+                : _members?.Find(poll.Target)?.Name is { Length: > 0 } known ? known : "esta pessoa";
+            row = new PollRow(poll, name);
+            Polls.Add(row);
+            while (Polls.Count > 6) Polls.RemoveAt(0);
+        }
+        RefreshPolls();
+        _pollTimer ??= new DispatcherTimer(DispatcherPriority.Background, _dispatcher) { Interval = TimeSpan.FromSeconds(1) };
+        _pollTimer.Tick -= OnPollTick;
+        _pollTimer.Tick += OnPollTick;
+        _pollTimer.Start();
+    }
+
+    private void OnPollTick(object? sender, EventArgs e)
+    {
+        RefreshPolls();
+        // Enquetes encerradas há mais de 2 minutos saem da tela.
+        var now = DateTimeOffset.UtcNow;
+        for (var i = Polls.Count - 1; i >= 0; i--)
+            if (!Polls[i].IsOpen && now - Polls[i].Poll.Opened > KickPolls.Window + TimeSpan.FromMinutes(2)) Polls.RemoveAt(i);
+        if (Polls.Count == 0) _pollTimer?.Stop();
+    }
+
+    private void RefreshPolls()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var state = Rules;
+        foreach (var row in Polls) row.Refresh(SelfId, KickPolls.CanVote(state, SelfId, row.Target), now);
+    }
+}

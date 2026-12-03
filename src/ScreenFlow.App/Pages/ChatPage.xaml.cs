@@ -108,6 +108,8 @@ public partial class ChatPage : UserControl, IShellPage
         TextChannelList.ItemsSource = room.TextChannels;
         VoiceChannelList.ItemsSource = room.VoiceChannels;
         PeopleList.ItemsSource = room.People;
+        // (1.6.0) Quem está digitando e as enquetes são as do servidor aberto.
+        BindSocial();
     }
 
     /// <summary>Trocou o servidor aberto: as listas e a caixa de escrever passam a ser as dele.</summary>
@@ -137,6 +139,7 @@ public partial class ChatPage : UserControl, IShellPage
     {
         var owner = ComposerOwner;
         if (Equals(owner, _draftOwner)) return;
+        ClearReply();
         // (1.5.0) Uma mensagem de voz gravando (ou esperando para ir) fica no rascunho de quem era, parada.
         var voice = TakeVoiceDraft();
         if (_draftOwner is { } previous)
@@ -433,6 +436,8 @@ public partial class ChatPage : UserControl, IShellPage
         if (DirectMode)
         {
             ShowConversation();
+            UpdateTyping();
+            UpdatePolls();
             return;
         }
         var room = AppServices.Room;
@@ -466,6 +471,9 @@ public partial class ChatPage : UserControl, IShellPage
         NoMessages.Visibility = _messages.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         JumpButton.Visibility = Visibility.Collapsed;
         UpdateComposerHint();
+        // (1.6.0) Quem está digitando é de cada canal.
+        UpdateTyping();
+        UpdatePolls();
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, ScrollToEnd);
     }
 
@@ -649,6 +657,13 @@ public partial class ChatPage : UserControl, IShellPage
 
     private void Composer_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // (1.6.0) Esc cancela a resposta.
+        if (e.Key == Key.Escape && _reply is not null && _stickerDraft is null)
+        {
+            ClearReply();
+            e.Handled = true;
+            return;
+        }
         // (1.5.0) Esc tira a figurinha preparada.
         if (e.Key == Key.Escape && _stickerDraft is not null)
         {
@@ -754,18 +769,26 @@ public partial class ChatPage : UserControl, IShellPage
             return false;
         }
         bool sent;
-        try { sent = AppServices.Room.Send(text, image, file); }
+        try { sent = AppServices.Room.Send(text, image, file, _reply); }
         catch (Exception exception)
         {
             Log.Warn($"Mensagem com anexo não foi enviada: {exception.Message}");
             sent = false;
         }
-        if (sent) return true;
+        if (sent)
+        {
+            ClearReply();
+            return true;
+        }
         _shell.Toast(AppServices.Room.Error ?? "A mensagem não foi enviada.", ToastKind.Warning);
         return false;
     }
 
-    private void Composer_TextChanged(object sender, TextChangedEventArgs e) => UpdateComposer();
+    private void Composer_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        UpdateComposer();
+        NotifyTyping();
+    }
 
     private void UpdateComposer()
     {
@@ -1333,6 +1356,9 @@ public partial class ChatPage : UserControl, IShellPage
         message.IsEnabled = person.CanMessage;
         menu.Items.Add(message);
         if (person.IsLive) menu.Items.Add(MenuItemFor(person.ActionText, "\uE768", () => _shell.WatchPerson(person)));
+        // (1.6.0) Num servidor, quem pode abre uma enquete para expulsar a pessoa.
+        if (AppServices.Room.Active.CanStartKickPoll(person.Id))
+            menu.Items.Add(MenuItemFor("Abrir enquete para expulsar", "\uE7BA", () => StartKickPoll(person.Id, person.Name), danger: true));
         menu.IsOpen = true;
     }
 

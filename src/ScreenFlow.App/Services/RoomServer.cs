@@ -233,6 +233,8 @@ public sealed partial class RoomServer
             // (1.6.0) Cargos: a certidão e os registros do servidor, e a chave de assinatura deste PC na presença.
             Governance = IsSpace ? _governance : null,
             SigningKey = IsSpace ? AppServices.Signer.PublicKeyText : null,
+            // (1.6.0) As enquetes de expulsão do chat: os votos são assinados com a mesma chave dos cargos.
+            PollSigner = IsSpace ? AppServices.Signer : null,
             SpaceTag = Space?.Tag,
         };
         // O volume de cada pessoa que você ajustou continua o mesmo nas próximas vezes.
@@ -259,6 +261,7 @@ public sealed partial class RoomServer
         room.VoiceChanged += QueueRefresh;
         room.VoiceChanged += () => _dispatcher.BeginInvoke(_owner.UpdateTalkKey);
         room.MessageReceived += message => _dispatcher.BeginInvoke(() => OnMessage(message));
+        WireChatControl(room);
         room.BlobReceived += (id, data) =>
         {
             blobs.Save(id, data);
@@ -1356,7 +1359,7 @@ public sealed partial class RoomServer
     /// Manda no canal de texto aberto para todo mundo da sala, com uma imagem se quiser (quem recebe baixa a imagem
     /// deste PC). false quando a sala está desligada ou não há nada para mandar.
     /// </summary>
-    public bool Send(string text, PreparedImage? image = null, ChatFile? file = null)
+    public bool Send(string text, PreparedImage? image = null, ChatFile? file = null, ChatReply? reply = null)
     {
         ChatImage? attached = null;
         if (image is not null)
@@ -1370,27 +1373,27 @@ public sealed partial class RoomServer
             var clean = RoomPacket.CleanText(text);
             if (clean.Length == 0 && attached is null && file is null) return false;
             AddMessage(new RoomChatMessage(SelfId, SelfName, (ulong)Random.Shared.NextInt64(), DateTimeOffset.Now,
-                clean.Length == 0 ? file?.Placeholder ?? RoomPacket.ImagePlaceholder : clean, Image: attached, Channel: channel, File: file));
+                clean.Length == 0 ? file?.Placeholder ?? RoomPacket.ImagePlaceholder : clean, Image: attached, Channel: channel, File: file, Reply: reply));
             return true;
         }
-        return _room is { IsRunning: true } room && room.SendChat(text, attached, channel, file) is not null;
+        return _room is { IsRunning: true } room && room.SendChat(text, attached, channel, file, reply: reply) is not null;
     }
 
     /// <summary>
     /// (1.5.0) Manda uma mensagem de voz no canal de texto aberto. O arquivo fica neste PC e quem recebe baixa daqui (ou
     /// de quem já baixou), conferido pelo SHA-256 como as imagens. false quando a sala está desligada.
     /// </summary>
-    public bool SendVoice(RecordedVoiceNote note)
+    public bool SendVoice(RecordedVoiceNote note, ChatReply? reply = null)
     {
         var voice = new ChatVoice(AppServices.Blobs.Put(note.Data), note.Data.Length, note.DurationMs, note.Waveform);
         if (!voice.IsValid) return false;
         var channel = _currentText.IsDefaultText ? null : _currentText.Name;
         if (_demo)
         {
-            AddMessage(new RoomChatMessage(SelfId, SelfName, (ulong)Random.Shared.NextInt64(), DateTimeOffset.Now, voice.Placeholder, Channel: channel, Voice: voice));
+            AddMessage(new RoomChatMessage(SelfId, SelfName, (ulong)Random.Shared.NextInt64(), DateTimeOffset.Now, voice.Placeholder, Channel: channel, Voice: voice, Reply: reply));
             return true;
         }
-        return _room is { IsRunning: true } room && room.SendChat(string.Empty, null, channel, null, voice) is not null;
+        return _room is { IsRunning: true } room && room.SendChat(string.Empty, null, channel, null, voice, reply: reply) is not null;
     }
 
     /// <summary>
@@ -1403,7 +1406,7 @@ public sealed partial class RoomServer
     /// (1.5.0) Manda uma figurinha (o arquivo já conferido) no canal de texto aberto. O arquivo fica neste PC e quem recebe
     /// baixa daqui (ou de quem já baixou), conferido pelo SHA-256. Retorna o motivo quando não deu.
     /// </summary>
-    public string? SendSticker(byte[] data, string name)
+    public string? SendSticker(byte[] data, string name, ChatReply? reply = null)
     {
         if (data.Length > Sticker.MaxBytes || Sticker.TryRead(data) is not { } parsed) return "A figurinha não abriu.";
         var sticker = ChatStickers.Describe(AppServices.Blobs.Put(data), data.Length, parsed, name);
@@ -1411,11 +1414,11 @@ public sealed partial class RoomServer
         var channel = _currentText.IsDefaultText ? null : _currentText.Name;
         if (_demo)
         {
-            AddMessage(new RoomChatMessage(SelfId, SelfName, (ulong)Random.Shared.NextInt64(), DateTimeOffset.Now, sticker.Placeholder, Channel: channel, Sticker: sticker));
+            AddMessage(new RoomChatMessage(SelfId, SelfName, (ulong)Random.Shared.NextInt64(), DateTimeOffset.Now, sticker.Placeholder, Channel: channel, Sticker: sticker, Reply: reply));
             return null;
         }
         if (_room is not { IsRunning: true } room) return Error ?? "A sala está desligada.";
-        return room.SendChat(string.Empty, null, channel, null, null, sticker) is null ? "A figurinha não foi enviada." : null;
+        return room.SendChat(string.Empty, null, channel, null, null, sticker, reply) is null ? "A figurinha não foi enviada." : null;
     }
 
     /// <summary>

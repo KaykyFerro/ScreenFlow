@@ -111,9 +111,10 @@ public static partial class SelfTest
         var voiceNoteOk = await VoiceNoteTestAsync(Line);
         var stickerOk = await StickerTestAsync(Line);
         var governanceOk = await GovernanceTestAsync(Line);
+        var chatOk = await ChatTestAsync(Line);
         var soundOk = await PcSoundTestAsync(Line);
         var cropOk = CaptureCropTest(Line);
-        var all = ok && followOk && roomOk && serverOk && spacesOk && voiceNoteOk && stickerOk && governanceOk && soundOk && cropOk;
+        var all = ok && followOk && roomOk && serverOk && spacesOk && voiceNoteOk && stickerOk && governanceOk && chatOk && soundOk && cropOk;
         Line(all ? "PASSOU: tudo certo." : "FALHOU: veja as linhas acima.");
         return (all, report.ToString());
     }
