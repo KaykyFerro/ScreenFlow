@@ -85,7 +85,7 @@ public class ReleaseConsistencyTests
     }
 
     [Fact]
-    public void StandaloneServerIsArchivedAndNotPartOfTheDesktopRelease()
+    public void StandaloneServerIsBuiltButNotDistributedWithTheDesktopRelease()
     {
         var solution = Read("ScreenFlow.sln");
         Assert.Contains("\"ScreenFlow.App\"", solution);
@@ -93,9 +93,9 @@ public class ReleaseConsistencyTests
         Assert.Contains("\"ScreenFlow.Infrastructure\"", solution);
         Assert.Contains("\"ScreenFlow.Tests\"", solution);
         Assert.Contains("\"ScreenFlow.WindowsTests\"", solution);
-        Assert.DoesNotContain("\"ScreenFlow.Server\"", solution);
+        Assert.Contains("\"ScreenFlow.Server\"", solution);
 
-        Assert.False(File.Exists(Path.Combine(Root, "src/ScreenFlow.Server/ScreenFlow.Server.csproj")));
+        Assert.True(File.Exists(Path.Combine(Root, "src/ScreenFlow.Server/ScreenFlow.Server.csproj")));
         Assert.False(File.Exists(Path.Combine(Root, "deploy/linux/install-server.sh")));
         Assert.False(File.Exists(Path.Combine(Root, ".github/workflows/server-build.yml")));
 
