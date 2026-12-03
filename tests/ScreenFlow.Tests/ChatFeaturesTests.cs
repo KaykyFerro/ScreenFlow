@@ -247,6 +247,14 @@ public sealed class ChatFeaturesTests : IDisposable
         Assert.Equal("https://example.com/a?b=1", parts[1].Url!.AbsoluteUri);
     }
 
+    [Fact]
+    public void InternationalizedLinksExposeTheirRealDomain()
+    {
+        Assert.True(ChatLinks.TryParse("https://xn--bcher-kva.example/pagina", out var uri));
+        Assert.Equal("xn--bcher-kva.example", uri.IdnHost);
+        Assert.Equal("bücher.example", new System.Globalization.IdnMapping().GetUnicode(uri.IdnHost));
+    }
+
     [Theory]
     [InlineData("javascript:alert(1)")]
     [InlineData("file:///C:/Windows/System32/cmd.exe")]
