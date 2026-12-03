@@ -78,7 +78,7 @@ O ScreenFlow não exige um servidor externo para o uso ponto a ponto. O servidor
 
 ## Downloads
 
-<sub>Versão estável atual: **v1.5.1**. Os links abaixo usam a release mais recente do GitHub.</sub>
+<sub>Versão estável atual: **v1.6.0**. Os links abaixo usam a release mais recente do GitHub.</sub>
 
 | Pacote | Plataforma | Download |
 |---|---|---|
@@ -254,6 +254,7 @@ Para publicar uma versão, crie uma tag no formato **vX.Y.Z** na branch principa
 - [Desenvolvimento e compilação](./docs/DEVELOPMENT.md)
 - [Decisões técnicas](./docs/TECHNICAL_DECISIONS.md)
 - [Solução de problemas](./docs/TROUBLESHOOTING.md)
+- [Notas da versão 1.6.0](./docs/NOTAS-1.6.0.md) (cargos, chat, janela única, controle remoto)
 - [Notas da versão 1.5.1](./docs/NOTAS-1.5.1.md)
 - [Notas da versão 1.5.0](./docs/NOTAS-1.5.0.md)
 
