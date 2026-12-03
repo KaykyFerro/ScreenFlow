@@ -160,7 +160,6 @@ public sealed class ChatArchive : IDisposable
             if (image is not null && message.Image is { } attached) WriteImage(attached.Id, image);
         });
     }
-
     /// <summary>
     /// (1.6.0) A mensagem foi excluída: o chat guardado não mostra mais quando o ScreenFlow abre (o arquivo de texto do
     /// dia fica como estava, é só um registro; a próxima mensagem igual não volta porque o id fica marcado).
@@ -176,6 +175,7 @@ public sealed class ChatArchive : IDisposable
             File.AppendAllText(history, JsonSerializer.Serialize(tombstone, Json) + "\n", Encoding.UTF8);
         });
     }
+
 
     /// <summary>(1.5.0) O arquivo de uma mensagem de voz chegou: grava na pasta das mensagens de voz.</summary>
     public void AddVoice(string id, byte[] data) => AddMedia(VoicesFolder, VoiceExtension, id, data);
@@ -306,11 +306,11 @@ public sealed class ChatArchive : IDisposable
         var clean = new string(channel.Select(c => invalid.Contains(c) || char.IsControl(c) ? '-' : c).ToArray()).Trim(' ', '.');
         return clean.Length == 0 ? RoomChannels.DefaultTextName : clean;
     }
-
     private static Entry? ParseEntry(string line)
-    {
-        if (string.IsNullOrWhiteSpace(line)) return null;
+    private static RoomChatMessage? Parse(string line)
         try { return JsonSerializer.Deserialize<Entry>(line, Json); }
+        if (string.IsNullOrWhiteSpace(line)) return null;
+        try { return JsonSerializer.Deserialize<Entry>(line, Json)?.ToMessage(); }
         catch (JsonException) { return null; }
     }
 
@@ -325,18 +325,18 @@ public sealed class ChatArchive : IDisposable
         [property: JsonPropertyName("img")] string? ImageId = null,
         [property: JsonPropertyName("s")] int ImageSize = 0,
         [property: JsonPropertyName("w")] int ImageWidth = 0,
-        [property: JsonPropertyName("h")] int ImageHeight = 0,
-        [property: JsonPropertyName("f")] ChatFile? File = null,
-        [property: JsonPropertyName("v")] ChatVoice? Voice = null,
         [property: JsonPropertyName("st")] ChatSticker? Sticker = null,
         [property: JsonPropertyName("rp")] ChatReply? Reply = null,
         [property: JsonPropertyName("d")] bool Deleted = false)
+        [property: JsonPropertyName("f")] ChatFile? File = null,
+        [property: JsonPropertyName("v")] ChatVoice? Voice = null,
+        [property: JsonPropertyName("st")] ChatSticker? Sticker = null)
     {
-        public static Entry From(RoomChatMessage message) => new(message.AuthorId, message.AuthorName, message.MessageId,
+            message.Sticker is { IsValid: true, Key: null } sticker ? sticker : null, message.Reply is { IsValid: true } reply ? reply : null);
             message.Time.ToUnixTimeMilliseconds(), message.Text, message.InDefaultChannel ? null : message.ChannelName,
             message.Image?.Id, message.Image?.Size ?? 0, message.Image?.Width ?? 0, message.Image?.Height ?? 0,
             message.File is { IsValid: true } file ? file : null, message.Voice is { IsValid: true, Key: null } voice ? voice : null,
-            message.Sticker is { IsValid: true, Key: null } sticker ? sticker : null, message.Reply is { IsValid: true } reply ? reply : null);
+            message.Sticker is { IsValid: true, Key: null } sticker ? sticker : null);
 
         public RoomChatMessage? ToMessage()
         {
@@ -347,13 +347,13 @@ public sealed class ChatArchive : IDisposable
             try { time = DateTimeOffset.FromUnixTimeMilliseconds(Time); }
             catch (ArgumentOutOfRangeException) { return null; }
             var channel = Channel is null ? null : RoomChannels.CleanName(RoomChannelKind.Text, Channel);
-            if (channel is { Length: 0 } || RoomChannels.IsDefaultText(channel)) channel = null;
+                Voice: Voice is { IsValid: true, Key: null } voice ? voice : null, Sticker: Sticker is { IsValid: true, Key: null } sticker ? sticker : null,
+                Reply: Reply is { IsValid: true } reply ? reply : null);
             ChatImage? image = RoomBlob.IsValidId(ImageId) && ImageSize > 0 && ImageWidth > 0 && ImageHeight > 0
                 ? new ChatImage(ImageId!, ImageSize, ImageWidth, ImageHeight)
                 : null;
             return new RoomChatMessage(Author, name, Id, time, text, Image: image, Channel: channel, File: File is { IsValid: true } file ? file : null,
-                Voice: Voice is { IsValid: true, Key: null } voice ? voice : null, Sticker: Sticker is { IsValid: true, Key: null } sticker ? sticker : null,
-                Reply: Reply is { IsValid: true } reply ? reply : null);
+                Voice: Voice is { IsValid: true, Key: null } voice ? voice : null, Sticker: Sticker is { IsValid: true, Key: null } sticker ? sticker : null);
         }
     }
 }
