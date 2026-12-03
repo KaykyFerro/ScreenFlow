@@ -36,6 +36,9 @@ public sealed partial class NetworkRoom
     /// <summary>Identidade que assina as exclusões e os avisos de controle deste PC.</summary>
     public SpaceSigner? ControlSigner { get; set; }
 
+    /// <summary>Chave pública já fixada para um membro conhecido deste servidor (null em salas comuns).</summary>
+    public Func<Guid, byte[]?>? KnownMemberKey { get; init; }
+
     /// <summary>A chave com que este PC assina os votos das enquetes (a mesma dos cargos). Null: não vota.</summary>
     public SpaceSigner? PollSigner { get; set; }
 
@@ -173,8 +176,12 @@ public sealed partial class NetworkRoom
                 break;
             case DeleteNotice delete:
                 if (SpaceSigner.DecodePublicKey(peer.Presence.SigningKey) is not { } publicKey) return;
-                if (Governance is { } deleteGovernance && sender != delete.Author
-                    && (deleteGovernance.State.KeyOf(sender) is not { } registered || !registered.AsSpan().SequenceEqual(publicKey))) return;
+                if (Governance is { } deleteGovernance)
+                {
+                    if (KnownMemberKey?.Invoke(sender) is not { } pinned || !pinned.AsSpan().SequenceEqual(publicKey)) return;
+                    if (sender != delete.Author
+                        && (deleteGovernance.State.KeyOf(sender) is not { } registered || !registered.AsSpan().SequenceEqual(publicKey))) return;
+                }
                 if (!SpaceSigner.Verify(publicKey, ChatControlSigning.DeleteStatement(sender, delete.Author, delete.MessageId), delete.Signature)) return;
                 if (!CanDelete(sender, delete.Author)) return;
                 RemoveMessage(delete.Author, delete.MessageId);
