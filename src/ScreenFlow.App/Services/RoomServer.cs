@@ -499,6 +499,8 @@ public sealed partial class RoomServer
         {
             UpdateRow();
             GovernanceChanged?.Invoke();
+            // O cabeçalho dos canais também mostra a foto: atualiza na hora em que ela chega.
+            Changed?.Invoke();
         }
         var referenced = false;
         var voiced = false;
