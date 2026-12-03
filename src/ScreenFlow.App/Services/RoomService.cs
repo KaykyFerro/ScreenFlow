@@ -190,8 +190,9 @@ public sealed class RoomService
             NetworkName = networkName,
             KeySource = SpaceKeySource.Network,
             Secret = secret,
-            // (1.6.0) Quem chega primeiro numa rede sem dono vira o dono, se ninguém aparecer com um em alguns segundos.
-            Governance = new SpaceGovernanceData { AutoClaim = true },
+            // (1.6.0) Pela rede do Radmin não dá para saber quem criou: ninguém vira dono sozinho (dois PCs offline um do
+            // outro virariam dois donos). Quem criou reivindica em Cargos (o chat sugere logo depois de adicionar).
+            Governance = new SpaceGovernanceData(),
         };
         return AddSpace(space, adapter, peers);
     }
@@ -313,7 +314,7 @@ public sealed class RoomService
             space.LastVoiceChannel = null;
             space.HistoryKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
             // (1.6.0) Cargos e dono eram do servidor antigo.
-            space.Governance = new SpaceGovernanceData { AutoClaim = space.KeySource == SpaceKeySource.Network };
+            space.Governance = new SpaceGovernanceData();
             space.Members = [];
         }
         space.Secret = secret;

@@ -308,6 +308,10 @@ public partial class ChatPage : UserControl, IShellPage
     {
         if (ServerDialogs.Add(Window.GetWindow(this), mode, out var chosen) is not { } server) return;
         if (chosen == ServerDialogs.AddMode.Create) ServerDialogs.ShowInvite(Window.GetWindow(this), server, created: true);
+        else if (chosen == ServerDialogs.AddMode.Network)
+            // (1.6.0) Pela rede do Radmin, ninguém vira dono sozinho: quem criou a rede reivindica em Cargos.
+            _shell.Toast($"Servidor {server.DisplayName} adicionado. Quem estiver nele aparece em alguns segundos. Se foi você que criou essa rede, abra Cargos para virar o dono.",
+                ToastKind.Success, "Cargos", () => ServerRolesWindow.Show(Window.GetWindow(this), server));
         else _shell.Toast($"Servidor {server.DisplayName} adicionado. Quem estiver nele aparece em alguns segundos.", ToastKind.Success);
     }
 

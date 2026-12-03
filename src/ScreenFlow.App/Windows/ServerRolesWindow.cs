@@ -114,7 +114,7 @@ public static class ServerRolesWindow
         panel.Children.Add(Label("Dono"));
         if (!state.HasOwner)
         {
-            panel.Children.Add(Caption("Este servidor ainda não tem dono (foi criado antes da 1.6.0). Quem reivindicar primeiro vira o dono para todo mundo do servidor.", 0));
+            panel.Children.Add(Caption("Este servidor ainda não tem dono (os pela rede do Radmin e os criados antes da 1.6.0 começam assim). Se foi você que criou, vire o dono: quem reivindicar primeiro vira o dono para todo mundo do servidor.", 0));
             var claim = new Button { Content = "Virar o dono deste servidor", Style = (Style)Application.Current.FindResource("PrimaryButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
             claim.Click += (_, _) =>
             {
