@@ -236,6 +236,10 @@ public partial class ChatPage : UserControl, IShellPage
             ServerTile.Background = colors.Background;
             ServerTileText.Foreground = colors.Foreground;
             ServerTileText.Text = server.Row.Initials;
+            // A foto do servidor aparece aqui também (e muda junto com a da lista de servidores).
+            var photo = server.Row.Photo;
+            ServerPhoto.Background = photo is null ? null : new System.Windows.Media.ImageBrush(photo) { Stretch = System.Windows.Media.Stretch.UniformToFill };
+            ServerPhoto.Visibility = photo is null ? Visibility.Collapsed : Visibility.Visible;
         }
         PeopleTitle.Text = space ? "No servidor" : "Na rede";
         PeopleToggle.ToolTip = space ? "Mostrar ou esconder quem está no servidor" : "Mostrar ou esconder quem está na rede";

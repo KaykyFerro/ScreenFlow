@@ -36,9 +36,10 @@ internal static class Dialog
         }
 
         confirm = new Button { Content = confirmText, IsDefault = true, MinWidth = 120, Style = confirmStyle ?? (Style)app.FindResource("PrimaryButton") };
-        var cancel = new Button { Content = cancelText, IsCancel = true, MinWidth = 110, Margin = new Thickness(0, 0, 10, 0) };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 24, 0, 0) };
-        buttons.Children.Add(cancel);
+        // (1.6.3) Sem texto para cancelar, só o botão principal (que também fecha com Esc). Antes saíam dois "Fechar".
+        if (string.IsNullOrEmpty(cancelText)) confirm.IsCancel = true;
+        else buttons.Children.Add(new Button { Content = cancelText, IsCancel = true, MinWidth = 110, Margin = new Thickness(0, 0, 10, 0) });
         buttons.Children.Add(confirm);
         body.Children.Add(buttons);
 

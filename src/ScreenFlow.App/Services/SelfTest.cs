@@ -91,6 +91,7 @@ public static partial class SelfTest
             ok = viewer.Config?.Mode == StreamMode.AudioOnly && meter is { Updates: > 20, Level: > 0.01f } && last is { AudioKbps: > 0 } && viewers == 1;
             Line(ok ? "PASSOU: o som saiu do host, atravessou a rede local e foi decodificado no viewer." : "FALHOU: o áudio não chegou ao viewer.");
             ok &= await RemoteControlTestAsync(host, viewer, Line);
+            ok &= await PcControlTestAsync(host, viewer, Line);
         }
         catch (Exception exception)
         {
@@ -114,7 +115,8 @@ public static partial class SelfTest
         var chatOk = await ChatTestAsync(Line);
         var soundOk = await PcSoundTestAsync(Line);
         var cropOk = CaptureCropTest(Line);
-        var all = ok && followOk && roomOk && serverOk && spacesOk && voiceNoteOk && stickerOk && governanceOk && chatOk && soundOk && cropOk;
+        var mouseOk = SendInputMouseTest(Line);
+        var all = ok && followOk && roomOk && serverOk && spacesOk && voiceNoteOk && stickerOk && governanceOk && chatOk && soundOk && cropOk && mouseOk;
         Line(all ? "PASSOU: tudo certo." : "FALHOU: veja as linhas acima.");
         return (all, report.ToString());
     }

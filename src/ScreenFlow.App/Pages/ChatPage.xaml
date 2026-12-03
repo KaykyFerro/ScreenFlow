@@ -444,6 +444,8 @@
                             <Border x:Name="ServerTile" CornerRadius="10" Visibility="Collapsed">
                                 <TextBlock x:Name="ServerTileText" FontWeight="Bold" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
+                            <!-- A foto do servidor (a mesma da lista de servidores), por cima das iniciais -->
+                            <Border x:Name="ServerPhoto" CornerRadius="10" Visibility="Collapsed" IsHitTestVisible="False"/>
                         </Grid>
                         <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
                             <TextBlock x:Name="ServerTitle" Text="Sala da rede" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>

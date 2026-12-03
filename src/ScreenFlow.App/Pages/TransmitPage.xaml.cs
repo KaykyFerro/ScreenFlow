@@ -75,6 +75,8 @@ public partial class TransmitPage : UserControl, IShellPage
         ApprovalList.ItemsSource = _approvals;
         ViewerList.ItemsSource = _viewerRows;
         AppsList.ItemsSource = _apps;
+        AppServices.RemoteControl.Changed += UpdateRemoteControlButton;
+        AppServices.RemoteControl.RequestArrived += OnRemoteControlRequested;
         QualityCombo.Fill(Resolution.All.Select(r => new Choice<Resolution>(r, $"{r.Label} · {r.Width} × {r.Height}")));
         FpsCombo.Fill(Quality.FrameRates.Select(f => new Choice<int>(f, $"{f} FPS")));
         CameraQualityCombo.Fill(OverviewPage.CameraQualities);
@@ -1384,6 +1386,30 @@ public partial class TransmitPage : UserControl, IShellPage
 
     /// <summary>(1.6.0) Abre a janela do controle remoto: quem transmite escolhe quem pode mexer no PC.</summary>
     private void RemoteControl_Click(object sender, RoutedEventArgs e) => Windows.RemoteControlDialog.Show(Window.GetWindow(this));
+
+    /// <summary>
+    /// (1.6.3) O botão do controle remoto só aparece com a transmissão de tela no ar (antes aparecia sempre e só dizia para
+    /// começar uma) e mostra quantos pedidos esperam e se alguém está controlando.
+    /// </summary>
+    private void UpdateRemoteControlButton()
+    {
+        var service = AppServices.RemoteControl;
+        RemoteControlButton.Visibility = service.ScreenLive ? Visibility.Visible : Visibility.Collapsed;
+        var asked = service.Requests.Count;
+        var controlling = service.Grants.Count;
+        RemoteControlButton.Content = asked > 0 ? $"Controle remoto · {asked} {(asked == 1 ? "pedido" : "pedidos")}"
+            : controlling > 0 ? "Controle remoto · em uso"
+            : "Controle remoto";
+        if (asked > 0 || controlling > 0) RemoteControlButton.SetResourceReference(Control.ForegroundProperty, asked > 0 ? "Amber" : "AccentText");
+        else RemoteControlButton.ClearValue(Control.ForegroundProperty);
+    }
+
+    private void OnRemoteControlRequested(string name)
+    {
+        if (Windows.RemoteControlDialog.IsOpen) return;
+        _shell.Toast($"{name} pediu para controlar o seu PC. Só você libera.", ToastKind.Info, "Ver pedido",
+            () => Windows.RemoteControlDialog.Show(Window.GetWindow(this)));
+    }
 
     private void Kick_Click(object sender, RoutedEventArgs e)
     {

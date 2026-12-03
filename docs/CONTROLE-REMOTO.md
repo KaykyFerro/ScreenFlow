@@ -34,15 +34,64 @@ permissão de administrador. O arquivo fica travado (ninguém escreve nem apaga)
 para outro programa não trocá-lo e ganhar o administrador no lugar dele. O controle de quem assiste (XInput) vira um controle de Xbox 360 no PC do host.
 
 ## Quem assiste
-Botão do controle no player: pede o controle; quando o host libera, o mesmo botão liga a captura (mouse sobre o vídeo,
-teclado e controle). Sai com **Ctrl+Alt+Home**, ao tirar o player da frente ou quando o host corta. Enquanto controla,
-o teclado e os cliques sobre o vídeo não chegam ao PC de quem assiste.
+Botão do controle (ícone de controle de jogo) na barra do player, só em transmissões de tela de um host que entende o
+recurso: pede o controle (o pedido já diz ao host se há um controle de jogo ligado); quando o host libera, o texto ao
+lado mostra o que foi liberado e o mesmo botão liga a captura. Sai com **Ctrl+Alt+Home**, pelo botão, ao tirar o
+player da frente, ao trocar de tela no ScreenFlow ou quando o host corta. Só o que foi liberado é capturado: com só o
+controle de jogo, o teclado e o mouse continuam do PC de quem assiste. Enquanto controla, o teclado e os cliques sobre
+o vídeo não chegam ao PC de quem assiste; a barra do player só aparece com o mouse perto da borda de baixo, e o clique
+nela fica com quem assiste. Só um player controla por vez (na grade, começar em um para o outro).
 
-## Integração com cargos
+Os ganchos do teclado e do mouse rodam numa thread própria e só leem a posição do player, que a interface atualiza a
+cada 100 ms: assim o mouse do PC não trava enquanto o vídeo é desenhado, e o Windows não desliga o gancho por demora.
+
+## Quem transmite
+O botão **Controle remoto** no cartão "Quem está assistindo" aparece só com a transmissão de tela no ar e mostra os
+pedidos esperando ("Controle remoto · 1 pedido") ou que alguém está controlando ("em uso"). Cada pedido novo também
+aparece num aviso com **Ver pedido**, mesmo com a janela fechada. Quem pediu aparece primeiro na janela. Se o cargo da
+pessoa não deixa pedir, o host responde e o player dela diz isso (antes o pedido sumia e ela esperava para sempre).
+
+## Correções da revisão de dezembro de 2026
+- O player deixou de ter o botão de pedir e controlar quando virou `PlayerView` (janela única, 1.6.0): ninguém
+  conseguia pedir nem controlar. O botão voltou, com as melhorias acima.
+- A janela **Controle remoto** tinha o ícone vazio e dois botões "Fechar"; agora tem o ícone e um botão só.
+- O botão no cartão "Quem está assistindo" aparecia sem transmissão e só dizia para começar uma.
+- Pause no teclado de quem assiste virava Ctrl no PC do host (o código de varredura com prefixo 0xE1 ia sem o prefixo).
+  Agora vai pelo código virtual (`RemoteInputMapping.KeyPlan`).
+- Desligar o controle de jogo de quem assiste com um botão apertado deixava o botão preso no host; agora vai o controle
+  parado (`GamepadSampler`).
+- Envios ao mesmo tempo (o "soltar tudo" ao parar e o laço de envio) podiam sair fora de ordem e o host descartava o
+  mais velho, deixando uma tecla presa. Selar e enviar agora é um por vez.
+- Com só o controle de jogo (ou só o mouse) liberado, o teclado de quem assiste era engolido e não ia para lugar nenhum.
+- O SendInput recusado (janela de administrador, tela bloqueada) agora fica no log.
+
+## Integração com cargos## Integração com cargos
 Em transmissões só para membros de um servidor, só quem tem a permissão `RequestRemoteControl` ("Pedir controle remoto")
 consegue pedir ou ser liberado (`SpaceRemoteControlAuthority`, ligado a `IRemoteControlAuthority`). Ter a permissão não liga
 nada: quem transmite continua sendo quem libera. Fora de servidores, qualquer um pode pedir e o host decide.
 
-## Não testado sem dois PCs
-Injeção real (SendInput), ViGEm, instalação do driver, ganchos de teclado/mouse, XInput, tecla de pânico, jogos reais.
-Os testes automatizados cobrem protocolo, selo, porta de entrada e o host com injetor/controle falsos.
+## Testes
+Automáticos: `RemoteInputTests` e `RemoteInputMappingTests` (protocolo, selo, porta de entrada, área do mouse, mouse
+sobre o vídeo com faixas pretas, plano de cada tecla, controle de jogo). No CI, o `--autoteste` faz o caminho inteiro
+pela rede no 127.0.0.1 (pedir, liberar, teclado, mouse, controle de jogo, envios simultâneos, soltar tudo, cortar, pedido
+recusado pelo cargo) com um injetor que só anota, e move o ponteiro de verdade com o SendInput para conferir o pixel.
+
+Só dá para conferir com dois PCs (Radmin VPN ou Tailscale):
+1. PC A transmite a tela (monitor principal). PC B assiste. No B, o botão de controle aparece na barra do player.
+2. B clica no botão: no A aparece o aviso "B pediu para controlar o seu PC" e o botão mostra "1 pedido". O B mostra
+   "Pedido enviado".
+3. A abre **Ver pedido**, marca mouse e teclado e libera. O B mostra "Liberado: mouse, teclado".
+4. B clica no botão e controla: o ponteiro do A segue o mouse do B sobre o vídeo, inclusive nos cantos e com o player
+   em janela pequena (faixas pretas não contam). Clique, clique direito, roda, arrastar, digitar com acento (ABNT2),
+   Shift, Ctrl+C/Ctrl+V, setas, Delete, Enter do teclado numérico, F1 a F12, Pause.
+5. Segurar uma tecla no B e apertar Ctrl+Alt+Home: a tecla solta no A, o B volta a usar o próprio teclado.
+6. Repetir transmitindo o segundo monitor, uma janela e um recorte, com monitores de escalas diferentes (100% e 150%):
+   o ponteiro não sai da área transmitida.
+7. No A, liberar também "Controle de jogo": na primeira vez o ScreenFlow pede para instalar o ViGEmBus (aceitar o
+   administrador). No B, com um controle de Xbox ligado, abrir um jogo no A ou o "joy.cpl" e conferir botões, gatilhos
+   e analógicos. Desligar o controle do B com um botão apertado: no A o botão solta.
+8. Com só o controle de jogo liberado, o teclado e o mouse do B continuam funcionando no próprio B.
+9. No A, Ctrl+Alt+F12 com um jogo em tela cheia: o controle de todo mundo cai e o B mostra que acabou.
+10. Numa transmissão só para membros de um servidor, tirar "Pedir controle remoto" do cargo do B: o pedido recebe "Seu
+    cargo neste servidor não deixa pedir controle remoto"; quem estava controlando perde o controle no próximo movimento.
+11. Abrir no A um programa como administrador: o B não consegue mexer nele (limite do Windows) e o log do A diz isso.

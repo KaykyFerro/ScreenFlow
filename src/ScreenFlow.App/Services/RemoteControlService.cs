@@ -74,9 +74,21 @@ public sealed class RemoteControlService(Dispatcher dispatcher)
 
     private void OnRequested(Guid id, string name, bool gamepad) => dispatcher.BeginInvoke(() =>
     {
+        if (_session is null) return;
+        var fresh = !_requests.ContainsKey(id);
         _requests[id] = (name, gamepad);
         Changed?.Invoke();
+        if (fresh) RequestArrived?.Invoke(name);
     });
+
+    /// <summary>
+    /// (1.6.3) Alguém pediu para controlar o PC (uma vez por pedido novo). Antes o pedido só aparecia com a janela do
+    /// controle remoto aberta: quem transmitia nem ficava sabendo. Na thread da interface.
+    /// </summary>
+    public event Action<string>? RequestArrived;
+
+    /// <summary>A transmissão em andamento é de tela (só nela o mouse tem onde andar).</summary>
+    public bool ScreenLive => _session?.Mode == Core.Media.StreamMode.Screen;
 
     private void OnViewersChanged() => dispatcher.BeginInvoke(() =>
     {

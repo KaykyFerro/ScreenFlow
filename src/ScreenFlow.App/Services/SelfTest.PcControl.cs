@@ -1,0 +1,171 @@
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+using ScreenFlow.Core.Control;
+using ScreenFlow.Core.Protocol;
+using ScreenFlow.Infrastructure.Control;
+using ScreenFlow.Infrastructure.Session;
+
+namespace ScreenFlow.App.Services;
+
+public static partial class SelfTest
+{
+    private sealed class RecordingInjector : IInputInjector
+    {
+        public ConcurrentQueue<RemoteInputEvent> Events { get; } = new();
+        public void Inject(RemoteInputEvent e) => Events.Enqueue(e);
+    }
+
+    private sealed class RecordingPads : IVirtualPadFactory
+    {
+        public ConcurrentQueue<GamepadState> States { get; } = new();
+        public bool DriverAvailable => true;
+        public IVirtualPad? Create() => new Pad(States);
+        public void Dispose() { }
+
+        private sealed class Pad(ConcurrentQueue<GamepadState> states) : IVirtualPad
+        {
+            public void Submit(GamepadState state) => states.Enqueue(state);
+            public void Dispose() { }
+        }
+    }
+
+    private sealed class NobodyMayAsk : IRemoteControlAuthority
+    {
+        public bool MayRequestRemoteControl(Guid? member) => false;
+    }
+
+    /// <summary>
+    /// (1.6.3) O controle remoto do PC de ponta a ponta pela rede (127.0.0.1), com um injetor que só anota no lugar do
+    /// Windows: quem assiste pede, o host recebe o pedido, libera, a entrada selada chega na ordem (teclado, mouse e
+    /// controle de jogo, inclusive com envios ao mesmo tempo), "soltar tudo" solta o que estava apertado, o corte chega a
+    /// quem assiste e um pedido recusado pelo cargo recebe resposta.
+    /// </summary>
+    private static async Task<bool> PcControlTestAsync(HostSession host, ViewerSession viewer, Action<string> line)
+    {
+        var injector = new RecordingInjector();
+        var pads = new RecordingPads();
+        var previous = host.RemoteInput;
+        using var control = new RemoteControlHost(injector, pads);
+        host.RemoteInput = control;
+        var asked = new TaskCompletionSource<(Guid Id, bool Gamepad)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnAsked(Guid id, string name, bool gamepad) => asked.TrySetResult((id, gamepad));
+        host.ControlRequested += OnAsked;
+        string? lastNote = null;
+        void OnControl(RemoteControlScope scope, string? note) => lastNote = note ?? lastNote;
+        viewer.ControlChanged += OnControl;
+        try
+        {
+            if (!viewer.ControlAvailable)
+            {
+                line("FALHOU: o viewer não vê o controle remoto do host.");
+                return false;
+            }
+            var sentWithoutGrant = await viewer.SendControlInputAsync([RemoteInputEvent.KeyEvent(0x41, 0x1E, true, false)]);
+            var requested = await viewer.RequestControlAsync(wantsGamepad: true);
+            var request = await asked.Task.WaitAsync(TimeSpan.FromSeconds(5)).ContinueWith(t => t.IsCompletedSuccessfully ? t.Result : default);
+            line($"Controle remoto: pedido {(requested && request.Id != Guid.Empty ? "chegou ao host" : "não chegou")} (controle de jogo: {(request.Gamepad ? "sim" : "não")}).");
+            if (sentWithoutGrant || request.Id == Guid.Empty)
+            {
+                line(sentWithoutGrant ? "FALHOU: o viewer mandou entrada sem liberação." : "FALHOU: o pedido de controle não chegou ao host.");
+                return false;
+            }
+
+            var outcome = host.GrantControl(request.Id, RemoteControlScope.All);
+            var granted = await WaitAsync(() => viewer.ControlScope == RemoteControlScope.All, 5);
+            var pad = new GamepadState(0x1000, 0, 255, 12000, -8000, 0, 0);
+            var ok = outcome == GrantOutcome.Granted && granted
+                     && await viewer.SendControlInputAsync([RemoteInputEvent.Move(32768, 32768), RemoteInputEvent.MouseButtonEvent(0, true), RemoteInputEvent.MouseButtonEvent(0, false)])
+                     && await viewer.SendControlInputAsync([RemoteInputEvent.PadEvent(pad)])
+                     && await viewer.SendControlInputAsync([RemoteInputEvent.KeyEvent(0x10, 0x2A, true, false)]);
+            // Vários envios ao mesmo tempo: o host só aceita número maior que o último, então todos têm de sair em ordem.
+            var parallel = await Task.WhenAll(Enumerable.Range(0, 24).Select(i => Task.Run(() =>
+                viewer.SendControlInputAsync([RemoteInputEvent.KeyEvent((ushort)(0x41 + i), 0, true, false), RemoteInputEvent.KeyEvent((ushort)(0x41 + i), 0, false, false)]))));
+            ok &= parallel.All(sent => sent) && await viewer.SendControlInputAsync([RemoteInputEvent.ReleaseAll]);
+            await WaitAsync(() => injector.Events.Count(e => e.Kind == RemoteInputKind.Key) >= 50, 5);
+            var events = injector.Events.ToArray();
+            var keys = events.Count(e => e.Kind == RemoteInputKind.Key && e.VirtualKey is >= 0x41 and < 0x41 + 24);
+            var clicks = events.Count(e => e.Kind == RemoteInputKind.MouseButton);
+            var shiftReleased = events.Any(e => e.Kind == RemoteInputKind.Key && e.VirtualKey == 0x10 && !e.Down);
+            var states = pads.States.ToArray();
+            line($"Controle remoto: liberado ({outcome}); o host executou {events.Length} evento(s): {keys}/48 teclas dos envios simultâneos, " +
+                 $"{clicks} clique(s), Shift solto pelo \"soltar tudo\": {(shiftReleased ? "sim" : "não")}, controle de jogo: {states.Length} estado(s).");
+            ok &= keys == 48 && clicks == 2 && shiftReleased && states.Contains(pad) && states[^1].IsNeutral;
+
+            host.RevokeControl(request.Id);
+            var revoked = await WaitAsync(() => viewer.ControlScope == RemoteControlScope.None, 5);
+            var blockedAfter = !await viewer.SendControlInputAsync([RemoteInputEvent.KeyEvent(0x41, 0x1E, true, false)]);
+            ok &= revoked && blockedAfter;
+
+            // O cargo não deixa: o pedido recebe resposta (antes ficava "pedido enviado" para sempre).
+            using var denied = new RemoteControlHost(injector, pads, new NobodyMayAsk());
+            host.RemoteInput = denied;
+            lastNote = null;
+            await viewer.RequestControlAsync(wantsGamepad: false);
+            var answered = await WaitAsync(() => lastNote == ControlGrantMessage.NoteNotAllowed, 5);
+            ok &= answered;
+            line($"Controle remoto: corte {(revoked ? "chegou" : "não chegou")} ao viewer; pedido recusado pelo cargo {(answered ? "recebeu resposta" : "ficou sem resposta")}.");
+            line(ok ? "PASSOU: pedir, liberar, controlar (teclado, mouse e controle de jogo), soltar tudo e cortar funcionaram pela rede."
+                    : "FALHOU: o controle remoto do PC não fez o caminho completo.");
+            return ok;
+        }
+        finally
+        {
+            host.ControlRequested -= OnAsked;
+            viewer.ControlChanged -= OnControl;
+            host.RevokeAllControl();
+            host.RemoteInput = previous;
+        }
+    }
+
+    /// <summary>
+    /// (1.6.3) O mouse de verdade: o SendInput do controle remoto leva o ponteiro para o pixel certo da área de trabalho
+    /// inteira (vários monitores e DPI), pela mesma conta usada com quem controla. Onde o Windows não aceita entrada
+    /// (sem área de trabalho interativa), o teste é pulado e diz isso.
+    /// </summary>
+    private static bool SendInputMouseTest(Action<string> line)
+    {
+        try
+        {
+            var desk = ScreenAreas.VirtualScreen();
+            if (desk.IsEmpty || !GetCursorPos(out var before))
+            {
+                line("PULADO: sem área de trabalho para testar o mouse do controle remoto.");
+                return true;
+            }
+            var area = new RemoteInputArea(desk, desk);
+            var injector = new SendInputInjector();
+            var ok = true;
+            var results = new List<string>();
+            foreach (var (fx, fy) in new[] { (0.25, 0.25), (0.5, 0.5), (0.8, 0.7) })
+            {
+                var x = (ushort)(fx * 65535);
+                var y = (ushort)(fy * 65535);
+                if (area.Map(x, y) is not { } at) { ok = false; continue; }
+                var expected = area.ToPixels(at.X, at.Y);
+                injector.Inject(RemoteInputEvent.Move(at.X, at.Y) with { VirtualDesk = true });
+                if (!SendInputInjector.LastSendSucceeded)
+                {
+                    line("PULADO: o Windows desta máquina não aceita entrada simulada (sem sessão interativa).");
+                    return true;
+                }
+                Thread.Sleep(30);
+                GetCursorPos(out var now);
+                results.Add($"({expected.X},{expected.Y})→({now.X},{now.Y})");
+                ok &= Math.Abs(now.X - expected.X) <= 1 && Math.Abs(now.Y - expected.Y) <= 1;
+            }
+            SetCursorPos(before.X, before.Y);
+            line($"Controle remoto, mouse de verdade na área de trabalho {desk.Width}×{desk.Height} em ({desk.X},{desk.Y}): {string.Join(", ", results)}.");
+            line(ok ? "PASSOU: o SendInput levou o ponteiro ao pixel calculado." : "FALHOU: o ponteiro não foi para onde devia.");
+            return ok;
+        }
+        catch (Exception exception)
+        {
+            line($"FALHOU com erro no mouse do controle remoto: {exception.Message}");
+            return false;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct CursorPoint { public int X, Y; }
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out CursorPoint point);
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+}
