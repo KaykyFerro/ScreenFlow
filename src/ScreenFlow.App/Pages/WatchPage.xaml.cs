@@ -12,6 +12,7 @@ using ScreenFlow.App.Windows;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Media;
 using ScreenFlow.Core.Network;
+using ScreenFlow.Core.Room;
 using ScreenFlow.Core.Protocol;
 using ScreenFlow.Core.Settings;
 using ScreenFlow.Infrastructure.Hardware;
@@ -273,9 +274,16 @@ public partial class WatchPage : UserControl, IShellPage
 
             // A grade nunca baixa a qualidade pedida ao host: o host usa o menor pedido de todos, então isso pioraria a
             // transmissão de quem mais assiste. O custo da grade é reduzido só aqui (veja ApplyGridDisplayLimit).
+            // (1.6.0) Quem transmite está na sala ou num servidor seu: tenta todos os IPs dele (a rede que funcionar) e, se
+            // a transmissão for só para membros, prova que você está no servidor (a chave dele e a sua assinatura).
+            var live = request.ViaServer ? null : AppServices.Room.FindLiveStream(host);
+            var selfId = AppServices.Room.SelfId;
             var options = new ViewerOptions(host, request.Port, Settings.DeviceName, request.ServerPassword, (float)Settings.Volume, decoders,
                 Math.Max(1280, hardware.MonitorWidth), Math.Max(720, hardware.MonitorHeight), Math.Max(60, hardware.MonitorRefreshHz),
-                StreamId: request.StreamId, ViaServer: request.ViaServer);
+                StreamId: request.StreamId, ViaServer: request.ViaServer,
+                AlternateHosts: live?.Addresses.Select(a => a.ToString()).Where(a => a != host).ToList(),
+                ServerAccess: live?.ServerAccess,
+                MemberProof: live?.ServerAccess is null ? null : transcript => StreamAccess.CreateMemberProof(AppServices.Signer, selfId, transcript));
             var session = new ViewerSession(options);
             var player = new PlayerWindow(session, request.Label, expectedMode);
             session.PinProvider = request.ViaServer

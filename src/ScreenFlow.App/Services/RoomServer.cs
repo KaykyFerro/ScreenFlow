@@ -28,7 +28,7 @@ namespace ScreenFlow.App.Services;
 /// interface; o que chega da rede é trazido para cá antes de mexer nas listas. Quem junta os servidores é o
 /// <see cref="RoomService"/>.
 /// </summary>
-public sealed class RoomServer
+public sealed partial class RoomServer
 {
     private static readonly TimeSpan GroupWindow = TimeSpan.FromMinutes(5);
     private static readonly StringComparer Names = StringComparer.Create(CultureInfo.GetCultureInfo("pt-BR"), ignoreCase: true);
@@ -209,6 +209,8 @@ public sealed class RoomServer
         var blobs = AppServices.Blobs;
         // (1.5.0) Uma figurinha que já está na sua biblioteca não é baixada de novo (o arquivo é o mesmo, conferido pelo hash).
         var stickers = AppServices.Stickers.Library;
+        // (1.6.0) Os cargos e o dono do servidor abrem antes da sala (ela manda a certidão para quem chega).
+        if (Space is { Secret: { } spaceSecret }) StartGovernance(spaceSecret);
         var room = new NetworkRoom(SelfId, settings.DiscoveryPort, new RoomLocalState(settings.DeviceName, Avatar: SelfAvatarRef()), hub)
         {
             MicrophoneId = settings.MicrophoneId,
@@ -228,6 +230,10 @@ public sealed class RoomServer
             BroadcastTargets = IsSpace ? SpaceBroadcasts : () => NetworkRoom.RadminBroadcasts(includeLan: false),
             // (1.5.0) A chave do chat privado deste PC: quem quiser mandar uma mensagem direta cifra só para ela.
             IdentityKey = AppServices.Direct.PublicKey,
+            // (1.6.0) Cargos: a certidão e os registros do servidor, e a chave de assinatura deste PC na presença.
+            Governance = IsSpace ? _governance : null,
+            SigningKey = IsSpace ? AppServices.Signer.PublicKeyText : null,
+            SpaceTag = Space?.Tag,
         };
         // O volume de cada pessoa que você ajustou continua o mesmo nas próximas vezes.
         foreach (var (key, volume) in settings.PeerVolumes)
@@ -298,6 +304,7 @@ public sealed class RoomServer
         if (!IsSpace) AppServices.Server.Changed -= ApplyServer;
         _speakingTimer.Stop();
         _tailscaleTimer.Stop();
+        StopGovernance();
         var room = _room;
         _room = null;
         if (room is not null) await room.DisposeAsync();
@@ -481,6 +488,12 @@ public sealed class RoomServer
     {
         // A lista de pessoas e as fotos das mensagens só mudam com uma foto nova.
         if (photo) Refresh();
+        // (1.6.0) A foto do servidor chegou: a lista de servidores e o cabeçalho mostram.
+        if (Rules.Profile?.Icon?.Id == id)
+        {
+            UpdateRow();
+            GovernanceChanged?.Invoke();
+        }
         var referenced = false;
         var voiced = false;
         var stuck = false;
@@ -1763,6 +1776,8 @@ public sealed class RoomServer
             // (1.5.0) Alguém com quem você conversa no privado: confere a chave e manda o que estava esperando por ela.
             AppServices.Direct.OnPeerSeen(peer.Id, peer.Presence.Name, peer.Presence.IdentityKey, peer.Presence.Avatar?.Id, appeared: !before.ContainsKey(peer.Id));
         }
+        // (1.6.0) Quem passou pelo servidor fica anotado (nome e chave de assinatura) para a tela de cargos.
+        ObserveMembers(peers);
         Sync(People, peers.Select(p => (p.Id, p)), id => new RoomPersonRow(id), (row, peer) =>
         {
             row.Update(peer);

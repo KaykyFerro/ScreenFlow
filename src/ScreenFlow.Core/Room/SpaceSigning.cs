@@ -59,7 +59,11 @@ public sealed class SpaceSigner : IDisposable
     public byte[] Export() => _key.ExportECPrivateKey();
 
     /// <summary>Assina (SHA-256, 64 bytes no formato r||s).</summary>
-    public byte[] Sign(ReadOnlySpan<byte> data) => _key.SignData(data, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+    public byte[] Sign(ReadOnlySpan<byte> data)
+    {
+        // A mesma chave assina na thread da interface (cargos) e na da rede (prova para assistir): uma de cada vez.
+        lock (_key) return _key.SignData(data, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
+    }
 
     /// <summary>A chave pública é um ponto P-256 bem formado (65 bytes começando com 0x04).</summary>
     public static bool IsValidPublicKey(ReadOnlySpan<byte> publicKey) => publicKey.Length == PublicKeyBytes && publicKey[0] == 0x04;

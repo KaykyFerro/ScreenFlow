@@ -98,9 +98,11 @@ public sealed class RoomService
         {
             if (_active == server) CurrentTextChanged?.Invoke();
         };
+        // (1.6.0) Transmissões só para membros chegam pela sala de cada servidor.
+        server.HostsChanged += () => HostsChanged?.Invoke();
+        server.Excluded += message => ServerExcluded?.Invoke(server, message);
         if (space is null)
         {
-            server.HostsChanged += () => HostsChanged?.Invoke();
             server.ServerChanged += () => ServerChanged?.Invoke();
             server.PrivateRoomChanged += () => PrivateRoomChanged?.Invoke();
             server.PendingMember += name => PendingMember?.Invoke(name);
@@ -185,6 +187,8 @@ public sealed class RoomService
             NetworkName = networkName,
             KeySource = SpaceKeySource.Network,
             Secret = secret,
+            // (1.6.0) Quem chega primeiro numa rede sem dono vira o dono, se ninguém aparecer com um em alguns segundos.
+            Governance = new SpaceGovernanceData { AutoClaim = true },
         };
         return AddSpace(space, adapter, peers);
     }
@@ -192,12 +196,14 @@ public sealed class RoomService
     /// <summary>Entra num servidor pelo convite (SF2-…). O nome sugerido vem do convite, se não escolher outro.</summary>
     public (RoomServer? Server, string? Error) JoinInviteServer(string code, string? name, string? adapter, IReadOnlyList<string> peers)
     {
-        if (!SpaceInvite.TryParse(code, out var invite)) return (null, "Esse convite não é válido. Confira se copiou o código inteiro (começa com SF2-).");
+        if (!SpaceInvite.TryParse(code, out var invite)) return (null, "Esse convite não é válido. Confira se copiou o código inteiro (começa com SF3- ou SF2-).");
         var space = new RoomSpace
         {
             Name = string.IsNullOrWhiteSpace(name) ? invite.Name : name,
             KeySource = SpaceKeySource.Invite,
             Secret = invite.Secret,
+            // (1.6.0) O convite SF3 diz quem é o dono: só a certidão dele vale aqui.
+            Governance = new SpaceGovernanceData { ExpectedOwner = invite.Owner?.ToString() },
         };
         return AddSpace(space, adapter, peers);
     }
@@ -206,8 +212,11 @@ public sealed class RoomService
     public (RoomServer? Server, string? Error) CreateInviteServer(string name, string? adapter, IReadOnlyList<string> peers)
     {
         var invite = SpaceInvite.Create(name);
-        var space = new RoomSpace { Name = invite.Name, KeySource = SpaceKeySource.Invite, Secret = invite.Secret };
-        return AddSpace(space, adapter, peers);
+        var space = new RoomSpace { Name = invite.Name, KeySource = SpaceKeySource.Invite, Secret = invite.Secret, Governance = new SpaceGovernanceData() };
+        var added = AddSpace(space, adapter, peers);
+        // (1.6.0) Quem cria o servidor é o dono (o "god"): a certidão sai na hora e vai no convite.
+        if (added.Server is { } server && server.ClaimOwnership() is { } problem) Log.Warn($"Servidor novo sem dono: {problem}");
+        return added;
     }
 
     private (RoomServer? Server, string? Error) AddSpace(RoomSpace space, string? adapter, IReadOnlyList<string> peers)
@@ -300,6 +309,9 @@ public sealed class RoomService
             space.LastTextChannel = null;
             space.LastVoiceChannel = null;
             space.HistoryKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+            // (1.6.0) Cargos e dono eram do servidor antigo.
+            space.Governance = new SpaceGovernanceData { AutoClaim = space.KeySource == SpaceKeySource.Network };
+            space.Members = [];
         }
         space.Secret = secret;
         space.Connected = true;
@@ -560,8 +572,28 @@ public sealed class RoomService
     /// <summary>A lista de transmissões anunciadas na rede mudou (tela Assistir).</summary>
     public event Action? HostsChanged;
 
+    /// <summary>(1.6.0) Você foi expulso ou banido de um servidor (a mensagem já vem pronta para mostrar).</summary>
+    public event Action<RoomServer, string>? ServerExcluded;
+
     /// <summary>Transmissões anunciadas na rede nos últimos segundos (de qualquer versão).</summary>
     public IReadOnlyList<DiscoveredHost> Hosts => AllServers.Count == 1 ? Open.Hosts : AllServers.SelectMany(s => s.Hosts).DistinctBy(h => h.Announcement.Key).OrderBy(h => h.Announcement.HostName).ToArray();
+
+    /// <summary>
+    /// (1.6.0) A transmissão de alguém dos seus servidores ou da sala no IP <paramref name="host"/> (a só para membros
+    /// primeiro). Null quando o IP não é de ninguém ao vivo que este PC vê.
+    /// </summary>
+    public LiveStreamInfo? FindLiveStream(string host)
+    {
+        if (!IPAddress.TryParse(host, out var address)) return null;
+        LiveStreamInfo? open = null;
+        foreach (var server in AllServers)
+        {
+            if (server.LiveStreamAt(address) is not { } info) continue;
+            if (info.ServerAccess is not null) return info;
+            open ??= info;
+        }
+        return open;
+    }
 
     /// <summary>Os endereços de quem está nos servidores (para anunciar a transmissão direto). Pode ser lido de qualquer thread.</summary>
     public IReadOnlyList<IPAddress> PeerAddresses
@@ -584,7 +616,6 @@ public sealed class RoomService
         SelfId = Guid.ParseExact(settings.InstanceId!, "N");
         var blobs = AppServices.Blobs;
         var keep = settings.AvatarId;
-        _ = Task.Run(() => blobs.Trim([keep]));
         _hub = new RoomHub(settings.DiscoveryPort);
         _hub.Start();
         _talkKey = new PushToTalkKeyWatcher(held => VoiceServer?.SetTalkKey(held));
@@ -593,6 +624,9 @@ public sealed class RoomService
         AppServices.Files.Start();
         Open.Start(_hub);
         _store = new SpaceStore();
+        // (1.6.0) A foto de cada servidor também fica (a limpeza tira só o que é velho e de ninguém).
+        var icons = _store.Spaces.Select(ServerIcon).ToList();
+        _ = Task.Run(() => blobs.Trim([keep, .. icons]));
         foreach (var space in _store.Spaces)
         {
             var server = Create(space);
@@ -607,6 +641,18 @@ public sealed class RoomService
         _statusTimer.Start();
         UpdateTalkKey();
         if (_spaces.Count > 0) Log.Info($"{_spaces.Count} servidor(es) por rede na lista.");
+    }
+
+    /// <summary>(1.6.0) O id da foto guardada de um servidor (null sem foto ou sem chave).</summary>
+    private static string? ServerIcon(RoomSpace space)
+    {
+        if (space.Secret is not { } secret || space.Governance is not { } data) return null;
+        try { return new SpaceGovernance(RoomKeys.Tag(secret), data).State.Profile?.Icon?.Id; }
+        catch (Exception exception)
+        {
+            Log.Debug($"Foto do servidor: {exception.Message}");
+            return null;
+        }
     }
 
     public async Task StopAsync()
@@ -638,9 +684,22 @@ public sealed class RoomService
     }
 
     /// <summary>O que este PC mostra para os servidores (transmissão, assistindo). O nome e a foto vêm sempre das configurações.</summary>
-    public void UpdateLocal(RoomLocalState state)
+    /// <param name="membersOnly">
+    /// (1.6.0) A transmissão no ar é só para quem está neste servidor: só nele você aparece ao vivo (com os IPs e a marca
+    /// de "só membros"); na sala da rede e nos outros servidores, não.
+    /// </param>
+    public void UpdateLocal(RoomLocalState state, Guid? membersOnly = null)
     {
-        foreach (var server in AllServers) server.UpdateLocal(state);
+        var hidden = state with
+        {
+            Live = false, LiveAudio = false, LiveCamera = false, Viewers = 0, PinRequired = false, LiveAddress = null,
+            LiveViaServer = false, LiveAddresses = null, MembersOnly = false,
+        };
+        foreach (var server in AllServers)
+        {
+            if (membersOnly is not { } scope || !state.Live) server.UpdateLocal(state with { MembersOnly = false });
+            else server.UpdateLocal(server.Space?.Id == scope ? state with { MembersOnly = true } : hidden);
+        }
     }
 
     // ───────────────────────── Voz ─────────────────────────

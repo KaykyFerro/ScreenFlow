@@ -45,7 +45,15 @@ public sealed record HostOptions(
     SystemAudioOptions? AudioSeparation = null,
     CaptureArea? Area = null,
     ServerPublish? Server = null,
-    Func<IReadOnlyList<IPAddress>>? AnnounceTo = null);
+    Func<IReadOnlyList<IPAddress>>? AnnounceTo = null,
+    IReadOnlyList<IPAddress>? ExtraBindAddresses = null,
+    string? ServerAccess = null,
+    Func<Guid, byte[], string?>? MemberGate = null);
+
+// (1.6.0) ExtraBindAddresses: os outros IPs deste PC em que a transmissão também atende (Radmin, Tailscale, rede local),
+// para quem assiste conectar pela rede que tiver; com eles, a mídia sai por um socket em todas as redes.
+// ServerAccess: a transmissão é só para quem está num servidor (StreamAccess.ServerAccess); entra na prova do PIN.
+// MemberGate: confere quem assiste (id e chave de assinatura, já conferida): null se pode, senão o motivo da recusa.
 
 /// <summary>
 /// Transmitir também pelo servidor ScreenFlow (1.4.1): uma cópia só vai para o servidor e ele manda para quem assiste por
@@ -109,6 +117,8 @@ public sealed partial class HostSession : IAsyncDisposable
     private readonly RateMeter _audioBytes = new();
     private readonly AudioProfile _audioProfile;
     private TcpListener? _listener;
+    private readonly List<TcpListener> _extraListeners = [];
+    private readonly List<Task> _extraAcceptLoops = [];
     private Socket? _udp;
     private MediaSender? _sender;
     private Pacer? _pacer;
@@ -355,17 +365,38 @@ public sealed partial class HostSession : IAsyncDisposable
 
     public void Start()
     {
-        _udp = MediaSender.CreateUdp(_options.BindAddress, _options.MediaPort);
+        var extras = (_options.ExtraBindAddresses ?? []).Where(a => a.AddressFamily == AddressFamily.InterNetwork && !a.Equals(_options.BindAddress)
+            && !a.Equals(IPAddress.Any)).Distinct().ToList();
+        // (1.6.0) Atendendo em mais de uma rede, a mídia sai por um socket em todas: o Windows escolhe a rede de cada viewer.
+        _udp = MediaSender.CreateUdp(extras.Count > 0 ? IPAddress.Any : _options.BindAddress, _options.MediaPort);
         _sender = new MediaSender(_udp);
         _performance = SessionPerformance.Request();
         _pacer = new Pacer(_sender, PacingRate());
         _listener = new TcpListener(_options.BindAddress, _options.ControlPort);
         _listener.Start(32);
-        _announcer = new DiscoveryAnnouncer(_options.BindAddress, _options.BroadcastAddress, _options.DiscoveryPort, () =>
-            new DiscoveryAnnouncement(AppInfo.Name, AppInfo.ProtocolVersion, _options.DeviceName, _options.BindAddress.ToString(), _options.ControlPort, AppInfo.DisplayVersion,
-                !string.IsNullOrEmpty(_options.Pin), WatchingCount, _options.Mode, HasCameraOverlay), _options.AnnounceTo);
-        _announcer.Start();
-        _acceptLoop = Task.Run(AcceptLoopAsync);
+        foreach (var extra in extras)
+        {
+            try
+            {
+                var listener = new TcpListener(extra, _options.ControlPort);
+                listener.Start(32);
+                _extraListeners.Add(listener);
+                _extraAcceptLoops.Add(Task.Run(() => AcceptLoopAsync(listener)));
+            }
+            catch (SocketException exception) { Log.Warn($"Não deu para atender também em {extra}: {exception.Message}"); }
+        }
+        // (1.6.0) Só para membros: nada de anúncio aberto na rede. Quem está no servidor vê a transmissão pela presença
+        // cifrada do servidor (com todos os IPs), e quem não está nem fica sabendo que ela existe.
+        if (_options.ServerAccess is null)
+        {
+            _announcer = new DiscoveryAnnouncer(_options.BindAddress, _options.BroadcastAddress, _options.DiscoveryPort, () =>
+                new DiscoveryAnnouncement(AppInfo.Name, AppInfo.ProtocolVersion, _options.DeviceName, _options.BindAddress.ToString(), _options.ControlPort, AppInfo.DisplayVersion,
+                    !string.IsNullOrEmpty(_options.Pin), WatchingCount, _options.Mode, HasCameraOverlay,
+                    Addresses: _extraListeners.Count == 0 ? null : _extraListeners.Select(l => ((IPEndPoint)l.LocalEndpoint).Address.ToString()).ToArray()),
+                _options.AnnounceTo);
+            _announcer.Start();
+        }
+        _acceptLoop = Task.Run(() => AcceptLoopAsync(_listener));
         _udpDrain = Task.Run(DrainUdpAsync);
         if (HasVideo)
         {
@@ -388,13 +419,16 @@ public sealed partial class HostSession : IAsyncDisposable
 
     // ───────────────────────── Canal de controle ─────────────────────────
 
-    private async Task AcceptLoopAsync()
+    /// <summary>(1.6.0) Todos os IPs em que a transmissão atende (o principal primeiro).</summary>
+    public IReadOnlyList<IPAddress> ListeningAddresses => [_options.BindAddress, .. _extraListeners.Select(l => ((IPEndPoint)l.LocalEndpoint).Address)];
+
+    private async Task AcceptLoopAsync(TcpListener listener)
     {
         var token = _cancellation.Token;
         while (!token.IsCancellationRequested)
         {
             TcpClient client;
-            try { client = await _listener!.AcceptTcpClientAsync(token); }
+            try { client = await listener.AcceptTcpClientAsync(token); }
             catch (OperationCanceledException) { break; }
             catch (ObjectDisposedException) { break; }
             catch (SocketException exception) { Log.Warn($"accept: {exception.Message}"); continue; }
@@ -472,18 +506,39 @@ public sealed partial class HostSession : IAsyncDisposable
             using var exchange = new KeyExchange();
             var nonce = SessionCrypto.CreateNonce();
             // O servidor já provou a senha dele quando a transmissão foi aceita: com ele não tem PIN.
-            var pinRequired = !isServer && !string.IsNullOrEmpty(_options.Pin);
-            await ControlFraming.WriteAsync(stream, new ChallengeMessage(_options.DeviceName, exchange.PublicKey, nonce, pinRequired), token);
+            // (1.6.0) Só para membros: a chave do servidor entra na prova (junto com o PIN, se tiver) e quem assiste assina.
+            var membersOnly = !isServer && _options.ServerAccess is not null;
+            var pinRequired = !isServer && (!string.IsNullOrEmpty(_options.Pin) || membersOnly);
+            await ControlFraming.WriteAsync(stream, new ChallengeMessage(_options.DeviceName, exchange.PublicKey, nonce, pinRequired, membersOnly), token);
             if (await ControlFraming.ReadAsync(stream, handshakeTimeout.Token) is not AuthMessage auth) return;
 
             var secret = exchange.DeriveSharedSecret(hello.PublicKey);
             var transcript = SessionCrypto.Transcript(hello.PublicKey, exchange.PublicKey, nonce);
-            if (!SessionCrypto.VerifyProof(secret, pinRequired ? _options.Pin : null, transcript, auth.Proof))
+            var expected = membersOnly ? Core.Room.StreamAccess.ProofSecret(_options.Pin, _options.ServerAccess) : pinRequired ? _options.Pin : null;
+            if (!SessionCrypto.VerifyProof(secret, expected, transcript, auth.Proof))
             {
                 RegisterFailure(ip);
-                Log.Warn($"PIN incorreto de {ip}");
-                await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.WrongPin, "PIN incorreto."), token);
+                // Sem PIN, só a chave do servidor: quem errou não está no servidor (não adianta pedir PIN).
+                var onlyServer = membersOnly && string.IsNullOrEmpty(_options.Pin);
+                Log.Warn(onlyServer ? $"{ip} tentou assistir sem estar no servidor" : $"PIN incorreto de {ip}");
+                await ControlFraming.WriteAsync(stream, onlyServer
+                    ? new RejectedMessage(RejectedMessage.Denied, "Esta transmissão é só para quem está no servidor de quem transmite.")
+                    : new RejectedMessage(RejectedMessage.WrongPin, "PIN incorreto."), token);
                 return;
+            }
+            if (membersOnly)
+            {
+                // Quem é a pessoa: a assinatura precisa bater com a transcrição desta conexão, e os cargos dizem se ela pode.
+                string? refusal;
+                if (!Core.Room.StreamAccess.VerifyMemberProof(auth.Member, auth.MemberKey, auth.MemberSignature, transcript, out var member, out var memberKey))
+                    refusal = "Atualize o ScreenFlow para a versão 1.6.0 ou mais nova para assistir neste servidor.";
+                else refusal = _options.MemberGate?.Invoke(member, memberKey);
+                if (refusal is not null)
+                {
+                    Log.Warn($"Viewer {ip} recusado na transmissão só para membros: {refusal}");
+                    await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.Denied, refusal), token);
+                    return;
+                }
             }
             _failures.TryRemove(ip, out _);
 
@@ -1217,6 +1272,7 @@ public sealed partial class HostSession : IAsyncDisposable
         _wake.Set();
         _cameraWake.Set();
         _listener?.Stop();
+        foreach (var listener in _extraListeners) listener.Stop();
         if (_publishLoop is not null) try { await _publishLoop.WaitAsync(TimeSpan.FromSeconds(3)); } catch { }
         if (_announcer is not null) await _announcer.DisposeAsync();
         _audio?.Dispose();
@@ -1228,6 +1284,7 @@ public sealed partial class HostSession : IAsyncDisposable
         _udp?.Dispose();
         _performance?.Dispose();
         if (_acceptLoop is not null) try { await _acceptLoop; } catch { }
+        foreach (var loop in _extraAcceptLoops) try { await loop; } catch { }
         if (_udpDrain is not null) try { await _udpDrain; } catch { }
         Log.Info("Host encerrado e recursos liberados.");
         StatusChanged?.Invoke("Transmissão encerrada.");
