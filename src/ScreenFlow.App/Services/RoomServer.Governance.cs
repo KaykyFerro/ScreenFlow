@@ -157,7 +157,17 @@ public sealed partial class RoomServer
         if (_members is not { } members) return;
         var now = DateTimeOffset.UtcNow;
         var changed = false;
-        foreach (var peer in peers) changed |= members.Observe(peer.Id, peer.Presence.Name, peer.Presence.SigningKey, now);
+        foreach (var peer in peers)
+        {
+            changed |= members.Observe(peer.Id, peer.Presence.Name, peer.Presence.SigningKey, now);
+
+            // O dono (ou alguém que pode gerenciar cargos) registra a chave de cada membro no estado assinado do servidor.
+            // Isso deixa todos os PCs com a mesma lista de identidades verificáveis para enquetes e ações administrativas.
+            if (_governance is not { } governance || governance.State.KeyOf(peer.Id) is not null
+                || SpaceSigner.DecodePublicKey(peer.Presence.SigningKey) is not { } key) continue;
+            var entry = governance.SetMemberRoles(AppServices.Signer, SelfId, peer.Id, key, governance.State.RoleIdsOf(peer.Id), now, out _);
+            if (entry is not null) _room?.PublishGovernance([entry]);
+        }
         if (changed) SaveGovernance();
     }
 
