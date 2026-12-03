@@ -1,0 +1,231 @@
+using System.Collections.Specialized;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using ScreenFlow.App.Controls;
+using ScreenFlow.App.Services;
+using ScreenFlow.App.Windows;
+using ScreenFlow.Core.Diagnostics;
+using ScreenFlow.Core.Room;
+
+namespace ScreenFlow.App.Pages;
+
+/// <summary>
+/// (1.6.0) O chat além das mensagens: responder, excluir, cancelar o envio, "fulano está digitando…", o botão de convite
+/// e as enquetes para expulsar alguém.
+/// </summary>
+public partial class ChatPage
+{
+    private ChatReply? _reply;
+    private RoomServer? _socialServer;
+    private bool _typingAnimating;
+
+    // ───────────────────────── Ligação com o servidor aberto ─────────────────────────
+
+    /// <summary>Passa a ouvir o servidor aberto (quem está digitando e as enquetes).</summary>
+    private void BindSocial()
+    {
+        var server = AppServices.Room.Active;
+        if (ReferenceEquals(server, _socialServer)) return;
+        if (_socialServer is { } old)
+        {
+            old.TypingChanged -= UpdateTyping;
+            old.Polls.CollectionChanged -= OnPollsChanged;
+        }
+        _socialServer = server;
+        server.TypingChanged += UpdateTyping;
+        server.Polls.CollectionChanged += OnPollsChanged;
+        PollList.ItemsSource = server.Polls;
+        ClearReply();
+        UpdateTyping();
+        UpdatePolls();
+    }
+
+    private void OnPollsChanged(object? sender, NotifyCollectionChangedEventArgs e) => UpdatePolls();
+
+    private void UpdatePolls()
+        => PollList.Visibility = !DirectMode && _socialServer?.Polls.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    // ───────────────────────── Digitando ─────────────────────────
+
+    private void UpdateTyping()
+    {
+        var server = _socialServer;
+        var text = !DirectMode && server is not null ? server.TypingText : string.Empty;
+        TypingText.Text = text;
+        var recording = text.Length > 0 && server?.SomeoneRecording == true;
+        TypingMic.Visibility = recording ? Visibility.Visible : Visibility.Collapsed;
+        TypingDots.Visibility = recording ? Visibility.Collapsed : Visibility.Visible;
+        TypingBar.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (text.Length > 0) StartTypingAnimation(recording);
+        else StopTypingAnimation();
+    }
+
+    /// <summary>As três bolinhas sobem e descem uma depois da outra (ou o microfone pulsa, se é áudio).</summary>
+    private void StartTypingAnimation(bool recording)
+    {
+        if (_typingAnimating) return;
+        _typingAnimating = true;
+        if (recording)
+        {
+            TypingMic.BeginAnimation(OpacityProperty, Pulse(0));
+            return;
+        }
+        TypingMic.BeginAnimation(OpacityProperty, null);
+        var delay = 0;
+        foreach (var dot in new[] { Dot1, Dot2, Dot3 })
+        {
+            dot.BeginAnimation(OpacityProperty, Pulse(delay));
+            delay += 160;
+        }
+    }
+
+    private static DoubleAnimation Pulse(int delayMs) => new(0.25, 1, TimeSpan.FromMilliseconds(420))
+    {
+        AutoReverse = true,
+        RepeatBehavior = RepeatBehavior.Forever,
+        BeginTime = TimeSpan.FromMilliseconds(delayMs),
+        EasingFunction = new SineEase(),
+    };
+
+    private void StopTypingAnimation()
+    {
+        if (!_typingAnimating) return;
+        _typingAnimating = false;
+        foreach (var dot in new UIElement[] { Dot1, Dot2, Dot3, TypingMic }) dot.BeginAnimation(OpacityProperty, null);
+    }
+
+    /// <summary>Quem escreve avisa a sala (a cada tecla; o aviso só sai quando muda e de poucos em poucos segundos).</summary>
+    private void NotifyTyping()
+    {
+        if (DirectMode || AppServices.DemoMode || _socialServer is not { } server) return;
+        server.SetActivity(string.IsNullOrWhiteSpace(Composer.Text) ? ChatActivity.None : ChatActivity.Typing);
+    }
+
+    /// <summary>Gravando uma mensagem de voz: avisa (e para de avisar quando acaba).</summary>
+    private void NotifyRecording(bool recording)
+    {
+        if (DirectMode || AppServices.DemoMode || _socialServer is not { } server) return;
+        server.SetActivity(recording ? ChatActivity.Recording : string.IsNullOrWhiteSpace(Composer.Text) ? ChatActivity.None : ChatActivity.Typing);
+    }
+
+    // ───────────────────────── Responder ─────────────────────────
+
+    private void StartReply(ChatRow row)
+    {
+        if (_socialServer?.ReplyTo(row) is not { } reply) return;
+        _reply = reply;
+        ReplyTitle.Text = $"Respondendo a {reply.AuthorName}";
+        ReplyText.Text = reply.Snippet.Length > 0 ? reply.Snippet : "Mensagem sem texto";
+        ReplyBar.Visibility = Visibility.Visible;
+        if (!AppServices.DemoMode) Composer.Focus();
+    }
+
+    private void ClearReply()
+    {
+        _reply = null;
+        ReplyBar.Visibility = Visibility.Collapsed;
+    }
+
+    private void CancelReply_Click(object sender, RoutedEventArgs e)
+    {
+        ClearReply();
+        Composer.Focus();
+    }
+
+    // ───────────────────────── Menu da mensagem ─────────────────────────
+
+    private void Message_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement row || row.DataContext is not ChatRow message || e.Handled) return;
+        // A imagem e o cartão do arquivo têm menu próprio.
+        for (var element = e.OriginalSource as DependencyObject; element is not null && !ReferenceEquals(element, row); element = VisualTreeHelper.GetParent(element) is { } parent ? parent : LogicalTreeHelper.GetParent(element))
+            if (element is FrameworkElement { ContextMenu: not null }) return;
+        e.Handled = true;
+        var server = _socialServer;
+        var menu = new ContextMenu { PlacementTarget = row };
+        if (message.DirectPeer is null && server is not null)
+        {
+            if (!DirectMode) menu.Items.Add(MenuItemFor("Responder", "", () => StartReply(message)));
+        }
+        if (message.Text.Length > 0) menu.Items.Add(MenuItemFor("Copiar o texto", "", () => CopyText(message.Text, "Texto copiado.")));
+        if (message.Invite is { } invite) menu.Items.Add(MenuItemFor("Copiar o convite", "", () => CopyText(invite.Code, "Convite copiado.")));
+        if (server is not null && message.DirectPeer is null)
+        {
+            if (server.CanCancelSend(message)) menu.Items.Add(MenuItemFor("Cancelar o envio", "", () => CancelSend(message), danger: true));
+            else if (server.CanDelete(message)) menu.Items.Add(MenuItemFor("Excluir a mensagem", "", () => DeleteMessage(message), danger: true));
+        }
+        if (menu.Items.Count == 0) return;
+        menu.IsOpen = true;
+    }
+
+    private void DeleteMessage(ChatRow row)
+    {
+        var server = _socialServer;
+        if (server is null) return;
+        var others = !row.IsMine;
+        if (!ConfirmDialog.Ask(Window.GetWindow(this), "Excluir a mensagem?",
+                others ? $"A mensagem de {row.Author} some para todo mundo do servidor."
+                       : "A mensagem some para todo mundo. Quem já leu continua sabendo o que dizia.",
+                "Excluir", danger: true)) return;
+        if (server.Delete(row) is { } problem) _shell.Toast(problem, ToastKind.Warning);
+    }
+
+    private void CancelSend(ChatRow row)
+    {
+        var server = _socialServer;
+        if (server is null) return;
+        var file = row.Transfer is { CanStopSharing: true };
+        if (!ConfirmDialog.Ask(Window.GetWindow(this), "Cancelar o envio?",
+                file ? "O arquivo deixa de ser compartilhado e a mensagem some para todo mundo. Quem já baixou fica com a cópia."
+                     : "A mensagem some para todo mundo, inclusive para quem ainda não recebeu.",
+                "Cancelar o envio", danger: true)) return;
+        if (server.CancelSend(row) is { } problem) _shell.Toast(problem, ToastKind.Warning);
+    }
+
+    // ───────────────────────── Convite ─────────────────────────
+
+    private void JoinInvite_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not ChatRow { Invite: { } found }) return;
+        var room = AppServices.Room;
+        // Já está nele: só abre.
+        if (room.FindServerByInvite(found.Invite) is { } existing)
+        {
+            room.ShowServer(existing);
+            _shell.Toast($"Você já está em {existing.DisplayName}. Abri o servidor.", ToastKind.Info);
+            return;
+        }
+        if (!ConfirmDialog.Ask(Window.GetWindow(this), "Entrar no servidor?",
+                $"Você vai entrar em \"{found.Invite.Name}\". Quem tem o convite lê e escreve nele; as conversas ficam cifradas com a chave do servidor.",
+                "Entrar no servidor")) return;
+        var (server, problem) = room.JoinInviteServer(found.Code, null, null, []);
+        if (server is null) _shell.Toast(problem ?? "Não deu para entrar no servidor.", ToastKind.Warning);
+        else _shell.Toast($"Você entrou em {server.DisplayName}. Quem estiver nele aparece em alguns segundos.", ToastKind.Success);
+    }
+
+    // ───────────────────────── Enquete ─────────────────────────
+
+    private void PollYes_Click(object sender, RoutedEventArgs e) => Vote(sender, yes: true);
+
+    private void PollNo_Click(object sender, RoutedEventArgs e) => Vote(sender, yes: false);
+
+    private void Vote(object sender, bool yes)
+    {
+        if ((sender as FrameworkElement)?.Tag is not PollRow poll || _socialServer is not { } server) return;
+        if (server.VotePoll(poll, yes) is { } problem) _shell.Toast(problem, ToastKind.Warning);
+    }
+
+    /// <summary>Abre a enquete para expulsar <paramref name="person"/> (menu da pessoa), depois de confirmar.</summary>
+    internal void StartKickPoll(Guid person, string name)
+    {
+        var server = AppServices.Room.Active;
+        if (!ConfirmDialog.Ask(Window.GetWindow(this), "Abrir enquete de expulsão?",
+                $"Todo mundo que pode votar vê a pergunta \"Expulsar {name}?\" por 2 minutos. Se passar de metade dos votos, {name} fica fora do servidor por 1 hora.",
+                "Abrir a enquete", danger: true)) return;
+        if (server.StartKickPoll(person) is { } problem) _shell.Toast(problem, ToastKind.Warning);
+        else _shell.Toast("Enquete aberta. Quem pode votar já está vendo.", ToastKind.Success);
+    }
+}

@@ -661,7 +661,7 @@
                         <ItemsControl x:Name="MessageList" Margin="0,8,0,10" Focusable="False">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Grid x:Name="Row" Margin="0,0,0,0">
+                                    <Grid x:Name="Row" Margin="0,0,0,0" MouseRightButtonUp="Message_MouseRightButtonUp">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="66"/>
                                             <ColumnDefinition Width="*"/>
@@ -677,8 +677,35 @@
                                                 <TextBlock x:Name="AuthorName" Text="{Binding AuthorText}" FontWeight="SemiBold" FontSize="14"/>
                                                 <TextBlock Text="{Binding TimeText}" ToolTip="{Binding FullTimeText}" Style="{StaticResource Caption}" Margin="9,1,0,0" VerticalAlignment="Center"/>
                                             </StackPanel>
-                                            <TextBox Style="{StaticResource SelectableText}" Text="{Binding Text, Mode=OneWay}" Margin="0,0,0,2"
-                                                     Visibility="{Binding HasText, Converter={StaticResource BoolToVisibility}}"/>
+                                            <!-- (1.6.0) Resposta: a mensagem que esta responde -->
+                                            <Border Margin="0,0,0,4" Padding="10,5,12,5" CornerRadius="6" Background="{DynamicResource SurfaceSunken}" HorizontalAlignment="Left"
+                                                    BorderBrush="{DynamicResource AccentBorder}" BorderThickness="3,0,0,0" MaxWidth="460" ToolTip="Em resposta a esta mensagem"
+                                                    Visibility="{Binding HasReply, Converter={StaticResource BoolToVisibility}}">
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding ReplyAuthor}" FontWeight="SemiBold" FontSize="12.5" Foreground="{DynamicResource AccentText}" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="{Binding ReplySnippet}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <TextBox Style="{StaticResource SelectableText}" Text="{Binding BodyText, Mode=OneWay}" Margin="0,0,0,2"
+                                                     Visibility="{Binding HasPlainBody, Converter={StaticResource BoolToVisibility}}"/>
+                                            <!-- (1.6.0) Texto com link: clicar abre no navegador padrão do Windows -->
+                                            <TextBlock controls:LinkText.Parts="{Binding TextParts}" TextWrapping="Wrap" FontSize="14" Margin="0,0,0,2"
+                                                       Foreground="{DynamicResource Text}" Visibility="{Binding HasLinkBody, Converter={StaticResource BoolToVisibility}}"/>
+                                            <!-- (1.6.0) Convite de servidor: o botão no lugar do código -->
+                                            <Border Style="{StaticResource InsetCard}" Padding="12,11" MinWidth="300" MaxWidth="440" HorizontalAlignment="Left" Margin="0,2,0,6"
+                                                    Visibility="{Binding HasInvite, Converter={StaticResource BoolToVisibility}}">
+                                                <DockPanel>
+                                                    <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}" Width="42" Height="42" CornerRadius="11" Margin="0,0,12,0">
+                                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE716;" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Border>
+                                                    <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Content="Entrar no servidor" MinHeight="34" Height="34"
+                                                            Padding="14,0" FontSize="12.5" Margin="12,0,0,0" VerticalAlignment="Center" Tag="{Binding}" Click="JoinInvite_Click"/>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding InviteTitle}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding InviteTitle}"/>
+                                                        <TextBlock Style="{StaticResource Caption}" Text="Convite de servidor do ScreenFlow" Margin="0,2,0,0"/>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </Border>
                                             <!-- Imagem: o espaço dela já fica reservado enquanto baixa -->
                                             <Grid x:Name="PictureBox" Width="{Binding PictureWidth}" Height="{Binding PictureHeight}" HorizontalAlignment="Left" Margin="0,4,0,6"
                                                   Visibility="{Binding HasImage, Converter={StaticResource BoolToVisibility}}" Cursor="Hand" Tag="{Binding}"
@@ -859,6 +886,44 @@
                     <!-- Escrever -->
                     <Border Grid.Row="2" BorderBrush="{DynamicResource Divider}" BorderThickness="0,1,0,0" Padding="16,12,16,10">
                         <StackPanel>
+                            <!-- (1.6.0) Enquetes para expulsar alguém do servidor -->
+                            <ItemsControl x:Name="PollList" Focusable="False" Margin="0,0,0,2" Visibility="Collapsed">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource InsetCard}" Padding="12,10" Margin="0,0,0,8" BorderBrush="{DynamicResource AmberSoft}">
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Left" Style="{StaticResource Icon}" Text="&#xE7BA;" FontSize="16" Foreground="{DynamicResource Amber}"
+                                                           VerticalAlignment="Top" Margin="0,1,12,0"/>
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0"
+                                                            Visibility="{Binding CanVote, Converter={StaticResource BoolToVisibility}}">
+                                                    <Button Style="{StaticResource PrimaryButton}" Content="Sim, expulsar" MinHeight="32" Height="32" Padding="12,0" FontSize="12.5"
+                                                            Margin="0,0,8,0" Tag="{Binding}" Click="PollYes_Click"/>
+                                                    <Button Content="Não" MinHeight="32" Height="32" Padding="12,0" FontSize="12.5" Tag="{Binding}" Click="PollNo_Click"/>
+                                                </StackPanel>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Style="{StaticResource Caption}" Text="{Binding Summary}" Margin="0,2,0,0"/>
+                                                    <TextBlock Style="{StaticResource Caption}" Text="{Binding Status}" Foreground="{DynamicResource Amber}" Margin="0,2,0,0"
+                                                               TextWrapping="Wrap" Visibility="{Binding HasStatus, Converter={StaticResource BoolToVisibility}}"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <!-- (1.6.0) Respondendo a uma mensagem -->
+                            <Border x:Name="ReplyBar" Style="{StaticResource InsetCard}" Padding="10,8" Margin="0,0,0,10" Visibility="Collapsed">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE711;" ToolTip="Cancelar a resposta (Esc)"
+                                            VerticalAlignment="Center" Click="CancelReply_Click"/>
+                                    <TextBlock DockPanel.Dock="Left" Style="{StaticResource Icon}" Text="&#xE97A;" FontSize="16" Foreground="{DynamicResource AccentText}"
+                                               VerticalAlignment="Center" Margin="4,0,12,0"/>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock x:Name="ReplyTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock x:Name="ReplyText" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
                             <!-- (1.5.0) A pessoa da conversa apareceu com outra chave -->
                             <Border x:Name="KeyBanner" Style="{StaticResource InsetCard}" Padding="14,12" Margin="0,0,0,10" Visibility="Collapsed"
                                     BorderBrush="{DynamicResource AmberSoft}">
@@ -997,6 +1062,17 @@
                                          TextWrapping="Wrap" VerticalContentAlignment="Top" MaxLength="500" VerticalScrollBarVisibility="Auto"
                                          PreviewKeyDown="Composer_PreviewKeyDown" TextChanged="Composer_TextChanged"/>
                             </DockPanel>
+                            <!-- (1.6.0) "Fulano está digitando…" / "Fulano está gravando áudio…" -->
+                            <StackPanel x:Name="TypingBar" Orientation="Horizontal" Margin="4,7,0,0" Visibility="Collapsed" IsHitTestVisible="False">
+                                <StackPanel x:Name="TypingDots" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,8,0">
+                                    <Ellipse x:Name="Dot1" Width="6" Height="6" Fill="{DynamicResource AccentText}" Margin="0,0,3,0"/>
+                                    <Ellipse x:Name="Dot2" Width="6" Height="6" Fill="{DynamicResource AccentText}" Margin="0,0,3,0"/>
+                                    <Ellipse x:Name="Dot3" Width="6" Height="6" Fill="{DynamicResource AccentText}"/>
+                                </StackPanel>
+                                <TextBlock x:Name="TypingMic" Style="{StaticResource Icon}" Text="&#xE720;" FontSize="12" Foreground="{DynamicResource Live}" VerticalAlignment="Center"
+                                           Margin="0,0,8,0" Visibility="Collapsed"/>
+                                <TextBlock x:Name="TypingText" Style="{StaticResource Caption}" FontStyle="Italic" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
                             <DockPanel Margin="2,7,2,0">
                                 <TextBlock x:Name="CounterText" DockPanel.Dock="Right" Style="{StaticResource Caption}"/>
                                 <TextBlock x:Name="ComposerHint" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"

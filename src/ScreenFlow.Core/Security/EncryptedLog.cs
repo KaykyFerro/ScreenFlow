@@ -197,6 +197,32 @@ public sealed class EncryptedHistory<T> where T : class
         }
     }
 
+    /// <summary>(1.6.0) Tira do arquivo as mensagens que <paramref name="match"/> aceita (mensagem excluída). Devolve quantas saíram.</summary>
+    public int Remove(Func<T, bool> match)
+    {
+        try
+        {
+            var kept = new List<byte[]>();
+            var removed = 0;
+            foreach (var record in _log.ReadAll())
+            {
+                try
+                {
+                    if (JsonSerializer.Deserialize<T>(record, Options) is { } item && match(item)) { removed++; continue; }
+                }
+                catch (JsonException) { }
+                kept.Add(record);
+            }
+            if (removed > 0) _log.Rewrite(kept);
+            return removed;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            Log.Warn($"Mensagem não saiu do histórico: {exception.Message}");
+            return 0;
+        }
+    }
+
     /// <summary>Fica só com as <c>keep</c> mais novas.</summary>
     public void Compact()
     {

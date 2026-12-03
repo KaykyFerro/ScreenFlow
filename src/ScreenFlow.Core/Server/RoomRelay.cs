@@ -269,6 +269,10 @@ public sealed class RoomRelay : IAsyncDisposable
                 };
                 if (_history.Add(clean) >= 0) _archive?.Add(clean);
                 break;
+            // (1.6.0) Quem escreveu excluiu a mensagem: o servidor também esquece (não volta para quem chega depois).
+            case RoomPacketType.ChatControl when RoomPacket.TryReadChatControl(body, out var control) && control is DeleteNotice delete && delete.Author == member.Id:
+                if (_history.Remove(delete.Author, delete.MessageId) is { } removed) _archive?.Delete(delete.Author, delete.MessageId, removed.Time);
+                break;
         }
     }
 
