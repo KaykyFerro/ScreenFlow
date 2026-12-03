@@ -357,6 +357,9 @@
                         </StackPanel>
                     </Border>
                 </Popup>
+                <TextBlock x:Name="ControlLabel" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,6,0" Visibility="Collapsed"/>
+                <Button x:Name="ControlButton" Style="{StaticResource IconButton}" Content="&#xE7FC;" Click="Control_Click" Margin="0,0,4,0" Visibility="Collapsed"
+                        ToolTip="Controlar o PC de quem transmite (só se ele liberar)"/>
                 <Button x:Name="CameraButton" Style="{StaticResource IconButton}" Content="&#xE8B8;" ToolTip="Mostrar ou esconder a câmera (C)" Click="Camera_Click"
                         Margin="0,0,4,0" Visibility="Collapsed"/>
                 <Button x:Name="StatsButton" Style="{StaticResource IconButton}" Content="&#xE9D9;" ToolTip="Estatísticas (F3)" Click="Stats_Click"/>
