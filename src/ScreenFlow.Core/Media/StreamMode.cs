@@ -36,8 +36,8 @@ public static class StreamModes
 
     /// <summary>O viewer entende o controle remoto do PC (1.6.0): recebe a liberação do host e manda entrada selada.</summary>
     public const string FeatureRemoteInput = "remote-input";
-    public static IReadOnlyList<string> ViewerFeatures { get; } = [FeatureAudioOnly, FeatureCamera, FeatureCameraOverlay, FeatureSpreadFec, FeatureRemoteControl, FeatureMediaSeek, FeatureFollowHost, FeatureRemoteInput];
 
+    public static IReadOnlyList<string> ViewerFeatures { get; } = [FeatureAudioOnly, FeatureCamera, FeatureCameraOverlay, FeatureSpreadFec, FeatureRemoteControl, FeatureMediaSeek, FeatureFollowHost, FeatureRemoteInput];
 
     /// <summary>Recursos anunciados pelo host na boas-vindas. Viewers antigos ignoram a lista.</summary>
     /// <remarks>"frame-nack": o host reenvia um frame inteiro quando o viewer não recebeu nada dele (NACK sem índices).</remarks>
@@ -48,11 +48,11 @@ public static class StreamModes
 
     /// <summary>O host aceita avançar e voltar alguns segundos, confere cada busca e responde a quem pediu (1.4.0).</summary>
     public const string HostFeatureMediaSeek = "media-seek";
+
     /// <summary>O host aceita liberar o mouse, o teclado e um controle virtual para quem assiste (1.6.0).</summary>
     public const string HostFeatureRemoteInput = "remote-input";
-    public static IReadOnlyList<string> HostFeatures { get; } = [HostFeatureFrameNack, HostFeatureRemoteControl, HostFeatureMediaSeek, HostFeatureRemoteInput];
 
-    public static IReadOnlyList<string> HostFeatures { get; } = [HostFeatureFrameNack, HostFeatureRemoteControl, HostFeatureMediaSeek];
+    public static IReadOnlyList<string> HostFeatures { get; } = [HostFeatureFrameNack, HostFeatureRemoteControl, HostFeatureMediaSeek, HostFeatureRemoteInput];
 
     public static string Label(StreamMode mode, bool cameraWithScreen = false) => mode switch
     {
