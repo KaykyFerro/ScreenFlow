@@ -112,7 +112,6 @@ public static class KickPolls
     public static bool VerifyVote(ReadOnlySpan<byte> tag, KickPoll poll, Guid voter, KickVote vote)
         => SpaceSigner.Verify(vote.Key, VoteData(tag, poll.Id, poll.Target, poll.Started, voter, vote.Yes), vote.Signature);
 
-    /// <summary>Quem pode abrir a enquete: tem a permissão, não é o alvo e o alvo não é o dono.</summary>
     /// <summary>O que quem abre assina: servidor, id da enquete, alvo, autor, horário e número de pessoas elegíveis.</summary>
     public static byte[] StartData(ReadOnlySpan<byte> tag, Guid pollId, Guid target, long started, int eligible, Guid initiator)
     {
@@ -132,9 +131,18 @@ public static class KickPolls
     public static bool VerifyStart(ReadOnlySpan<byte> tag, SpaceGovernanceState state, Guid initiator, PollStartNotice start)
     {
         if (start.PollId == Guid.Empty || start.Target == Guid.Empty || start.Signature.Length != SpaceSigner.SignatureBytes
-            || start.Eligible < MinEligible || !CanStart(state, initiator, start.Target)) return false;
+            || start.Eligible < MinEligible || start.Eligible != EligibleVoterCount(state, start.Target)
+            || !CanStart(state, initiator, start.Target)) return false;
         if (state.KeyOf(initiator) is not { } key) return false;
         return SpaceSigner.Verify(key, StartData(tag, start.PollId, start.Target, start.Started, start.Eligible, initiator), start.Signature);
+    }
+
+    /// <summary>A quantidade determinística de membros cadastrados que podem votar (inclui o dono, exclui o alvo).</summary>
+    public static int EligibleVoterCount(SpaceGovernanceState state, Guid target)
+    {
+        var count = state.Members.Keys.Count(member => CanVote(state, member, target));
+        if (state.Charter is { } charter && CanVote(state, charter.Owner, target)) count++;
+        return count;
     }
 
     /// <summary>O iniciador também precisa poder votar: a prova da expulsão inclui o voto inicial assinado.</summary>
@@ -198,7 +206,7 @@ public static class KickPolls
         var started = BinaryPrimitives.ReadInt64BigEndian(proof.AsSpan(18));
         int eligible = proof[26], count = proof[27];
         if (pollId == Guid.Empty || count == 0 || count > MaxProofVotes || proof.Length != ProofHeaderBytes + count * VoteBytes) return false;
-        if (eligible < MinEligible || count < Required(eligible)) return false;
+        if (eligible < MinEligible || eligible != EligibleVoterCount(state, target) || count < Required(eligible)) return false;
         if (entry.Version < started || entry.Version - started > (long)SignWindow.TotalMilliseconds) return false;
         var fake = new KickPoll(pollId, target, entry.Author, started, eligible, DateTimeOffset.UnixEpoch);
         var seen = new HashSet<Guid>();
@@ -249,7 +257,8 @@ public sealed class KickPollBook
     /// <summary>Registra a enquete que alguém abriu. Null: não vale (sem permissão, alvo inválido, repetida, abertas demais).</summary>
     public KickPoll? Start(SpaceGovernanceState state, Guid initiator, Guid pollId, Guid target, long started, int eligible, DateTimeOffset now)
     {
-        if (!KickPolls.CanStart(state, initiator, target) || eligible < KickPolls.MinEligible || pollId == Guid.Empty) return null;
+        if (!KickPolls.CanStart(state, initiator, target) || eligible < KickPolls.MinEligible
+            || eligible != KickPolls.EligibleVoterCount(state, target) || pollId == Guid.Empty) return null;
         if ((DateTimeOffset.FromUnixTimeMilliseconds(Math.Clamp(started, 0, 253402300799999)) - now).Duration() > TimeSpan.FromMinutes(2)) return null;
         KickPoll poll;
         lock (_gate)
