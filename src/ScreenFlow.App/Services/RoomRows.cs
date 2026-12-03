@@ -463,6 +463,26 @@ public sealed class ChatRow : RoomRowBase
     /// <summary>O texto em pedaços, com os links separados (só http e https).</summary>
     public IReadOnlyList<ChatTextPart> TextParts => _parts ??= ChatLinks.Split(BodyText);
 
+    /// <summary>(1.6.3) O primeiro link da mensagem que tem player embutido (YouTube, Instagram, TikTok, Google...); null se não houver.</summary>
+    public EmbedInfo? Embed
+    {
+        get
+        {
+            if (_embedLooked) return _embed;
+            _embedLooked = true;
+            foreach (var part in TextParts)
+                if (part.Url is not null && EmbedLinks.TryResolve(part.Url, out var info)) { _embed = info; break; }
+            return _embed;
+        }
+    }
+
+    private EmbedInfo? _embed;
+    private bool _embedLooked;
+
+    public bool HasEmbed => Embed is not null;
+    public string EmbedTitle => Embed?.Title ?? string.Empty;
+    public string EmbedHint => Embed is { } e ? $"{e.Provider} · toque para assistir aqui, sem sair do ScreenFlow" : string.Empty;
+
     private bool HasLinks => TextParts.Any(part => part.IsLink);
 
     /// <summary>Texto comum (selecionável).</summary>

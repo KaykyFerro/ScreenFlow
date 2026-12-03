@@ -22,6 +22,8 @@
     <None Include="Assets\Fonts\OFL.txt" Link="licenses\Inter-OFL.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <!-- (1.6.3) Player embutido (YouTube, Instagram, TikTok, Google...) no chat: usa o Microsoft Edge WebView2 do Windows. -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2792.45" />
     <ProjectReference Include="..\ScreenFlow.Core\ScreenFlow.Core.csproj" />
     <ProjectReference Include="..\ScreenFlow.Infrastructure\ScreenFlow.Infrastructure.csproj" />
   </ItemGroup>

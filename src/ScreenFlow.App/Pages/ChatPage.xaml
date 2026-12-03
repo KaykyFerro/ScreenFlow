@@ -691,6 +691,21 @@
                                             <!-- (1.6.0) Texto com link: clicar abre no navegador padrão do Windows -->
                                             <TextBlock controls:LinkText.Parts="{Binding TextParts}" TextWrapping="Wrap" FontSize="14" Margin="0,0,0,2"
                                                        Foreground="{DynamicResource Text}" Visibility="{Binding HasLinkBody, Converter={StaticResource BoolToVisibility}}"/>
+                                            <!-- (1.6.3) Player embutido: o link continua visível acima; o player só carrega quando você clica -->
+                                            <Border Style="{StaticResource InsetCard}" Padding="12,10" MinWidth="300" MaxWidth="440" HorizontalAlignment="Left" Margin="0,2,0,6"
+                                                    Visibility="{Binding HasEmbed, Converter={StaticResource BoolToVisibility}}">
+                                                <DockPanel>
+                                                    <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}" Width="42" Height="42" CornerRadius="11" Margin="0,0,12,0">
+                                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE768;" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Border>
+                                                    <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Content="Assistir aqui" MinHeight="34" Height="34"
+                                                            Padding="14,0" FontSize="12.5" Margin="12,0,0,0" VerticalAlignment="Center" Tag="{Binding}" Click="WatchEmbed_Click"/>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding EmbedTitle}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Style="{StaticResource Caption}" Text="{Binding EmbedHint}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" ToolTip="{Binding EmbedHint}"/>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </Border>
                                             <!-- (1.6.0) Convite de servidor: o botão no lugar do código -->
                                             <Border Style="{StaticResource InsetCard}" Padding="12,11" MinWidth="300" MaxWidth="440" HorizontalAlignment="Left" Margin="0,2,0,6"
                                                     Visibility="{Binding HasInvite, Converter={StaticResource BoolToVisibility}}">
