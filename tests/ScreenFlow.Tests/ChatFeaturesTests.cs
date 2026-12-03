@@ -420,6 +420,30 @@ public sealed class ChatFeaturesTests : IDisposable
     }
 
     [Fact]
+    public void PollStartMustBeSignedByARegisteredInitiatorAndCannotChangeTheTargetOrQuorum()
+    {
+        using var owner = new Person();
+        using var initiator = new Person();
+        using var target = new Person();
+        using var voter = new Person();
+        using var outsider = new Person();
+        var governance = Owned(owner);
+        BindMembers(governance, owner, initiator, target, voter);
+        var eligible = KickPolls.EligibleVoterCount(governance.State, target.Id);
+        Assert.Equal(3, eligible);
+        var id = Guid.NewGuid();
+        var started = Now.ToUnixTimeMilliseconds();
+        var signature = initiator.Signer.Sign(KickPolls.StartData(Tag, id, target.Id, started, eligible, initiator.Id));
+        var valid = new PollStartNotice(id, target.Id, started, eligible, signature);
+
+        Assert.True(KickPolls.VerifyStart(Tag, governance.State, initiator.Id, valid));
+        Assert.False(KickPolls.VerifyStart(Tag, governance.State, initiator.Id, valid with { Target = owner.Id }));
+        Assert.False(KickPolls.VerifyStart(Tag, governance.State, initiator.Id, valid with { Eligible = eligible - 1 }));
+        Assert.False(KickPolls.VerifyStart(Tag, governance.State, outsider.Id, valid));
+        Assert.False(KickPolls.VerifyStart(Tag, governance.State, initiator.Id, valid with { Signature = new byte[SpaceSigner.SignatureBytes] }));
+    }
+
+    [Fact]
     public void AMajorityPollKicksAndEveryPcAgrees()
     {
         using var owner = new Person();
@@ -546,7 +570,9 @@ public sealed class ChatFeaturesTests : IDisposable
         // Mesmo com votos válidos, o dono nunca sai.
         var poll = PassedPoll(governance, owner, a, owner, [b, c], eligible: 3);
         var entry = KickPolls.BuildEntry(Tag, a.Signer, poll, Now)!;
-        Assert.Equal(0, Owned(owner).Merge([entry], Now));
+        var verifier = Owned(owner);
+        Assert.Equal(governance.Entries.Count, verifier.Merge(governance.Entries, Now));
+        Assert.Equal(0, verifier.Merge([entry], Now));
         // O alvo votando no próprio caso (a favor) não conta.
         using var target = new Person();
         var cheating = new KickPoll(Guid.NewGuid(), target.Id, a.Id, Now.ToUnixTimeMilliseconds(), 4, Now);
