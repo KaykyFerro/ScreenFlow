@@ -128,7 +128,26 @@ public sealed class ChatFeaturesTests : IDisposable
             Assert.Equal(Ana, sender);
             Assert.True(RoomPacket.TryReadChatControl(RoomPacket.Body(packet), out var read));
             Assert.Equal(message.GetType(), read.GetType());
-            if (message is DeleteNotice or PollStartNotice or TypingNotice) Assert.Equal(message, read);
+            switch (message)
+            {
+                case DeleteNotice expectedDelete:
+                    var actualDelete = Assert.IsType<DeleteNotice>(read);
+                    Assert.Equal(expectedDelete.Author, actualDelete.Author);
+                    Assert.Equal(expectedDelete.MessageId, actualDelete.MessageId);
+                    Assert.Equal(expectedDelete.Signature, actualDelete.Signature);
+                    break;
+                case PollStartNotice expectedStart:
+                    var actualStart = Assert.IsType<PollStartNotice>(read);
+                    Assert.Equal(expectedStart.PollId, actualStart.PollId);
+                    Assert.Equal(expectedStart.Target, actualStart.Target);
+                    Assert.Equal(expectedStart.Started, actualStart.Started);
+                    Assert.Equal(expectedStart.Eligible, actualStart.Eligible);
+                    Assert.Equal(expectedStart.Signature, actualStart.Signature);
+                    break;
+                case TypingNotice:
+                    Assert.Equal(message, read);
+                    break;
+            }
         }
     }
 
