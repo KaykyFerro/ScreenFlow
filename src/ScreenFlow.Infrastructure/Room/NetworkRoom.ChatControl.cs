@@ -70,8 +70,6 @@ public sealed partial class NetworkRoom
     {
         if (!CanDelete(SelfId, author)) return "Você não pode excluir esta mensagem.";
         if (ControlSigner is not { } signer) return "A identidade de assinatura ainda não está disponível.";
-        if (Governance is { } governance && (governance.State.KeyOf(SelfId) is not { } known || !known.AsSpan().SequenceEqual(signer.PublicKey)))
-            return "A chave deste PC não está cadastrada nos cargos do servidor.";
         var pending = _outbox.IsPending(author, messageId);
         var removed = RemoveMessage(author, messageId);
         if (!removed && !pending) return "Esta mensagem já não está no histórico.";
@@ -182,7 +180,7 @@ public sealed partial class NetworkRoom
                 break;
             case DeleteNotice delete:
                 if (SpaceSigner.DecodePublicKey(peer.Presence.SigningKey) is not { } publicKey) return;
-                if (Governance is { } deleteGovernance
+                if (Governance is { } deleteGovernance && sender != delete.Author
                     && (deleteGovernance.State.KeyOf(sender) is not { } registered || !registered.AsSpan().SequenceEqual(publicKey))) return;
                 if (!SpaceSigner.Verify(publicKey, ChatControlSigning.DeleteStatement(sender, delete.Author, delete.MessageId), delete.Signature)) return;
                 if (!CanDelete(sender, delete.Author)) return;
