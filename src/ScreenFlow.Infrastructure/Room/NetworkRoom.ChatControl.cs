@@ -33,6 +33,12 @@ public sealed partial class NetworkRoom
     /// <summary>As enquetes de expulsão deste servidor.</summary>
     public KickPollBook Polls { get; } = new();
 
+    /// <summary>Identidade que assina as exclusões e os avisos de controle deste PC.</summary>
+    public SpaceSigner? ControlSigner { get; set; }
+
+    /// <summary>Chave pública já fixada para um membro conhecido deste servidor (null em salas comuns).</summary>
+    public Func<Guid, byte[]?>? KnownMemberKey { get; init; }
+
     /// <summary>A chave com que este PC assina os votos das enquetes (a mesma dos cargos). Null: não vota.</summary>
     public SpaceSigner? PollSigner { get; set; }
 
@@ -66,9 +72,13 @@ public sealed partial class NetworkRoom
     public string? DeleteMessage(Guid author, ulong messageId)
     {
         if (!CanDelete(SelfId, author)) return "Você não pode excluir esta mensagem.";
-        RemoveMessage(author, messageId);
+        if (ControlSigner is not { } signer) return "A identidade de assinatura ainda não está disponível.";
+        var pending = _outbox.IsPending(author, messageId);
+        var removed = RemoveMessage(author, messageId);
+        if (!removed && !pending) return "Esta mensagem já não está no histórico.";
         _outbox.Cancel(author, messageId);
-        var packet = RoomPacket.ChatControl(SelfId, new DeleteNotice(author, messageId));
+        var signature = signer.Sign(ChatControlSigning.DeleteStatement(SelfId, author, messageId));
+        var packet = RoomPacket.ChatControl(SelfId, new DeleteNotice(author, messageId, signature));
         SendToMany(packet, _peers.All().ToList());
         // O pacote pode se perder (UDP): repete mais algumas vezes.
         _repeats.Enqueue((packet, DeleteRepeats - 1, DateTimeOffset.UtcNow + DeleteRepeatInterval));
@@ -93,16 +103,9 @@ public sealed partial class NetworkRoom
 
     // ───────────────────────── Enquete de expulsão ─────────────────────────
 
-    /// <summary>Quantas pessoas podem votar numa enquete contra <paramref name="target"/> (as daqui agora, e você).</summary>
+    /// <summary>Quantos membros cadastrados e com permissão podem votar (contagem igual em todos os PCs).</summary>
     public int PollEligible(Guid target)
-    {
-        if (Governance is not { } governance) return 0;
-        var state = governance.State;
-        var count = KickPolls.CanVote(state, SelfId, target) ? 1 : 0;
-        foreach (var peer in _peers.All())
-            if (peer.Id != target && KickPolls.CanVote(state, peer.Id, target)) count++;
-        return count;
-    }
+        => Governance is { } governance ? KickPolls.EligibleVoterCount(governance.State, target) : 0;
 
     /// <summary>Abre uma enquete para expulsar <paramref name="target"/> (e já vota "sim"). Devolve por que não deu, ou null.</summary>
     public string? StartKickPoll(Guid target)
@@ -113,11 +116,16 @@ public sealed partial class NetworkRoom
         if (!KickPolls.CanStart(state, SelfId, target)) return "Você não pode abrir uma enquete contra esta pessoa.";
         var eligible = PollEligible(target);
         if (eligible < KickPolls.MinEligible) return $"Precisa de pelo menos {KickPolls.MinEligible} pessoas que possam votar (sem contar quem seria expulso).";
+        if (eligible > KickPolls.MaxEligibleVoters)
+            return $"A enquete exige maioria comprovável e suporta até {KickPolls.MaxEligibleVoters} eleitores. Neste servidor, use a permissão Expulsar.";
+        if (state.KeyOf(SelfId) is not { } registered || !registered.AsSpan().SequenceEqual(signer.PublicKey))
+            return "Sua chave ainda não está cadastrada nos cargos do servidor.";
         var id = Guid.NewGuid();
         var started = now.ToUnixTimeMilliseconds();
+        var signature = signer.Sign(KickPolls.StartData(governance.Tag, id, target, started, eligible, SelfId));
         if (Polls.Start(state, SelfId, id, target, started, eligible, now) is not { } poll)
             return "Já existe uma enquete contra esta pessoa, ou você abriu outra há pouco (espere uns minutos).";
-        SendToMany(RoomPacket.ChatControl(SelfId, new PollStartNotice(id, target, started, eligible)), _peers.All().ToList());
+        SendToMany(RoomPacket.ChatControl(SelfId, new PollStartNotice(id, target, started, eligible, signature)), _peers.All().ToList());
         CastVote(poll, yes: true);
         return null;
     }
@@ -169,12 +177,21 @@ public sealed partial class NetworkRoom
                 if (Typing.Update(sender, peer.Presence.Name, typing.Activity, typing.Channel, now)) TypingChanged?.Invoke();
                 break;
             case DeleteNotice delete:
+                if (SpaceSigner.DecodePublicKey(peer.Presence.SigningKey) is not { } publicKey) return;
+                if (Governance is { } deleteGovernance)
+                {
+                    if (KnownMemberKey?.Invoke(sender) is not { } pinned || !pinned.AsSpan().SequenceEqual(publicKey)) return;
+                    if (sender != delete.Author
+                        && (deleteGovernance.State.KeyOf(sender) is not { } registered || !registered.AsSpan().SequenceEqual(publicKey))) return;
+                }
+                if (!SpaceSigner.Verify(publicKey, ChatControlSigning.DeleteStatement(sender, delete.Author, delete.MessageId), delete.Signature)) return;
                 if (!CanDelete(sender, delete.Author)) return;
                 RemoveMessage(delete.Author, delete.MessageId);
                 _outbox.Cancel(delete.Author, delete.MessageId);
                 MessageDeleted?.Invoke(delete.Author, delete.MessageId);
                 break;
             case PollStartNotice start when Governance is { } governance:
+                if (!KickPolls.VerifyStart(governance.Tag, governance.State, sender, start)) return;
                 Polls.Start(governance.State, sender, start.PollId, start.Target, start.Started, start.Eligible, now);
                 break;
             case PollVoteNotice vote when Governance is { } governance:

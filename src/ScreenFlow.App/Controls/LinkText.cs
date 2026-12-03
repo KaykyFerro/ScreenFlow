@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -34,7 +35,8 @@ public static class LinkText
                 block.Inlines.Add(new Run(part.Text));
                 continue;
             }
-            var link = new Hyperlink(new Run(part.Text)) { ToolTip = url.AbsoluteUri, Cursor = Cursors.Hand, TextDecorations = null };
+            var realDomain = new IdnMapping().GetUnicode(url.IdnHost);
+            var link = new Hyperlink(new Run(part.Text)) { ToolTip = $"Domínio real: {realDomain}\nHost canônico: {url.IdnHost}\n{url.AbsoluteUri}", Cursor = Cursors.Hand, TextDecorations = null };
             link.SetResourceReference(TextElement.ForegroundProperty, "AccentText");
             link.Click += (_, _) => Open(url);
             block.Inlines.Add(link);

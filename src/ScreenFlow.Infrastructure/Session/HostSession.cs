@@ -722,11 +722,6 @@ public sealed partial class HostSession : IAsyncDisposable
         }
     }
 
-    /// <summary>
-    /// (1.6.0, segurança) Os cargos do servidor mudaram: confere de novo quem está assistindo a uma transmissão só para
-    /// membros e tira quem foi expulso, banido ou perdeu a permissão de assistir (sem isso, a pessoa continuava vendo até
-    /// sair sozinha). Devolve quantas pessoas saíram. Pode ser chamado de qualquer thread.
-    /// </summary>
     public int RecheckMembers()
     {
         if (_options.MemberGate is not { } gate) return 0;

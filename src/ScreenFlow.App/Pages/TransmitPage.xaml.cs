@@ -869,6 +869,7 @@ public partial class TransmitPage : UserControl, IShellPage
             _liveScope = scope?.Space?.Id;
             _liveServerLabel = publish is null ? null : AppServices.Server.Target?.Label ?? publish.Host;
             _liveWindowExe = target.Kind == CaptureKind.Window ? WindowDiscovery.ProcessExe(target.Handle) : null;
+            _liveOverlay.Start(target, mode);
             _session = session;
             if (scope is not null)
             {
@@ -879,7 +880,6 @@ public partial class TransmitPage : UserControl, IShellPage
             }
             AppServices.RemoteControl.Authority = scope is null ? new HostOnlyAuthority() : new SpaceRemoteControlAuthority(scope);
             AppServices.RemoteControl.Attach(session);
-            _liveOverlay.Start(target, mode);
             PublishRemoteState();
             _ = PublishAudioAppsAsync();
             _remoteAppsTimer.Start();
@@ -918,9 +918,9 @@ public partial class TransmitPage : UserControl, IShellPage
             StartButton.IsEnabled = true;
         }
     }
-
     /// <summary>(1.6.0) O aviso "AO VIVO" com as fotos de quem assiste, por cima da tela transmitida.</summary>
     private readonly LiveOverlayController _liveOverlay = new();
+
 
     private async void Stop_Click(object sender, RoutedEventArgs e) => await StopAsync(StopKind.Ended);
 
@@ -968,8 +968,8 @@ public partial class TransmitPage : UserControl, IShellPage
             };
             await session.DisposeAsync();
         }
-        if (!Dispatcher.CheckAccess()) return;
         _liveOverlay.Stop();
+        if (!Dispatcher.CheckAccess()) return;
         StopMedia();
         _remoteAppsTimer.Stop();
         _publishedMedia = null;
@@ -1342,8 +1342,8 @@ public partial class TransmitPage : UserControl, IShellPage
             row.Update(info, audioOnly);
         }
         // Quem entrou já recebeu a lista de apps do som guardada; uma lida nova vai logo em seguida.
-        if (joined) _ = PublishAudioAppsAsync();
         _liveOverlay.Update(current);
+        if (joined) _ = PublishAudioAppsAsync();
         var people = Viewers;
         var changed = StatViewers.Text != people.ToString();
         NoViewers.Visibility = _viewerRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;

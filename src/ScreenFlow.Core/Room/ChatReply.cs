@@ -20,7 +20,8 @@ public static class ChatReplies
     public const byte ReplyField = 5;
 
     private const int MaxNameBytes = 80;
-    private const int MaxSnippetBytes = ChatReply.MaxSnippetLength * 4;
+    // O comprimento no protocolo ocupa um byte; o limite real é 255 bytes, não 320.
+    private const int MaxSnippetBytes = byte.MaxValue;
 
     /// <summary>A citação de <paramref name="original"/>: o início do texto, ou o que a mensagem tem de anexo quando não tem texto.</summary>
     public static ChatReply For(RoomChatMessage original)
@@ -82,7 +83,7 @@ public static class ChatReplies
         var name = Encoding.UTF8.GetString(value.Slice(offset, nameLength));
         offset += nameLength;
         var snippetLength = value[offset++];
-        if (snippetLength > MaxSnippetBytes || offset + snippetLength != value.Length) return false;
+        if (offset + snippetLength != value.Length) return false;
         var snippet = Encoding.UTF8.GetString(value.Slice(offset, snippetLength));
         reply = new ChatReply(author, id, RoomPacket.CleanName(name), Snippet(snippet));
         return reply.IsValid;

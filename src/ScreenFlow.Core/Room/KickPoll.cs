@@ -81,6 +81,9 @@ public static class KickPolls
     /// <summary>Quantos votos cabem na prova (cada um tem 144 bytes e a prova tem no máximo 900).</summary>
     public const int MaxProofVotes = 6;
 
+    /// <summary>Limite de eleitores para que a maioria real caiba na prova assinada (6 de 11).</summary>
+    public const int MaxEligibleVoters = MaxProofVotes * 2 - 1;
+
     /// <summary>Quanto tempo uma pessoa espera para abrir outra enquete.</summary>
     public static readonly TimeSpan Cooldown = TimeSpan.FromMinutes(5);
 
@@ -88,8 +91,8 @@ public static class KickPolls
     private const int VoteBytes = 16 + CompactKeyBytes + SpaceSigner.SignatureBytes;
     private const int ProofHeaderBytes = 2 + 16 + 8 + 1 + 1;
 
-    /// <summary>Quantos "sim" a enquete precisa: mais da metade de quem pode votar, de 2 a <see cref="MaxProofVotes"/>.</summary>
-    public static int Required(int eligible) => Math.Clamp(eligible / 2 + 1, 2, MaxProofVotes);
+    /// <summary>Maioria absoluta. Enquetes com eleitorado maior que a prova comporta são recusadas.</summary>
+    public static int Required(int eligible) => eligible > MaxEligibleVoters ? int.MaxValue : Math.Max(2, eligible / 2 + 1);
 
     /// <summary>O texto que cada voto assina (preso à etiqueta do servidor, à enquete, a quem vota e ao voto).</summary>
     public static byte[] VoteData(ReadOnlySpan<byte> tag, Guid pollId, Guid target, long started, Guid voter, bool yes)
@@ -112,12 +115,47 @@ public static class KickPolls
     public static bool VerifyVote(ReadOnlySpan<byte> tag, KickPoll poll, Guid voter, KickVote vote)
         => SpaceSigner.Verify(vote.Key, VoteData(tag, poll.Id, poll.Target, poll.Started, voter, vote.Yes), vote.Signature);
 
-    /// <summary>Quem pode abrir a enquete: tem a permissão, não é o alvo e o alvo não é o dono.</summary>
-    public static bool CanStart(SpaceGovernanceState state, Guid initiator, Guid target)
-        => initiator != target && !state.IsOwner(target) && state.Can(initiator, SpacePermission.StartKickPoll);
+    /// <summary>O que quem abre assina: servidor, id da enquete, alvo, autor, horário e número de pessoas elegíveis.</summary>
+    public static byte[] StartData(ReadOnlySpan<byte> tag, Guid pollId, Guid target, long started, int eligible, Guid initiator)
+    {
+        var data = new byte[12 + tag.Length + 16 + 16 + 16 + 8 + 1];
+        "SFPOLLSTART1"u8.CopyTo(data);
+        var offset = 12;
+        tag.CopyTo(data.AsSpan(offset)); offset += tag.Length;
+        pollId.TryWriteBytes(data.AsSpan(offset, 16), bigEndian: true, out _); offset += 16;
+        target.TryWriteBytes(data.AsSpan(offset, 16), bigEndian: true, out _); offset += 16;
+        initiator.TryWriteBytes(data.AsSpan(offset, 16), bigEndian: true, out _); offset += 16;
+        BinaryPrimitives.WriteInt64BigEndian(data.AsSpan(offset), started); offset += 8;
+        data[offset] = (byte)Math.Clamp(eligible, 0, byte.MaxValue);
+        return data;
+    }
 
+    /// <summary>Confere a abertura assinada e prova que o autor pode iniciar a enquete neste servidor.</summary>
+    public static bool VerifyStart(ReadOnlySpan<byte> tag, SpaceGovernanceState state, Guid initiator, PollStartNotice start)
+    {
+        if (start.PollId == Guid.Empty || start.Target == Guid.Empty || start.Signature.Length != SpaceSigner.SignatureBytes
+            || start.Eligible < MinEligible || start.Eligible > MaxEligibleVoters || start.Eligible != EligibleVoterCount(state, start.Target)
+            || !CanStart(state, initiator, start.Target)) return false;
+        if (state.KeyOf(initiator) is not { } key) return false;
+        return SpaceSigner.Verify(key, StartData(tag, start.PollId, start.Target, start.Started, start.Eligible, initiator), start.Signature);
+    }
+
+    /// <summary>A quantidade determinística de membros cadastrados que podem votar (inclui o dono, exclui o alvo).</summary>
+    public static int EligibleVoterCount(SpaceGovernanceState state, Guid target)
+    {
+        var count = state.Members.Keys.Count(member => CanVote(state, member, target));
+        if (state.Charter is { } charter && CanVote(state, charter.Owner, target)) count++;
+        return count;
+    }
+
+    /// <summary>O iniciador também precisa poder votar: a prova da expulsão inclui o voto inicial assinado.</summary>
+    public static bool CanStart(SpaceGovernanceState state, Guid initiator, Guid target)
+        => initiator != target && !state.IsOwner(target) && state.Can(initiator, SpacePermission.StartKickPoll)
+            && CanVote(state, initiator, target);
+
+    /// <summary>Somente membros com chave de assinatura registrada nos cargos podem votar; IDs inventados não contam.</summary>
     public static bool CanVote(SpaceGovernanceState state, Guid voter, Guid target)
-        => voter != target && state.Can(voter, SpacePermission.VoteKick);
+        => voter != target && state.KeyOf(voter) is not null && state.Can(voter, SpacePermission.VoteKick);
 
     /// <summary>A prova que acompanha a expulsão: os votos "sim" assinados (null se ainda não passou).</summary>
     public static byte[]? BuildProof(KickPoll poll)
@@ -171,7 +209,7 @@ public static class KickPolls
         var started = BinaryPrimitives.ReadInt64BigEndian(proof.AsSpan(18));
         int eligible = proof[26], count = proof[27];
         if (pollId == Guid.Empty || count == 0 || count > MaxProofVotes || proof.Length != ProofHeaderBytes + count * VoteBytes) return false;
-        if (eligible < MinEligible || count < Required(eligible)) return false;
+        if (eligible < MinEligible || eligible > MaxEligibleVoters || eligible != EligibleVoterCount(state, target) || count < Required(eligible)) return false;
         if (entry.Version < started || entry.Version - started > (long)SignWindow.TotalMilliseconds) return false;
         var fake = new KickPoll(pollId, target, entry.Author, started, eligible, DateTimeOffset.UnixEpoch);
         var seen = new HashSet<Guid>();
@@ -185,8 +223,8 @@ public static class KickPolls
             proof.AsSpan(offset + 16, CompactKeyBytes).CopyTo(key.AsSpan(1));
             var vote = new KickVote(true, key, proof.AsSpan(offset + 16 + CompactKeyBytes, SpaceSigner.SignatureBytes).ToArray());
             if (voter == Guid.Empty || !seen.Add(voter) || !CanVote(state, voter, target) || !SpaceSigner.IsValidPublicKey(key)) return false;
-            // Quem os cargos já conhecem só vale com a chave que eles dizem ser dela.
-            if (state.KeyOf(voter) is { } known && !known.AsSpan().SequenceEqual(key)) return false;
+            // Voto sem chave previamente registrada para esse id é inválido (impede inventar usuários e chaves). 
+            if (state.KeyOf(voter) is not { } known || !known.AsSpan().SequenceEqual(key)) return false;
             if (!VerifyVote(tag, fake, voter, vote)) return false;
             if (voter == entry.Author) authorKey = key;
         }
@@ -222,7 +260,8 @@ public sealed class KickPollBook
     /// <summary>Registra a enquete que alguém abriu. Null: não vale (sem permissão, alvo inválido, repetida, abertas demais).</summary>
     public KickPoll? Start(SpaceGovernanceState state, Guid initiator, Guid pollId, Guid target, long started, int eligible, DateTimeOffset now)
     {
-        if (!KickPolls.CanStart(state, initiator, target) || eligible < KickPolls.MinEligible || pollId == Guid.Empty) return null;
+        if (!KickPolls.CanStart(state, initiator, target) || eligible < KickPolls.MinEligible
+            || eligible > KickPolls.MaxEligibleVoters || eligible != KickPolls.EligibleVoterCount(state, target) || pollId == Guid.Empty) return null;
         if ((DateTimeOffset.FromUnixTimeMilliseconds(Math.Clamp(started, 0, 253402300799999)) - now).Duration() > TimeSpan.FromMinutes(2)) return null;
         KickPoll poll;
         lock (_gate)
@@ -245,7 +284,7 @@ public sealed class KickPollBook
         KickPoll? poll;
         lock (_gate) poll = _polls.GetValueOrDefault(pollId);
         if (poll is null || !poll.IsOpen(now) || poll.Started != started || !KickPolls.CanVote(state, voter, poll.Target)) return false;
-        if (!SpaceSigner.IsValidPublicKey(key) || state.KeyOf(voter) is { } known && !known.AsSpan().SequenceEqual(key)) return false;
+        if (!SpaceSigner.IsValidPublicKey(key) || state.KeyOf(voter) is not { } known || !known.AsSpan().SequenceEqual(key)) return false;
         var vote = new KickVote(yes, key, signature);
         if (!KickPolls.VerifyVote(tag, poll, voter, vote) || !poll.Add(voter, vote)) return false;
         Changed?.Invoke(poll);

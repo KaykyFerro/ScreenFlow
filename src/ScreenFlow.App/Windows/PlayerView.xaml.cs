@@ -9,7 +9,6 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ScreenFlow.App.Controls;
 using ScreenFlow.App.Services;
-using ScreenFlow.Core.Control;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Media;
 using ScreenFlow.Core.Protocol;
@@ -50,7 +49,6 @@ public partial class PlayerView : UserControl
     private bool _gpuPath;
     private bool _demo;
     private bool _fullscreen;
-    private WindowState _previousState;
     private double _volumeBeforeMute = 0.8;
     private int _framesShown;
     private DateTime _fpsWindow = DateTime.UtcNow;
@@ -110,7 +108,6 @@ public partial class PlayerView : UserControl
             UpdateLayers();
         });
         session.RemoteChanged += () => Dispatcher.BeginInvoke(OnRemoteChanged);
-        session.ControlChanged += (_, note) => Dispatcher.BeginInvoke(() => OnControlChanged(note));
         session.MediaResult += result => Dispatcher.BeginInvoke(() =>
         {
             if (_seek.Resolve(result, Environment.TickCount64)) UpdateMediaPosition();
@@ -792,66 +789,9 @@ public partial class PlayerView : UserControl
 
     // ───────────────────────── Controles de quem assiste (1.2.0) ─────────────────────────
 
-    // ───────────────────────── Controle remoto do PC (1.6.0) ─────────────────────────
-
-    private RemoteInputCapture? _capture;
-    private bool _controlAsked;
-
-    /// <summary>A área do vídeo na tela, em pixels (só chamada na thread da interface, pelos ganchos do mouse).</summary>
-    private (int X, int Y, int Width, int Height)? VideoAreaOnScreen()
-    {
-        FrameworkElement area = SurfaceHost.IsVisible && SurfaceHost.ActualWidth > 0 ? SurfaceHost : Root;
-        if (!area.IsVisible || PresentationSource.FromVisual(area) is not { } source) return null;
-        var scale = source.CompositionTarget.TransformToDevice;
-        var origin = area.PointToScreen(new Point(0, 0));
-        return ((int)origin.X, (int)origin.Y, (int)(area.ActualWidth * scale.M11), (int)(area.ActualHeight * scale.M22));
-    }
-
-    /// <summary>Mostra o botão só quando o host entende o controle remoto, e o que ele liberou.</summary>
-    private void RefreshControl(string? note = null)
-    {
-        if (_demo || _shuttingDown) return;
-        var available = Session.ControlAvailable;
-        var scope = Session.ControlScope;
-        if (scope == RemoteControlScope.None && _capture is { Running: true }) _capture.Stop();
-        ControlButton.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
-        var running = _capture is { Running: true };
-        ControlLabel.Visibility = available && (running || scope != RemoteControlScope.None || _controlAsked || note is not null) ? Visibility.Visible : Visibility.Collapsed;
-        ControlLabel.Text = running ? "Controlando o PC · Ctrl+Alt+Home para sair"
-            : scope != RemoteControlScope.None ? "O host liberou o controle: clique no botão"
-            : note == "no-gamepad-driver" ? "O host ainda não tem o driver de controle de jogo"
-            : _controlAsked ? "Pedido enviado: o host decide" : string.Empty;
-        ControlButton.ToolTip = running ? "Parar de controlar (Ctrl+Alt+Home)"
-            : scope != RemoteControlScope.None ? "Controlar o PC de quem transmite"
-            : "Pedir ao host para controlar o PC dele (só ele pode liberar)";
-        ControlButton.Foreground = running ? (System.Windows.Media.Brush)FindResource("Danger") : (System.Windows.Media.Brush)FindResource("Text");
-    }
-
-    private void OnControlChanged(string? note)
-    {
-        if (Session.ControlScope != RemoteControlScope.None) _controlAsked = false;
-        RefreshControl(note);
-    }
-
-    private async void Control_Click(object sender, RoutedEventArgs e)
-    {
-        if (_capture is { Running: true }) { _capture.Stop(); return; }
-        if (Session.ControlScope == RemoteControlScope.None)
-        {
-            _controlAsked = await Session.RequestControlAsync(wantsGamepad: true);
-            RefreshControl();
-            return;
-        }
-        var handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-        _capture ??= new RemoteInputCapture(Session, VideoAreaOnScreen, () => handle, () => Dispatcher.BeginInvoke(() => RefreshControl()));
-        _capture.Start();
-        RefreshControl();
-    }
-
     private void OnRemoteChanged()
     {
         if (_demo || _shuttingDown) return;
-        RefreshControl();
         _remoteOn = Session.RemoteAvailable;
         _remote = Session.RemoteState;
         _media = Session.Media;
@@ -1255,7 +1195,6 @@ public partial class PlayerView : UserControl
     private async Task CleanupAsync()
     {
         _shuttingDown = true;
-        _capture?.Dispose();
         ShuttingDown?.Invoke();
         CompositionTarget.Rendering -= OnRendering;
         _hideControls.Stop();
