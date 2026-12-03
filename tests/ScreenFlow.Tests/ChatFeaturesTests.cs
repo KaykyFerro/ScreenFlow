@@ -111,6 +111,8 @@ public sealed class ChatFeaturesTests : IDisposable
         var vote = new PollVoteNotice(poll, Beto, 123456789, true, signer.PublicKey, new byte[SpaceSigner.SignatureBytes]);
         var delete = new DeleteNotice(Ana, 77, signer.Sign(ChatControlSigning.DeleteStatement(Ana, Ana, 77)));
         var start = new PollStartNotice(poll, Beto, 123456789, 5, signer.Sign(KickPolls.StartData(Tag, poll, Beto, 123456789, 5, Ana)));
+        Assert.True(SpaceSigner.Verify(signer.PublicKey, ChatControlSigning.DeleteStatement(Ana, Ana, 77), delete.Signature));
+        Assert.True(SpaceSigner.Verify(signer.PublicKey, KickPolls.StartData(Tag, poll, Beto, 123456789, 5, Ana), start.Signature));
         ChatControlMessage[] messages =
         [
             new TypingNotice(ChatActivity.Typing, null),
