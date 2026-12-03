@@ -340,6 +340,8 @@ public static class Screenshots
             var stage = new Border { Background = new ImageBrush(DemoData.ScreenFrame()) { Stretch = Stretch.UniformToFill }, Width = 520, Height = 220, Child = content };
             content.HorizontalAlignment = HorizontalAlignment.Right;
             content.VerticalAlignment = VerticalAlignment.Top;
+            stage.Measure(new Size(520, 220));
+            stage.Arrange(new Rect(0, 0, 520, 220));
             liveStage = stage;
             return Task.CompletedTask;
         }, () => liveStage!);
