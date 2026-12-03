@@ -105,7 +105,8 @@ public sealed partial class RoomServer
         var governance = new SpaceGovernance(RoomKeys.Tag(secret), space.Governance);
         governance.Changed += () => _dispatcher.BeginInvoke(DispatcherPriority.Background, OnGovernanceChanged);
         governance.ConflictDetected += chain => _dispatcher.BeginInvoke(() => OnCharterConflict(chain));
-        if (PollProofValidator is { } validator) governance.PollProofValidator = validator;
+        // (1.6.0) A enquete de expulsão (chat): a prova são os votos assinados, presos à etiqueta deste servidor.
+        governance.PollProofValidator = PollProofValidator ?? KickPolls.CreateValidator(RoomKeys.Tag(secret));
         _governance = governance;
         _governanceStarted = DateTimeOffset.UtcNow;
         _excludedNoticed = false;

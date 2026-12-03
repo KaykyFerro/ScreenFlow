@@ -465,7 +465,7 @@ public sealed partial class NetworkRoom : IAsyncDisposable
     /// canais só vão para quem entende canais (1.3.0 ou mais nova). Retorna a mensagem (já no histórico) ou null se vazia.
     /// </summary>
     public RoomChatMessage? SendChat(string text, ChatImage? image = null, string? channel = null, ChatFile? file = null, ChatVoice? voice = null,
-        ChatSticker? sticker = null)
+        ChatSticker? sticker = null, ChatReply? reply = null)
     {
         text = RoomPacket.CleanText(text);
         if (file is { IsValid: false }) file = null;
@@ -481,8 +481,10 @@ public sealed partial class NetworkRoom : IAsyncDisposable
             if (channelName.Length == 0) return null;
         }
         var message = new RoomChatMessage(SelfId, _local.Name, BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8)), DateTimeOffset.UtcNow, text,
-            Image: image, Channel: channelName, File: file, Voice: voice, Sticker: sticker);
+            Image: image, Channel: channelName, File: file, Voice: voice, Sticker: sticker, Reply: reply is { IsValid: true } ? reply : null);
         _history.Add(message);
+        // Mandou a mensagem: o aviso de "digitando" acabou.
+        StoppedTyping();
         var packet = RoomPacket.Chat(SelfId, message);
         var peers = _peers.All().Where(p => message.InDefaultChannel || p.Presence.SupportsChannels).ToList();
         SendToMany(packet, peers);
@@ -841,6 +843,7 @@ public sealed partial class NetworkRoom : IAsyncDisposable
                         if (_peers.Find(ask.Source) is { } source) SendTo(RoomPacket.BlobRequest(SelfId, ask.Id, ask.Missing), source);
                     if (_server is { } link) ServerTick(link, now);
                     if (IsSpace) SpaceTick(now);
+                    ChatControlTick(now);
                     foreach (var id in failed)
                     {
                         Log.Info($"Sala da rede: ninguém mandou o arquivo {id}.");
@@ -994,6 +997,10 @@ public sealed partial class NetworkRoom : IAsyncDisposable
                 OnChannelTable(sender, body, from, now);
                 break;
             // (1.6.0) Cargos e dono: só lacrados com a chave do servidor.
+            // (1.6.0) Digitando, excluir mensagem e enquete: valem em qualquer sala (as enquetes só nos servidores).
+            case RoomPacketType.ChatControl:
+                OnChatControl(sender, body, from, now);
+                break;
             case RoomPacketType.Governance when wasSealed && IsSpace:
                 OnGovernance(sender, body, now);
                 break;
@@ -1070,6 +1077,7 @@ public sealed partial class NetworkRoom : IAsyncDisposable
     {
         Log.Info($"Sala da rede: {peer.Presence.Name} {reason}.");
         _outbox.Forget(peer.Id);
+        if (Typing.Clear(peer.Id)) TypingChanged?.Invoke();
         _downloads.Forget(peer.Id, DateTimeOffset.UtcNow);
         if (peer.Presence.InVoiceChannel(VoiceChannel))
         {
@@ -1103,6 +1111,8 @@ public sealed partial class NetworkRoom : IAsyncDisposable
             };
         }
         if (_history.Add(message) < 0) return;
+        // Quem mandou a mensagem não está mais digitando.
+        if (!message.History && Typing.Clear(message.AuthorId)) TypingChanged?.Invoke();
         // A imagem vem de quem escreveu ou, se ele já saiu (histórico), de quem repassou a mensagem.
         if (message.Image is { } image) MaybeFetch(image.Blob, now, message.AuthorId, sender);
         // (1.5.0) A mensagem de voz é pequena: baixa logo, como a imagem (o WhatsApp também).
