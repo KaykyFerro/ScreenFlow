@@ -473,7 +473,12 @@ public sealed class ChatFeaturesTests : IDisposable
             return GovernanceEntry.Create(Tag, signer ?? a.Signer, GovernanceKind.Sanction, key ?? target.Id.ToString("N"), version ?? good.Version, author ?? a.Id, payload);
         }
 
-        bool Accepted(GovernanceEntry entry) => Owned(owner).Merge([entry], Now) == 1;
+        bool Accepted(GovernanceEntry entry)
+        {
+            var verifier = Owned(owner);
+            BindMembers(verifier, owner, a, b, c, target);
+            return verifier.Merge([entry], Now) == 1;
+        }
 
         Assert.True(Accepted(Rebuild(p => p)));
         // Um byte da prova mexido: alguma assinatura deixa de bater.
@@ -621,7 +626,9 @@ public sealed class ChatFeaturesTests : IDisposable
             Assert.True(proof.Length <= SpaceSanction.MaxProofBytes);
             var entry = KickPolls.BuildEntry(Tag, voters[0].Signer, poll, Now)!;
             Assert.True(entry.Payload.Length <= GovernanceEntry.MaxPayloadBytes);
-            Assert.Equal(1, Owned(owner).Merge([entry], Now));
+            var verifier = Owned(owner);
+            Assert.Equal(governance.Entries.Count, verifier.Merge(governance.Entries, Now));
+            Assert.Equal(1, verifier.Merge([entry], Now));
         }
         finally { foreach (var voter in voters) voter.Dispose(); }
     }
