@@ -27,6 +27,9 @@ public sealed partial class NetworkRoom
     /// <summary>Uma mensagem foi excluída por alguém (autor e id). Chamado fora da thread da interface.</summary>
     public event Action<Guid, ulong>? MessageDeleted;
 
+    /// <summary>As mensagens que esta sala guarda agora (de todos os canais).</summary>
+    public IReadOnlyList<RoomChatMessage> ChatMessages => _history.All();
+
     /// <summary>As enquetes de expulsão deste servidor.</summary>
     public KickPollBook Polls { get; } = new();
 
