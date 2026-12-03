@@ -235,6 +235,7 @@ public sealed partial class RoomServer
             SigningKey = AppServices.Signer.PublicKeyText,
             // (1.6.0) Toda ação administrativa do chat leva assinatura da identidade deste PC.
             ControlSigner = AppServices.Signer,
+            KnownMemberKey = IsSpace ? SigningKeyOf : null,
             // (1.6.0) As enquetes de expulsão do chat: os votos são assinados com a mesma chave dos cargos.
             PollSigner = IsSpace ? AppServices.Signer : null,
             SpaceTag = Space?.Tag,
