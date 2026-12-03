@@ -997,8 +997,8 @@ public sealed partial class NetworkRoom : IAsyncDisposable
                 OnChannelTable(sender, body, from, now);
                 break;
             // (1.6.0) Cargos e dono: só lacrados com a chave do servidor.
-            // (1.6.0) Digitando, excluir mensagem e enquete: valem em qualquer sala (as enquetes só nos servidores).
-            case RoomPacketType.ChatControl:
+            // (1.6.0) Em servidores, comandos do chat precisam vir lacrados com a chave do servidor.
+            case RoomPacketType.ChatControl when !IsSpace || wasSealed:
                 OnChatControl(sender, body, from, now);
                 break;
             case RoomPacketType.Governance when wasSealed && IsSpace:
