@@ -169,6 +169,7 @@ public partial class MainWindow : Window
     public void Navigate(UserControl page)
     {
         if (Host.Content == page) return;
+        HidePlayers();
         Host.Content = page;
         var (nav, title) = page switch
         {
@@ -624,7 +625,7 @@ public partial class MainWindow : Window
     private void Window_StateChanged(object? sender, EventArgs e)
     {
         // Maximizada, a janela sem moldura passa um pouco das bordas da tela: compensa com margem.
-        Root.Margin = WindowState == WindowState.Maximized ? SystemParameters.WindowResizeBorderThickness : new Thickness(0);
+        Root.Margin = WindowState == WindowState.Maximized && !_playerFullscreen ? SystemParameters.WindowResizeBorderThickness : new Thickness(0);
         MaximizeButton.Content = WindowState == WindowState.Maximized ? "" : "";
         MaximizeButton.ToolTip = WindowState == WindowState.Maximized ? "Restaurar" : "Maximizar";
         // Minimizada (botão, barra de tarefas ou Win+↓) fica na barra de tarefas: só fechar vai para a bandeja (1.5.0).
