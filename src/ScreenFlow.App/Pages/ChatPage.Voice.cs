@@ -104,6 +104,8 @@ public partial class ChatPage
         var recent = recorder.RecentLevels(capacity * LiveFramesPerBar + LiveFramesPerBar, out var frames);
         var now = Environment.TickCount64;
         var paused = recorder.Paused;
+        // (1.6.0) "Fulano está gravando áudio…" (o aviso só sai de poucos em poucos segundos).
+        if (!paused) NotifyRecording(true);
         if (frames != _voiceFrames || paused)
         {
             _voiceFrames = frames;
@@ -175,7 +177,7 @@ public partial class ChatPage
         {
             problem = DirectMode
                 ? AppServices.Direct.SendVoice(note)
-                : AppServices.Room.SendVoice(note) ? null : AppServices.Room.Error ?? "A mensagem de voz não foi enviada.";
+                : AppServices.Room.SendVoice(note, _reply) ? null : AppServices.Room.Error ?? "A mensagem de voz não foi enviada.";
         }
         catch (Exception exception)
         {
@@ -191,6 +193,7 @@ public partial class ChatPage
         }
         Voices.ClosePreview();
         _voiceDraft = null;
+        ClearReply();
         HideVoiceBar();
         _stickToBottom = true;
     }
@@ -226,6 +229,7 @@ public partial class ChatPage
     {
         VoiceBar.Visibility = Visibility.Visible;
         ComposerRow.Visibility = Visibility.Collapsed;
+        if (!recording) NotifyRecording(false);
         VoiceRecordingButtons.Visibility = recording ? Visibility.Visible : Visibility.Collapsed;
         VoiceLivePanel.Visibility = recording ? Visibility.Visible : Visibility.Collapsed;
         VoicePreview.Visibility = recording ? Visibility.Collapsed : Visibility.Visible;
@@ -237,6 +241,7 @@ public partial class ChatPage
 
     private void HideVoiceBar()
     {
+        NotifyRecording(false);
         VoiceBar.Visibility = Visibility.Collapsed;
         ComposerRow.Visibility = Visibility.Visible;
         VoicePreview.Content = null;

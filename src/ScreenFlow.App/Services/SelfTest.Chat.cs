@@ -1,0 +1,124 @@
+using System.Net;
+using ScreenFlow.Core.Room;
+using ScreenFlow.Infrastructure.Room;
+
+namespace ScreenFlow.App.Services;
+
+public static partial class SelfTest
+{
+    private const int ChatHubBase = 47930; // 47930 a 47934
+
+    /// <summary>
+    /// (1.6.0) O chat entre cinco PCs de mentira do mesmo servidor, no 127.0.0.1: resposta (o campo chega), "está
+    /// digitando" e "está gravando", excluir (a própria; a de outra pessoa só com a permissão), e a enquete de expulsão
+    /// (3 votos assinados passam; o alvo some em todos os PCs; o dono não sai por enquete).
+    /// </summary>
+    private static async Task<bool> ChatTestAsync(Action<string> line)
+    {
+        line("Chat do servidor: cinco PCs de mentira (dono, A, B, C e o alvo da enquete) no 127.0.0.1.");
+        var secret = SpaceKeys.FromNetwork("rede-chat-autoteste", "senha do autoteste");
+        var tag = RoomKeys.Tag(secret);
+        var names = new[] { "Dono", "A", "B", "C", "Alvo" };
+        var ids = names.Select(_ => Guid.NewGuid()).ToArray();
+        var signers = names.Select(_ => SpaceSigner.Create()).ToArray();
+        var governances = names.Select(_ => new SpaceGovernance(tag) { PollProofValidator = KickPolls.CreateValidator(tag.ToArray()) }).ToArray();
+        var hubs = names.Select((_, i) => new RoomHub(ChatHubBase + i)).ToArray();
+        var rooms = new NetworkRoom[names.Length];
+        try
+        {
+            for (var i = 0; i < names.Length; i++)
+            {
+                rooms[i] = new NetworkRoom(ids[i], hubs[i].Port, new RoomLocalState("Autoteste " + names[i]), hubs[i])
+                {
+                    BroadcastTargets = () => [],
+                    OutputEnabled = false,
+                    SpaceChannels = new SpaceChannelTable(),
+                    Governance = governances[i],
+                    SigningKey = signers[i].PublicKeyText,
+                    PollSigner = signers[i],
+                };
+                rooms[i].UseSpaceKey(secret);
+            }
+            foreach (var hub in hubs) hub.Start();
+            foreach (var room in rooms) room.Start();
+            if (rooms.Any(r => !r.IsRunning))
+            {
+                line($"FALHOU: uma sala do chat não abriu ({rooms.Select(r => r.Error).FirstOrDefault(e => e is not null)}).");
+                return false;
+            }
+            for (var i = 0; i < rooms.Length; i++)
+                for (var j = 0; j < rooms.Length; j++)
+                    if (i != j) rooms[i].AddManualPeer(IPAddress.Loopback, ChatHubBase + j);
+            var met = await WaitAsync(() => rooms.All(r => r.Peers.Count == rooms.Length - 1), 12);
+            if (!met)
+            {
+                line("FALHOU: os cinco PCs não se acharam em 12 segundos.");
+                return false;
+            }
+
+            // O dono assina a certidão e todo mundo a recebe.
+            var owner = governances[0].Claim(signers[0], ids[0], DateTimeOffset.UtcNow, out var problem);
+            rooms[0].PublishCharters();
+            var ownerOk = owner is not null && await WaitAsync(() => governances.All(g => g.State.IsOwner(ids[0])), 8);
+            if (!ownerOk)
+            {
+                line($"FALHOU: a certidão do dono não chegou em todos ({problem}).");
+                return false;
+            }
+
+            // Resposta: o campo chega com a mensagem.
+            var original = rooms[1].SendChat("Quem vem jogar hoje?");
+            await WaitAsync(() => rooms[2].ChatMessages.Any(m => m.MessageId == original?.MessageId), 6);
+            var reply = rooms[2].SendChat("Eu vou!", reply: original is null ? null : ChatReplies.For(original));
+            var replyOk = reply is not null && await WaitAsync(() => rooms[1].ChatMessages.Any(m => m.MessageId == reply.MessageId && m.Reply?.MessageId == original!.MessageId && m.Reply.AuthorId == ids[1]), 6);
+            if (!replyOk) line("FALHOU: a mensagem de resposta não chegou com a citação.");
+
+            // Digitando e gravando áudio.
+            rooms[3].SetActivity(ChatActivity.Typing, null);
+            var typingOk = await WaitAsync(() => rooms[1].Typing.Active(null, DateTimeOffset.UtcNow).Any(a => a.Id == ids[3] && a.Activity == ChatActivity.Typing), 6);
+            rooms[3].SetActivity(ChatActivity.Recording, null);
+            var recordingOk = await WaitAsync(() => rooms[1].Typing.Active(null, DateTimeOffset.UtcNow).Any(a => a.Id == ids[3] && a.Activity == ChatActivity.Recording), 6);
+            rooms[3].SetActivity(ChatActivity.None, null);
+            var stoppedOk = await WaitAsync(() => rooms[1].Typing.Active(null, DateTimeOffset.UtcNow).All(a => a.Id != ids[3]), 6);
+            if (!typingOk || !recordingOk || !stoppedOk) line($"FALHOU: o aviso de digitando/gravando não andou (digitando {typingOk}, gravando {recordingOk}, parou {stoppedOk}).");
+
+            // Excluir: B não pode apagar a mensagem de A (sem permissão); A pode apagar a própria.
+            var forbidden = rooms[2].DeleteMessage(ids[1], original!.MessageId) is not null && rooms[1].ChatMessages.Any(m => m.MessageId == original.MessageId);
+            var deletedEvent = 0;
+            rooms[2].MessageDeleted += (_, _) => Interlocked.Increment(ref deletedEvent);
+            var own = rooms[1].DeleteMessage(ids[1], original.MessageId);
+            var deletedOk = own is null && await WaitAsync(() => rooms.All(r => !r.ChatMessages.Any(m => m.MessageId == original.MessageId)) && Volatile.Read(ref deletedEvent) > 0, 6);
+            if (!forbidden || !deletedOk) line($"FALHOU: excluir mensagem (sem permissão bloqueado: {forbidden}; a própria sumiu de todos: {deletedOk}).");
+
+            // Enquete: A abre contra o alvo; A, B e C votam; o alvo sai em todos os PCs. O dono não sai por enquete.
+            var ownerPoll = rooms[1].StartKickPoll(ids[0]);
+            var ownerSafe = ownerPoll is not null;
+            var started = rooms[1].StartKickPoll(ids[4]);
+            var pollOpened = started is null && await WaitAsync(() => rooms.All(r => r.Polls.Open(DateTimeOffset.UtcNow).Any(p => p.Target == ids[4])), 6);
+            if (!pollOpened) line($"FALHOU: a enquete não abriu em todos os PCs ({started}).");
+            var poll = rooms[2].Polls.Open(DateTimeOffset.UtcNow).FirstOrDefault(p => p.Target == ids[4]);
+            var votes = poll is not null && rooms[2].VotePoll(poll.Id, true) is null && rooms[3].VotePoll(poll.Id, true) is null;
+            var kicked = votes && await WaitAsync(() => governances.All(g => g.State.IsExcluded(ids[4], DateTimeOffset.UtcNow)), 8);
+            var protectedOwner = governances.All(g => !g.State.IsExcluded(ids[0], DateTimeOffset.UtcNow));
+            if (!kicked) line($"FALHOU: com 3 votos o alvo não saiu (votos {poll?.Yes ?? 0} de {poll?.Required ?? 0}).");
+
+            var ok = ownerOk && replyOk && typingOk && recordingOk && stoppedOk && forbidden && deletedOk && ownerSafe && pollOpened && kicked && protectedOwner;
+            line(ok
+                ? "PASSOU: a resposta chegou com a citação, digitando e gravando apareceram e sumiram, só quem pode excluiu, a enquete com 3 votos assinados tirou o alvo de todos os PCs e o dono ficou protegido."
+                : "FALHOU: o chat do servidor não funcionou como deveria.");
+            return ok;
+        }
+        catch (Exception exception)
+        {
+            Core.Diagnostics.Log.Error("Autoteste do chat falhou", exception);
+            line($"FALHOU com erro no chat: {exception.GetType().Name}: {exception.Message}");
+            return false;
+        }
+        finally
+        {
+            foreach (var room in rooms) if (room is not null) await room.DisposeAsync();
+            foreach (var hub in hubs) hub.Dispose();
+            foreach (var signer in signers) signer.Dispose();
+        }
+    }
+}

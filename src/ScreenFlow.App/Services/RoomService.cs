@@ -171,6 +171,9 @@ public sealed class RoomService
 
     public RoomServer? FindServer(Guid id) => _spaces.FirstOrDefault(s => s.Space!.Id == id);
 
+    /// <summary>(1.6.0) O servidor que usa a chave deste convite (o botão "Entrar no servidor" do chat abre o que já existe).</summary>
+    public RoomServer? FindServerByInvite(SpaceInvite invite) => _spaces.FirstOrDefault(s => s.Space?.Tag == SpaceKeys.TagText(invite.Secret));
+
     /// <summary>
     /// Adiciona o servidor de uma rede do Radmin: quem digitar o mesmo nome e a mesma senha da rede cai no mesmo
     /// servidor. A chave sai do nome e da senha (fora da thread da interface, demora um pouco). Devolve o servidor ou o motivo.
@@ -456,10 +459,10 @@ public sealed class RoomService
 
     public string? RenameChannel(RoomChannel channel, string newName) => _active.RenameChannel(channel, newName);
 
-    public bool Send(string text, PreparedImage? image = null, ChatFile? file = null) => _active.Send(text, image, file);
+    public bool Send(string text, PreparedImage? image = null, ChatFile? file = null, ChatReply? reply = null) => _active.Send(text, image, file, reply);
 
     /// <summary>(1.5.0) Manda uma mensagem de voz no canal de texto aberto do servidor aberto.</summary>
-    public bool SendVoice(RecordedVoiceNote note) => _active.SendVoice(note);
+    public bool SendVoice(RecordedVoiceNote note, ChatReply? reply = null) => _active.SendVoice(note, reply);
 
     /// <summary>(1.5.0) Pede o arquivo de uma mensagem de voz pelo servidor da mensagem (null: a sala da rede).</summary>
     internal bool FetchVoice(ChatVoice voice, Guid author, Guid? serverId) => (serverId is { } id ? FindServer(id) ?? Open : Open).FetchVoice(voice, author);
