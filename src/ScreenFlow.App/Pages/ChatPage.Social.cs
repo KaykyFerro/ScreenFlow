@@ -194,6 +194,13 @@ public partial class ChatPage
 
     // ───────────────────────── Convite ─────────────────────────
 
+    /// <summary>(1.6.3) Abre o player embutido do link (só carrega agora, depois do clique).</summary>
+    private void WatchEmbed_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not ChatRow { Embed: { } embed }) return;
+        EmbedPlayerWindow.Show(Window.GetWindow(this), embed);
+    }
+
     private void JoinInvite_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not ChatRow { Invite: { } found }) return;
