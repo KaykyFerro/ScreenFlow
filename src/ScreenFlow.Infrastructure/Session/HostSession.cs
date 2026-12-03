@@ -599,10 +599,10 @@ public sealed partial class HostSession : IAsyncDisposable
             var salt = RandomNumberGenerator.GetBytes(4);
             var name = isServer ? $"Servidor {serverName}"
                 : string.IsNullOrWhiteSpace(hello.ViewerName) ? ip : hello.ViewerName.Trim()[..Math.Min(40, hello.ViewerName.Trim().Length)];
-                Member = verifiedMember,
-                MemberKey = verifiedMemberKey,
             viewer = new RemoteViewer(Guid.NewGuid(), name, client, stream, new IPEndPoint(remote.Address, hello.UdpPort), key, salt, hello, ip)
             {
+                Member = verifiedMember,
+                MemberKey = verifiedMemberKey,
                 IsServer = isServer,
                 Sender = serverSender,
             };
@@ -659,9 +659,9 @@ public sealed partial class HostSession : IAsyncDisposable
         }
         finally
         {
-                RemoteInput?.Revoke(viewer.Id);
             if (viewer is not null && _viewers.TryRemove(viewer.Id, out _))
             {
+                RemoteInput?.Revoke(viewer.Id);
                 viewer.Dispose();
                 ViewersChanged?.Invoke();
                 if (viewer.State == ViewerState.Streaming && !isServer) StatusChanged?.Invoke($"{viewer.Name} saiu.");
@@ -701,13 +701,13 @@ public sealed partial class HostSession : IAsyncDisposable
                     BandwidthMeasured?.Invoke(viewer.Name, result.ReceivedMbps);
                     break;
                 case QualityRequestMessage or MediaCommandMessage or AudioAppsRequestMessage:
+                    HandleRemoteRequest(viewer, message);
+                    break;
                 case ControlInputMessage input when viewer.RemoteInput && !viewer.IsServer:
                     HandleControlInput(viewer, input);
-                    HandleRemoteRequest(viewer, message);
+                    break;
                 case ControlRequestMessage ask when viewer.RemoteInput && !viewer.IsServer && viewer.State == ViewerState.Streaming:
                     if (RemoteInput?.MayRequest(viewer.Member) == true && viewer.Limiter.TryTake(Environment.TickCount64)) ControlRequested?.Invoke(viewer.Id, viewer.Name, ask.WantsGamepad);
-                    break;
-                    break;
                     break;
                 case AudienceMessage audience when viewer.IsServer:
                     OnServerAudience(viewer, audience);
@@ -720,11 +720,8 @@ public sealed partial class HostSession : IAsyncDisposable
                     return;
             }
         }
-    /// <summary>
-    /// (1.6.0, segurança) Os cargos do servidor mudaram: confere de novo quem está assistindo a uma transmissão só para
-    /// membros e tira quem foi expulso, banido ou perdeu a permissão de assistir (sem isso, a pessoa continuava vendo até
-    /// sair sozinha). Devolve quantas pessoas saíram. Pode ser chamado de qualquer thread.
-    /// </summary>
+    }
+
     public int RecheckMembers()
     {
         if (_options.MemberGate is not { } gate) return 0;
@@ -743,8 +740,6 @@ public sealed partial class HostSession : IAsyncDisposable
         }
         return removed;
     }
-    }
-
 
     public void Kick(Guid id)
     {
@@ -1351,9 +1346,9 @@ public sealed partial class HostSession : IAsyncDisposable
         var farewell = Farewell;
         foreach (var viewer in _viewers.Values)
         {
-        RemoteInput?.RevokeAll();
             try { await viewer.SendAsync(farewell, CancellationToken.None).WaitAsync(TimeSpan.FromMilliseconds(300)); } catch { }
         }
+        RemoteInput?.RevokeAll();
         _cancellation.Cancel();
         _wake.Set();
         _cameraWake.Set();
@@ -1391,10 +1386,10 @@ public sealed partial class HostSession : IAsyncDisposable
             Address = address;
             Cipher = new PacketCipher(key, salt);
             _hello = hello;
-            RemoteInput = hello.Supports(StreamModes.FeatureRemoteInput);
-            _input = new InputSealer(key);
             SpreadFec = hello.Supports(StreamModes.FeatureSpreadFec);
             Remote = hello.Supports(StreamModes.FeatureRemoteControl);
+            RemoteInput = hello.Supports(StreamModes.FeatureRemoteInput);
+            _input = new InputSealer(key);
             SupportsMediaSeek = Remote && hello.Supports(StreamModes.FeatureMediaSeek);
         }
 
@@ -1417,13 +1412,13 @@ public sealed partial class HostSession : IAsyncDisposable
         private volatile HelloMessage _hello;
 
         /// <summary>É o servidor ScreenFlow (1.4.1).</summary>
+        public bool IsServer { get; init; }
+
         /// <summary>(1.6.0) Quem é a pessoa no servidor, quando a transmissão é só para membros (assinatura já conferida).</summary>
         public Guid? Member { get; init; }
-        public bool IsServer { get; init; }
+
         /// <summary>(1.6.0) A chave de assinatura com que a pessoa provou quem é (para conferir de novo quando os cargos mudam).</summary>
         public byte[]? MemberKey { get; init; }
-
-
 
         /// <summary>O socket do servidor (null: o socket de mídia da transmissão).</summary>
         public MediaSender? Sender { get; init; }
@@ -1439,9 +1434,11 @@ public sealed partial class HostSession : IAsyncDisposable
         public bool Remote { get; }
 
         /// <summary>Entende a minutagem da 1.4.0: recebe a resposta de cada comando de mídia.</summary>
+        public bool SupportsMediaSeek { get; }
+
         /// <summary>Entende o controle remoto do PC (1.6.0).</summary>
         public bool RemoteInput { get; }
-        public bool SupportsMediaSeek { get; }
+
         private readonly InputSealer _input;
 
         public bool TryOpenInput(ControlInputMessage message, out List<RemoteInputEvent> events)
@@ -1452,8 +1449,6 @@ public sealed partial class HostSession : IAsyncDisposable
             catch (FormatException) { return false; }
             return message.Sequence > 0 && _input.TryOpen((ulong)message.Sequence, sealedData, out var plain) && RemoteInputCodec.TryRead(plain, out events);
         }
-
-
 
         public RequestLimiter Limiter { get; } = new();
         public RequestDeduper Requests { get; } = new();
@@ -1475,9 +1470,9 @@ public sealed partial class HostSession : IAsyncDisposable
         }
 
         public void Dispose()
-            _input.Dispose();
         {
             Kicked.Cancel();
+            _input.Dispose();
             Cipher.Dispose();
             Client.Dispose();
         }
