@@ -33,6 +33,9 @@ public sealed partial class NetworkRoom
     /// <summary>As enquetes de expulsão deste servidor.</summary>
     public KickPollBook Polls { get; } = new();
 
+    /// <summary>Identidade que assina as exclusões e os avisos de controle deste PC.</summary>
+    public SpaceSigner? ControlSigner { get; set; }
+
     /// <summary>A chave com que este PC assina os votos das enquetes (a mesma dos cargos). Null: não vota.</summary>
     public SpaceSigner? PollSigner { get; set; }
 
@@ -66,9 +69,15 @@ public sealed partial class NetworkRoom
     public string? DeleteMessage(Guid author, ulong messageId)
     {
         if (!CanDelete(SelfId, author)) return "Você não pode excluir esta mensagem.";
-        RemoveMessage(author, messageId);
+        if (ControlSigner is not { } signer) return "A identidade de assinatura ainda não está disponível.";
+        if (Governance is { } governance && (governance.State.KeyOf(SelfId) is not { } known || !known.AsSpan().SequenceEqual(signer.PublicKey)))
+            return "A chave deste PC não está cadastrada nos cargos do servidor.";
+        var pending = _outbox.IsPending(author, messageId);
+        var removed = RemoveMessage(author, messageId);
+        if (!removed && !pending) return "Esta mensagem já não está no histórico.";
         _outbox.Cancel(author, messageId);
-        var packet = RoomPacket.ChatControl(SelfId, new DeleteNotice(author, messageId));
+        var signature = signer.Sign(ChatControlSigning.DeleteStatement(SelfId, author, messageId));
+        var packet = RoomPacket.ChatControl(SelfId, new DeleteNotice(author, messageId, signature));
         SendToMany(packet, _peers.All().ToList());
         // O pacote pode se perder (UDP): repete mais algumas vezes.
         _repeats.Enqueue((packet, DeleteRepeats - 1, DateTimeOffset.UtcNow + DeleteRepeatInterval));
@@ -113,11 +122,14 @@ public sealed partial class NetworkRoom
         if (!KickPolls.CanStart(state, SelfId, target)) return "Você não pode abrir uma enquete contra esta pessoa.";
         var eligible = PollEligible(target);
         if (eligible < KickPolls.MinEligible) return $"Precisa de pelo menos {KickPolls.MinEligible} pessoas que possam votar (sem contar quem seria expulso).";
+        if (state.KeyOf(SelfId) is not { } registered || !registered.AsSpan().SequenceEqual(signer.PublicKey))
+            return "Sua chave ainda não está cadastrada nos cargos do servidor.";
         var id = Guid.NewGuid();
         var started = now.ToUnixTimeMilliseconds();
+        var signature = signer.Sign(KickPolls.StartData(governance.Tag, id, target, started, eligible, SelfId));
         if (Polls.Start(state, SelfId, id, target, started, eligible, now) is not { } poll)
             return "Já existe uma enquete contra esta pessoa, ou você abriu outra há pouco (espere uns minutos).";
-        SendToMany(RoomPacket.ChatControl(SelfId, new PollStartNotice(id, target, started, eligible)), _peers.All().ToList());
+        SendToMany(RoomPacket.ChatControl(SelfId, new PollStartNotice(id, target, started, eligible, signature)), _peers.All().ToList());
         CastVote(poll, yes: true);
         return null;
     }
@@ -169,12 +181,17 @@ public sealed partial class NetworkRoom
                 if (Typing.Update(sender, peer.Presence.Name, typing.Activity, typing.Channel, now)) TypingChanged?.Invoke();
                 break;
             case DeleteNotice delete:
+                if (SpaceSigner.DecodePublicKey(peer.Presence.SigningKey) is not { } publicKey) return;
+                if (Governance is { } deleteGovernance
+                    && (deleteGovernance.State.KeyOf(sender) is not { } registered || !registered.AsSpan().SequenceEqual(publicKey))) return;
+                if (!SpaceSigner.Verify(publicKey, ChatControlSigning.DeleteStatement(sender, delete.Author, delete.MessageId), delete.Signature)) return;
                 if (!CanDelete(sender, delete.Author)) return;
                 RemoveMessage(delete.Author, delete.MessageId);
                 _outbox.Cancel(delete.Author, delete.MessageId);
                 MessageDeleted?.Invoke(delete.Author, delete.MessageId);
                 break;
             case PollStartNotice start when Governance is { } governance:
+                if (!KickPolls.VerifyStart(governance.Tag, governance.State, sender, start)) return;
                 Polls.Start(governance.State, sender, start.PollId, start.Target, start.Started, start.Eligible, now);
                 break;
             case PollVoteNotice vote when Governance is { } governance:
