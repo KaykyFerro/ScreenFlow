@@ -471,13 +471,23 @@ public sealed class ViewerSession : IAsyncDisposable
     /// Manda entrada (mouse, teclado, controle) para o host. Sem liberação do host não manda nada (e o host também não
     /// executaria). Os eventos vão selados com a chave da sessão.
     /// </summary>
-    public Task<bool> SendControlInputAsync(IReadOnlyList<RemoteInputEvent> events)
+    public async Task<bool> SendControlInputAsync(IReadOnlyList<RemoteInputEvent> events)
     {
-        if (ControlScope == RemoteControlScope.None || _inputSealer is not { } sealer || _connection is not { } connection || events.Count == 0) return Task.FromResult(false);
+        if (ControlScope == RemoteControlScope.None || _inputSealer is not { } sealer || _connection is not { } connection || events.Count == 0) return false;
         var plain = RemoteInputCodec.Write(events.Count > RemoteInputCodec.MaxEventsPerPacket ? [.. events.Take(RemoteInputCodec.MaxEventsPerPacket)] : events);
-        var (sequence, data) = sealer.Seal(plain);
-        return connection.TrySendAsync(new ControlInputMessage((long)sequence, Convert.ToBase64String(data)));
+        // (1.6.3) Selar e mandar juntos, um pacote por vez: o host só aceita número maior que o último. Dois envios ao mesmo
+        // tempo (o "soltar tudo" ao parar e o laço de envio) podiam sair fora de ordem, e o host descartava o mais velho:
+        // se fosse o "soltar tudo", uma tecla ficava presa no PC dele.
+        await _inputSend.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var (sequence, data) = sealer.Seal(plain);
+            return await connection.TrySendAsync(new ControlInputMessage((long)sequence, Convert.ToBase64String(data))).ConfigureAwait(false);
+        }
+        finally { _inputSend.Release(); }
     }
+
+    private readonly SemaphoreSlim _inputSend = new(1, 1);
 
     public async ValueTask DisposeAsync()
     {

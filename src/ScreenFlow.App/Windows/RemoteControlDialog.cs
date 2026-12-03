@@ -14,6 +14,9 @@ namespace ScreenFlow.App.Windows;
 /// </summary>
 public static class RemoteControlDialog
 {
+    /// <summary>A janela está aberta (aí um pedido novo já aparece nela, sem aviso por cima).</summary>
+    public static bool IsOpen { get; private set; }
+
     public static void Show(Window? owner)
     {
         var app = Application.Current;
@@ -36,7 +39,8 @@ public static class RemoteControlDialog
                 });
                 return;
             }
-            foreach (var viewer in viewers)
+            // Quem pediu aparece primeiro.
+            foreach (var viewer in viewers.OrderByDescending(v => service.Requests.ContainsKey(v.Id)))
             {
                 var id = viewer.Id;
                 var current = service.ScopeOf(id);
@@ -92,10 +96,10 @@ public static class RemoteControlDialog
         cutAll.Click += (_, _) => service.RevokeAll();
         panel.Children.Add(cutAll);
 
-        window = Dialog.Create(Dialog.Usable(owner), "", "IconTilePink", "Controle remoto do seu PC",
+        window = Dialog.Create(Dialog.Usable(owner), "\uE7FC", "IconTilePink", "Controle remoto do seu PC",
             "Quem você liberar pode mexer no seu PC como se estivesse na frente dele. Ninguém liga isso sozinho e você corta quando quiser. "
             + "Tecla de pânico (corta todo mundo, até com jogo em tela cheia): Ctrl+Alt+F12.",
-            panel, "Fechar", "Fechar", null, out var ok);
+            panel, "Fechar", string.Empty, null, out var ok);
         window.Width = 560;
         ok.Click += (_, _) => window.DialogResult = true;
         void OnChanged() => Refresh();
@@ -104,8 +108,9 @@ public static class RemoteControlDialog
         void OnPanic() => status.Text = "Tecla de pânico: todo o controle foi cortado.";
         status.Text = service.Active && !service.PanicRegistered ? "Atenção: outro programa já usa Ctrl+Alt+F12, então a tecla de pânico não está ativa. Use o botão acima." : string.Empty;
         Refresh();
+        IsOpen = true;
         try { window.ShowDialog(); }
-        finally { service.Changed -= OnChanged; service.PanicPressed -= OnPanic; }
+        finally { IsOpen = false; service.Changed -= OnChanged; service.PanicPressed -= OnPanic; }
     }
 
     private static string Describe(RemoteControlScope scope)
@@ -121,7 +126,7 @@ public static class RemoteControlDialog
         var outcome = service.Grant(id, scope);
         status.Text = outcome switch
         {
-            GrantOutcome.NotAllowed => "Você não tem a permissão de liberar controle remoto neste servidor.",
+            GrantOutcome.NotAllowed => "Essa pessoa não tem a permissão \"Pedir controle remoto\" nos cargos deste servidor. Mude o cargo dela para liberar.",
             GrantOutcome.GrantedWithoutGamepad => "Mouse e teclado liberados, mas o controle virtual não está funcionando (o driver não respondeu). Reinicie o PC se acabou de instalar.",
             GrantOutcome.Granted => "Liberado. Você pode cortar a qualquer momento.",
             _ => "Essa pessoa não está mais assistindo, ou usa uma versão sem controle remoto.",
