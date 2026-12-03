@@ -434,6 +434,8 @@
                         <StackPanel>
                             <DockPanel>
                                 <TextBlock x:Name="ViewerCount" DockPanel.Dock="Right" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                                <Button x:Name="RemoteControlButton" DockPanel.Dock="Right" Content="Controle remoto" MinHeight="32" Padding="12,0" Margin="0,0,12,0" FontSize="12.5"
+                                        ToolTip="Deixe alguém controlar o seu PC (mouse, teclado e controle de jogo). Só você liga e corta." Click="RemoteControl_Click"/>
                                 <TextBlock Style="{StaticResource Heading}" Text="Quem está assistindo"/>
                             </DockPanel>
                             <!-- (1.4.1) Como está a transmissão pelo servidor -->
