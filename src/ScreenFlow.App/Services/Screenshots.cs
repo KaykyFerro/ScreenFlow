@@ -278,7 +278,7 @@ public static class Screenshots
         PlayerWindow OpenPlayer(StreamMode mode, ConnectionState state, bool camera)
         {
             var session = new ViewerSession(new ViewerOptions("26.47.19.113", AppInfo.DefaultControlPort, "Capturas", null, 0.8f, [], 2560, 1440, 165, AudioOutput: false));
-            var player = new PlayerWindow(session, "26.47.19.113", mode)
+            var player = new PlayerWindow(new PlayerView(session, "26.47.19.113", mode))
             {
                 Width = 1280,
                 Height = 720,
@@ -290,7 +290,7 @@ public static class Screenshots
             };
             AllowAnySize(player);
             player.Show();
-            Resize(player, new Size(1280, 720));
+            player.View.ShowDemo(mode, state, camera);
             player.ShowDemo(mode, state, camera);
             return player;
         }
@@ -306,22 +306,57 @@ public static class Screenshots
             await Shot(name, () =>
             {
                 player = OpenPlayer(mode, state, camera);
-                return Task.Delay(700);
+            if (player is not null) await player.View.ShutdownAsync();
             }, () => WindowRoot(player!));
+        FrameworkElement? liveStage = null;
+        // (1.6.0) Modo janela única: o player dentro da janela do ScreenFlow, ao lado do menu.
+        PlayerView? embedded = null;
+        await Shot("40-janela-unica.png", () =>
+        {
+            var session = new ViewerSession(new ViewerOptions("26.47.19.113", AppInfo.DefaultControlPort, "Capturas", null, 0.8f, [], 2560, 1440, 165, AudioOutput: false));
+            embedded = new PlayerView(session, "26.47.19.113", StreamMode.Screen);
+            window.Navigate(window.WatchPage);
+            window.AddPlayer(embedded);
+            embedded.ShowDemo(StreamMode.Screen, ConnectionState.Connected, withCamera: true);
+            return Task.Delay(700);
+        });
+        if (embedded is not null) await embedded.ShutdownAsync();
+
+        // (1.6.0) O aviso "AO VIVO" com a foto de quem assiste (só o desenho; a janela de verdade é excluída da captura do Windows).
+        await Shot("41-ao-vivo-fotos.png", () =>
+        {
+            var overlay = new LiveOverlayWindow();
+            overlay.SetViewers(
+            [
+                new LiveViewer("Ana Lu", AppServices.Room.PhotoFor(AppServices.Blobs.Put(DemoData.ProfilePhoto(20, 20, 300))), Guid.Parse("00000000-0000-0000-0000-000000000001")),
+                new LiveViewer("Bruno", AppServices.Room.PhotoFor(AppServices.Blobs.Put(DemoData.ProfilePhoto(380, 140, 320))), Guid.Parse("00000000-0000-0000-0000-000000000002")),
+                new LiveViewer("Mari", null, Guid.Parse("00000000-0000-0000-0000-000000000003")),
+            ]);
+            var content = (FrameworkElement)overlay.Content;
+            overlay.Content = null;
+            var stage = new Border { Background = new ImageBrush(DemoData.ScreenFrame()) { Stretch = Stretch.UniformToFill }, Width = 520, Height = 220, Child = content };
+            content.HorizontalAlignment = HorizontalAlignment.Right;
+            content.VerticalAlignment = VerticalAlignment.Top;
+            stage.Measure(new Size(520, 220));
+            stage.Arrange(new Rect(0, 0, 520, 220));
+            liveStage = stage;
+            return Task.CompletedTask;
+        }, () => liveStage!);
+
             if (player is not null) await player.ShutdownAsync();
         }
 
         // Controles de quem assiste (1.2.0): as janelinhas de qualidade e de apps do som, abertas pelo player.
         PlayerWindow? remote = null;
-        await Shot("23-player-trocar-qualidade.png", () =>
-        {
+            remote.View.ShowQualityDemo();
+        }, () => (FrameworkElement)remote!.View.RemoteQualityPopup.Child);
             remote = OpenPlayer(StreamMode.Screen, ConnectionState.Connected, true);
-            remote.ShowQualityDemo();
+            remote.View.RemoteQualityPopup.IsOpen = false;
             return Task.Delay(700);
-        }, () => (FrameworkElement)remote!.RemoteQualityPopup.Child);
-        if (remote is not null)
-        {
-            remote.RemoteQualityPopup.IsOpen = false;
+                remote.View.ShowAppsDemo();
+            }, () => (FrameworkElement)remote.View.RemoteAppsPopup.Child);
+            remote.View.RemoteAppsPopup.IsOpen = false;
+            await remote.View.ShutdownAsync();
             await Shot("24-player-tirar-som-de-apps.png", () =>
             {
                 remote.ShowAppsDemo();
