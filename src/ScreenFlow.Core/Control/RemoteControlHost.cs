@@ -19,7 +19,13 @@ public sealed record ControlGrantInfo(Guid ViewerId, string Name, RemoteControlS
 /// só <see cref="Grant"/>, chamado pelo host, liga. <see cref="Revoke"/> e <see cref="RevokeAll"/> (tecla de pânico) cortam na
 /// hora e soltam tudo que estava pressionado.
 /// </summary>
-public sealed class RemoteControlHost(IInputInjector injector, IVirtualPadFactory pads, IRemoteControlAuthority? authority = null) : IDisposable
+/// <remarks>
+/// (Segurança) <paramref name="area"/> diz onde o mouse pode andar (a área transmitida, <see cref="RemoteInputArea"/>): o
+/// movimento é levado para lá e preso dentro dela; quando ela não existe (janela minimizada, câmera, festa), o movimento
+/// é descartado. Sem <paramref name="area"/> (só nos testes), a posição passa como veio.
+/// </remarks>
+public sealed class RemoteControlHost(IInputInjector injector, IVirtualPadFactory pads, IRemoteControlAuthority? authority = null,
+    Func<RemoteInputArea?>? area = null) : IDisposable
 {
     private readonly object _gate = new();
     private readonly Dictionary<Guid, Entry> _entries = [];
@@ -110,9 +116,18 @@ public sealed class RemoteControlHost(IInputInjector injector, IVirtualPadFactor
         Changed?.Invoke();
     }
 
-    /// <summary>Entrada de uma pessoa (já aberta e conferida pelo canal de controle). Sem liberação, não faz nada.</summary>
-    public int Apply(Guid viewerId, IReadOnlyList<RemoteInputEvent> events, long nowMs)
+    /// <summary>
+    /// Entrada de uma pessoa (já aberta e conferida pelo canal de controle). Sem liberação, não faz nada.
+    /// <paramref name="member"/>: quem é a pessoa no servidor (transmissões só para membros). (Segurança) A permissão do
+    /// cargo é conferida de novo a cada pacote: quem perde "Pedir controle remoto" (ou é expulso) perde o controle na hora.
+    /// </summary>
+    public int Apply(Guid viewerId, IReadOnlyList<RemoteInputEvent> events, long nowMs, Guid? member = null)
     {
+        if (!_authority.MayRequestRemoteControl(member))
+        {
+            Revoke(viewerId);
+            return 0;
+        }
         lock (_gate)
         {
             if (!_entries.TryGetValue(viewerId, out var entry)) return 0;
@@ -132,6 +147,16 @@ public sealed class RemoteControlHost(IInputInjector injector, IVirtualPadFactor
         try
         {
             if (e.Kind == RemoteInputKind.Gamepad) entry.Pad?.Submit(e.Pad);
+            else if (e.Kind == RemoteInputKind.MouseMove && area is not null)
+            {
+                // Fora da área transmitida o mouse não anda: sem área agora, o movimento é descartado.
+                if (area() is { } where && where.Map(e.X, e.Y) is { } point) injector.Inject(e with { X = point.X, Y = point.Y, VirtualDesk = true });
+            }
+            else if (area is not null && (e.Kind == RemoteInputKind.Wheel || (e.Kind == RemoteInputKind.MouseButton && e.Down))
+                     && (area() is not { } now || now.Allowed.IsEmpty))
+            {
+                // Sem área transmitida (janela minimizada), cliques e rolagem não valem; soltar um botão sempre vale.
+            }
             else injector.Inject(e);
         }
         catch (Exception exception) { Log.Warn($"Controle remoto: {exception.Message}"); }

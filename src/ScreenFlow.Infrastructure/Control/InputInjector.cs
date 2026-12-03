@@ -12,7 +12,7 @@ public sealed class SendInputInjector : IInputInjector
 {
     private const uint InputMouse = 0, InputKeyboard = 1;
     private const uint MouseMove = 0x0001, MouseLeftDown = 0x0002, MouseLeftUp = 0x0004, MouseRightDown = 0x0008, MouseRightUp = 0x0010,
-        MouseMiddleDown = 0x0020, MouseMiddleUp = 0x0040, MouseXDown = 0x0080, MouseXUp = 0x0100, MouseWheel = 0x0800, MouseHWheel = 0x1000, MouseAbsolute = 0x8000;
+        MouseMiddleDown = 0x0020, MouseMiddleUp = 0x0040, MouseXDown = 0x0080, MouseXUp = 0x0100, MouseWheel = 0x0800, MouseHWheel = 0x1000, MouseVirtualDesk = 0x4000, MouseAbsolute = 0x8000;
     private const uint KeyExtended = 0x0001, KeyUp = 0x0002, KeyScan = 0x0008;
     private const uint MapVkToVscEx = 4;
 
@@ -21,7 +21,9 @@ public sealed class SendInputInjector : IInputInjector
         switch (e.Kind)
         {
             case RemoteInputKind.MouseMove:
-                Send(Mouse(MouseMove | MouseAbsolute, 0, e.X, e.Y));
+                // (Segurança) A posição já vem levada para a área transmitida (RemoteInputArea) sobre a área de trabalho
+                // inteira; sem VirtualDesk o Windows a leria como posição no monitor principal.
+                Send(Mouse(MouseMove | MouseAbsolute | (e.VirtualDesk ? MouseVirtualDesk : 0), 0, e.X, e.Y));
                 break;
             case RemoteInputKind.MouseButton:
                 Send(e.Button switch

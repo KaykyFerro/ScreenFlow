@@ -607,6 +607,32 @@ public sealed class ChatFeaturesTests : IDisposable
     }
 
     [Fact]
+    public void APollCannotKickSomeoneRankedAboveWhoOpensIt()
+    {
+        // Segurança: ids cadastrados bastariam para tirar um moderador por enquete; a enquete segue a hierarquia dos cargos.
+        using var owner = new Person();
+        using var a = new Person();
+        using var b = new Person();
+        using var c = new Person();
+        using var moderator = new Person();
+        var governance = Owned(owner);
+        BindMembers(governance, owner, a, b, c);
+        var role = governance.SaveRole(owner.Signer, owner.Id, null, new RoleDefinition("Mod", 0, SpacePermission.Kick, 10), Now.AddSeconds(1), out var problem);
+        Assert.True(role is not null, problem);
+        Assert.NotNull(governance.SetMemberRoles(owner.Signer, owner.Id, moderator.Id, moderator.Signer.PublicKey, [role!.Key], Now.AddSeconds(2), out problem));
+        Assert.False(KickPolls.CanStart(governance.State, a.Id, moderator.Id));
+        Assert.True(KickPolls.CanStart(governance.State, a.Id, b.Id));
+        Assert.True(KickPolls.CanStart(governance.State, moderator.Id, a.Id));
+
+        var eligible = KickPolls.EligibleVoterCount(governance.State, moderator.Id);
+        var poll = new KickPoll(Guid.NewGuid(), moderator.Id, a.Id, Now.ToUnixTimeMilliseconds(), eligible, Now);
+        foreach (var voter in new[] { a, b, c, owner })
+            Assert.True(poll.Add(voter.Id, KickPolls.SignVote(voter.Signer, Tag, poll, voter.Id, true)));
+        if (KickPolls.BuildEntry(Tag, a.Signer, poll, Now.AddSeconds(3)) is { } entry) governance.Merge([entry], Now.AddSeconds(3));
+        Assert.False(governance.State.IsExcluded(moderator.Id, Now.AddMinutes(1)));
+    }
+
+    [Fact]
     public void ThePollBookChecksSignaturesDuplicatesAndLimits()
     {
         using var owner = new Person();

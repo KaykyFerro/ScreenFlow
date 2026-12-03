@@ -41,7 +41,8 @@ public sealed class RemoteControlService(Dispatcher dispatcher)
     public void Attach(HostSession session)
     {
         Detach();
-        _host = new RemoteControlHost(new SendInputInjector(), _pads, Authority);
+        // (Segurança) O mouse só anda dentro do que está sendo transmitido.
+        _host = new RemoteControlHost(new SendInputInjector(), _pads, Authority, () => session.InputArea);
         _host.Changed += () => dispatcher.BeginInvoke(() => Changed?.Invoke());
         _session = session;
         session.RemoteInput = _host;

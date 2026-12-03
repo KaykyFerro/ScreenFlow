@@ -148,10 +148,13 @@ public static class KickPolls
         return count;
     }
 
-    /// <summary>O iniciador também precisa poder votar: a prova da expulsão inclui o voto inicial assinado.</summary>
+    /// <summary>
+    /// O iniciador também precisa poder votar: a prova da expulsão inclui o voto inicial assinado. (Segurança) E o alvo não
+    /// pode estar acima de quem abre (como nos cargos): sem isso, alguns ids cadastrados bastariam para tirar um moderador.
+    /// </summary>
     public static bool CanStart(SpaceGovernanceState state, Guid initiator, Guid target)
         => initiator != target && !state.IsOwner(target) && state.Can(initiator, SpacePermission.StartKickPoll)
-            && CanVote(state, initiator, target);
+            && state.RankOf(target) <= state.RankOf(initiator) && CanVote(state, initiator, target);
 
     /// <summary>Somente membros com chave de assinatura registrada nos cargos podem votar; IDs inventados não contam.</summary>
     public static bool CanVote(SpaceGovernanceState state, Guid voter, Guid target)
