@@ -445,8 +445,10 @@ public sealed class ChatFeaturesTests : IDisposable
         using var owner = new Person();
         using var a = new Person();
         using var b = new Person();
+        using var c = new Person(); // cadastrado, mas offline e sem voto
         using var target = new Person();
         var governance = Owned(owner);
+        BindMembers(governance, owner, c);
         var poll = PassedPoll(governance, owner, a, target, [b], eligible: 4); // 2 de 3 necessários
         Assert.False(poll.Passed);
         Assert.Null(KickPolls.BuildEntry(Tag, a.Signer, poll, Now));
@@ -534,7 +536,7 @@ public sealed class ChatFeaturesTests : IDisposable
         Assert.True(KickPolls.CanStart(governance.State, a.Id, b.Id));
         Assert.False(KickPolls.CanVote(governance.State, b.Id, b.Id));
         // Mesmo com votos válidos, o dono nunca sai.
-        var poll = PassedPoll(governance, owner, a, owner, [b, c], eligible: 4);
+        var poll = PassedPoll(governance, owner, a, owner, [b, c], eligible: 3);
         var entry = KickPolls.BuildEntry(Tag, a.Signer, poll, Now)!;
         Assert.Equal(0, Owned(owner).Merge([entry], Now));
         // O alvo votando no próprio caso (a favor) não conta.
@@ -623,7 +625,7 @@ public sealed class ChatFeaturesTests : IDisposable
         try
         {
             var governance = Owned(owner);
-            var poll = PassedPoll(governance, owner, voters[0], target, voters, eligible: 200);
+            var poll = PassedPoll(governance, owner, voters[0], target, voters, eligible: 11);
             var proof = KickPolls.BuildProof(poll)!;
             Assert.True(proof.Length <= SpaceSanction.MaxProofBytes);
             var entry = KickPolls.BuildEntry(Tag, voters[0].Signer, poll, Now)!;
