@@ -71,35 +71,62 @@ public static class SpaceKeys
 /// <summary>
 /// (1.5.0) Convite de servidor: o segredo do servidor e o nome sugerido, num código "SF2-" para copiar e colar (com
 /// verificador, como o da sala privada). Serve para servidores que não dependem do nome e da senha da rede.
+/// (1.6.0) Com <see cref="Owner"/>, o código sai como "SF3-" e leva também quem é o dono (id e o começo do hash da chave
+/// dele): quem entra só aceita a certidão desse dono, então ninguém do servidor consegue se passar por ele.
 /// </summary>
-public sealed record SpaceInvite(byte[] Secret, string Name)
+public sealed record SpaceInvite(byte[] Secret, string Name, SpaceOwnerHint? Owner = null)
 {
     public const string Prefix = "SF2-";
+    public const string OwnedPrefix = "SF3-";
     private const int MaxNameBytes = 60;
+    private const int OwnerBytes = 16 + 8;
 
     public static SpaceInvite Create(string name) => new(RandomNumberGenerator.GetBytes(RoomKeys.SecretBytes), RoomSpace.CleanName(name));
 
     public string ToCode()
     {
         var name = Encoding.UTF8.GetBytes(TrimToBytes(RoomSpace.CleanName(Name), MaxNameBytes));
-        var raw = new byte[RoomKeys.SecretBytes + 1 + name.Length + 2];
+        var owner = Owner is { KeyHash.Length: 8 } hint && hint.Owner != Guid.Empty ? hint : null;
+        var extra = owner is null ? 0 : OwnerBytes;
+        var raw = new byte[RoomKeys.SecretBytes + extra + 1 + name.Length + 2];
         Secret.AsSpan(0, RoomKeys.SecretBytes).CopyTo(raw);
-        raw[RoomKeys.SecretBytes] = (byte)name.Length;
-        name.CopyTo(raw, RoomKeys.SecretBytes + 1);
-        return RoomInvite.EncodeCode(Prefix, raw);
+        var offset = RoomKeys.SecretBytes;
+        if (owner is not null)
+        {
+            owner.Owner.TryWriteBytes(raw.AsSpan(offset, 16), bigEndian: true, out _);
+            owner.KeyHash.CopyTo(raw, offset + 16);
+            offset += OwnerBytes;
+        }
+        raw[offset] = (byte)name.Length;
+        name.CopyTo(raw, offset + 1);
+        return RoomInvite.EncodeCode(owner is null ? Prefix : OwnedPrefix, raw);
     }
+
+    /// <summary>O texto parece um convite de servidor ("SF2-" ou "SF3-"), sem conferir o resto (para o chat mostrar o botão).</summary>
+    public static bool LooksLikeCode(string? text)
+        => text is not null && (text.TrimStart().StartsWith(Prefix, StringComparison.OrdinalIgnoreCase) || text.TrimStart().StartsWith(OwnedPrefix, StringComparison.OrdinalIgnoreCase));
 
     public static bool TryParse(string? code, out SpaceInvite invite)
     {
         invite = null!;
-        var raw = RoomInvite.DecodeCode(Prefix, code);
-        if (raw is null || raw.Length < RoomKeys.SecretBytes + 3) return false;
-        var length = raw[RoomKeys.SecretBytes];
-        if (length > MaxNameBytes || raw.Length != RoomKeys.SecretBytes + 1 + length + 2) return false;
+        var owned = code is not null && code.Trim().StartsWith(OwnedPrefix, StringComparison.OrdinalIgnoreCase);
+        var raw = RoomInvite.DecodeCode(owned ? OwnedPrefix : Prefix, code);
+        var extra = owned ? OwnerBytes : 0;
+        if (raw is null || raw.Length < RoomKeys.SecretBytes + extra + 3) return false;
+        SpaceOwnerHint? hint = null;
+        if (owned)
+        {
+            var owner = new Guid(raw.AsSpan(RoomKeys.SecretBytes, 16), bigEndian: true);
+            if (owner == Guid.Empty) return false;
+            hint = new SpaceOwnerHint(owner, raw[(RoomKeys.SecretBytes + 16)..(RoomKeys.SecretBytes + OwnerBytes)]);
+        }
+        var at = RoomKeys.SecretBytes + extra;
+        var length = raw[at];
+        if (length > MaxNameBytes || raw.Length != at + 1 + length + 2) return false;
         string name;
-        try { name = new UTF8Encoding(false, true).GetString(raw, RoomKeys.SecretBytes + 1, length); }
+        try { name = new UTF8Encoding(false, true).GetString(raw, at + 1, length); }
         catch (DecoderFallbackException) { return false; }
-        invite = new SpaceInvite(raw[..RoomKeys.SecretBytes], RoomSpace.CleanName(name));
+        invite = new SpaceInvite(raw[..RoomKeys.SecretBytes], RoomSpace.CleanName(name), hint);
         return true;
     }
 
@@ -425,8 +452,17 @@ public sealed class RoomSpace
     [JsonIgnore]
     public string? Fingerprint => Secret is null ? null : RoomKeys.Fingerprint(Secret, 0);
 
-    /// <summary>O convite deste servidor (qualquer um com ele entra, mesmo fora da rede do Radmin).</summary>
-    public string? InviteCode() => Secret is null ? null : new SpaceInvite(Secret, Name).ToCode();
+    /// <summary>
+    /// O convite deste servidor (qualquer um com ele entra, mesmo fora da rede do Radmin). (1.6.0) Com o dono, sai como
+    /// "SF3-" e quem entra só aceita esse dono.
+    /// </summary>
+    public string? InviteCode(SpaceOwnerHint? owner = null) => Secret is null ? null : new SpaceInvite(Secret, Name, owner).ToCode();
+
+    /// <summary>(1.6.0) Os cargos e o dono do servidor, como estavam da última vez (null nos servidores da 1.5).</summary>
+    public SpaceGovernanceData? Governance { get; set; }
+
+    /// <summary>(1.6.0) Quem já passou pelo servidor: para dar cargos e mostrar quem está offline.</summary>
+    public List<SpaceKnownMember> Members { get; set; } = [];
 
     /// <summary>Nome do servidor: sem caracteres de controle, sem espaços sobrando, até 40 letras. "Servidor" se vazio.</summary>
     public static string CleanName(string? name)
@@ -462,7 +498,100 @@ public sealed class RoomSpace
         if (LastTextChannel is not null && !SpaceChannelTable.IsValidId(LastTextChannel)) LastTextChannel = null;
         if (LastVoiceChannel is not null && !SpaceChannelTable.IsValidId(LastVoiceChannel)) LastVoiceChannel = null;
         Channels = new SpaceChannelTable(Channels?.Where(c => c is not null)).Snapshot().ToList();
+        Members = SpaceMemberDirectory.Clean(Members);
     }
+}
+
+/// <summary>(1.6.0) Alguém que já passou pelo servidor: o nome da última vez, a chave de assinatura (fixada na primeira vez) e quando.</summary>
+public sealed record SpaceKnownMember(Guid Id, string Name, string? SigningKey, DateTimeOffset LastSeen, bool KeyChanged = false);
+
+/// <summary>
+/// (1.6.0) Quem já passou por um servidor, para a tela de cargos (dar cargo para quem está offline) e para fixar a chave
+/// de assinatura de cada pessoa na primeira vez (como o chat privado faz com a chave dele). Uma chave diferente depois
+/// fica marcada (<see cref="SpaceKnownMember.KeyChanged"/>) e não troca a fixada.
+/// </summary>
+public sealed class SpaceMemberDirectory
+{
+    public const int MaxMembers = 512;
+    private readonly object _gate = new();
+    private readonly Dictionary<Guid, SpaceKnownMember> _members = [];
+
+    public SpaceMemberDirectory(IEnumerable<SpaceKnownMember>? members = null)
+    {
+        foreach (var member in Clean(members)) _members[member.Id] = member;
+    }
+
+    public IReadOnlyList<SpaceKnownMember> All
+    {
+        get { lock (_gate) return _members.Values.OrderByDescending(m => m.LastSeen).ToList(); }
+    }
+
+    public SpaceKnownMember? Find(Guid id)
+    {
+        lock (_gate) return _members.GetValueOrDefault(id);
+    }
+
+    /// <summary>A chave fixada da pessoa (null se ela nunca apareceu com uma).</summary>
+    public byte[]? KeyOf(Guid id) => SpaceSigner.DecodePublicKey(Find(id)?.SigningKey);
+
+    /// <summary>
+    /// Anota que a pessoa está no servidor agora. true quando algo que vale guardar mudou (pessoa nova, nome, chave
+    /// nova ou mais de uma hora desde a última vez).
+    /// </summary>
+    public bool Observe(Guid id, string name, string? signingKey, DateTimeOffset now)
+    {
+        if (id == Guid.Empty) return false;
+        var clean = RoomPacket.CleanName(name);
+        var key = SpaceSigner.DecodePublicKey(signingKey) is { } bytes ? Convert.ToBase64String(bytes) : null;
+        lock (_gate)
+        {
+            if (_members.TryGetValue(id, out var known))
+            {
+                var keyChanged = known.KeyChanged || (known.SigningKey is not null && key is not null && known.SigningKey != key);
+                var next = known with
+                {
+                    Name = clean.Length > 0 ? clean : known.Name,
+                    SigningKey = known.SigningKey ?? key,
+                    LastSeen = now,
+                    KeyChanged = keyChanged,
+                };
+                var changed = next.Name != known.Name || next.SigningKey != known.SigningKey || next.KeyChanged != known.KeyChanged
+                              || now - known.LastSeen > TimeSpan.FromHours(1);
+                _members[id] = changed ? next : known with { LastSeen = now };
+                return changed;
+            }
+            if (_members.Count >= MaxMembers)
+            {
+                var oldest = _members.Values.OrderBy(m => m.LastSeen).First();
+                _members.Remove(oldest.Id);
+            }
+            _members[id] = new SpaceKnownMember(id, clean.Length > 0 ? clean : "Alguém", key, now);
+            return true;
+        }
+    }
+
+    /// <summary>A pessoa conferiu e aceitou a chave nova (passa a ser a fixada).</summary>
+    public bool AcceptKey(Guid id, string signingKey)
+    {
+        if (SpaceSigner.DecodePublicKey(signingKey) is null) return false;
+        lock (_gate)
+        {
+            if (!_members.TryGetValue(id, out var known)) return false;
+            _members[id] = known with { SigningKey = signingKey, KeyChanged = false };
+            return true;
+        }
+    }
+
+    public List<SpaceKnownMember> Export()
+    {
+        lock (_gate) return _members.Values.OrderByDescending(m => m.LastSeen).ToList();
+    }
+
+    internal static List<SpaceKnownMember> Clean(IEnumerable<SpaceKnownMember>? members)
+        => (members ?? []).Where(m => m is not null && m.Id != Guid.Empty)
+            .Select(m => m with { Name = RoomPacket.CleanName(m.Name) is { Length: > 0 } n ? n : "Alguém", SigningKey = SpaceSigner.DecodePublicKey(m.SigningKey) is null ? null : m.SigningKey })
+            .GroupBy(m => m.Id).Select(g => g.OrderByDescending(m => m.LastSeen).First())
+            .OrderByDescending(m => m.LastSeen).Take(MaxMembers).ToList();
 }
 
 /// <summary>

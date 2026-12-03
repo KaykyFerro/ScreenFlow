@@ -179,6 +179,18 @@ public sealed class ChatOutbox
         }
     }
 
+    /// <summary>(1.6.0) A mensagem foi cancelada ou excluída: para de reenviar. true se ainda estava esperando alguém.</summary>
+    public bool Cancel(Guid author, ulong messageId)
+    {
+        lock (_gate) return _pending.RemoveAll(p => p.Message.AuthorId == author && p.Message.MessageId == messageId) > 0;
+    }
+
+    /// <summary>(1.6.0) A mensagem ainda está sendo entregue (alguém não confirmou): dá para cancelar o envio.</summary>
+    public bool IsPending(Guid author, ulong messageId)
+    {
+        lock (_gate) return _pending.Any(p => p.Message.AuthorId == author && p.Message.MessageId == messageId);
+    }
+
     /// <summary>Quem saiu da sala não vai confirmar: para de tentar.</summary>
     public void Forget(Guid peer)
     {
@@ -277,7 +289,12 @@ public sealed class ChatHistory
     public const int Capacity = 600;
     private readonly List<RoomChatMessage> _messages = [];
     private readonly HashSet<(Guid, ulong)> _ids = [];
+    private readonly HashSet<(Guid, ulong)> _deleted = [];
+    private readonly Queue<(Guid, ulong)> _deletedOrder = new();
     private readonly object _gate = new();
+
+    /// <summary>Quantas mensagens excluídas o histórico lembra (para elas não voltarem quando alguém repassa o histórico).</summary>
+    public const int DeletedMemory = 2048;
 
     public int Count
     {
@@ -289,6 +306,7 @@ public sealed class ChatHistory
     {
         lock (_gate)
         {
+            if (_deleted.Contains((message.AuthorId, message.MessageId))) return -1;
             if (!_ids.Add((message.AuthorId, message.MessageId))) return -1;
             var index = _messages.Count;
             while (index > 0 && _messages[index - 1].Time > message.Time) index--;
@@ -307,6 +325,34 @@ public sealed class ChatHistory
     public bool Contains(Guid author, ulong id)
     {
         lock (_gate) return _ids.Contains((author, id));
+    }
+
+    /// <summary>
+    /// (1.6.0) Tira a mensagem do histórico e lembra que ela foi excluída (se ela ainda não chegou, ela não entra quando
+    /// chegar). Devolve a mensagem que saiu, ou null se ela não estava aqui.
+    /// </summary>
+    public RoomChatMessage? Remove(Guid author, ulong id)
+    {
+        lock (_gate)
+        {
+            var key = (author, id);
+            if (_deleted.Add(key))
+            {
+                _deletedOrder.Enqueue(key);
+                while (_deletedOrder.Count > DeletedMemory) _deleted.Remove(_deletedOrder.Dequeue());
+            }
+            var index = _messages.FindIndex(m => m.AuthorId == author && m.MessageId == id);
+            if (index < 0) return null;
+            var message = _messages[index];
+            _messages.RemoveAt(index);
+            _ids.Remove(key);
+            return message;
+        }
+    }
+
+    public bool IsDeleted(Guid author, ulong id)
+    {
+        lock (_gate) return _deleted.Contains((author, id));
     }
 
     public IReadOnlyList<RoomChatMessage> Recent(int count)

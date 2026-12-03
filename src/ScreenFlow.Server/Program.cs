@@ -9,7 +9,7 @@ using ScreenFlow.Core.Server;
 namespace ScreenFlow.Server;
 
 /// <summary>
-/// O programa do servidor ScreenFlow (1.4.1), para deixar ligado num PC (Linux ou Windows) que todo mundo alcança pelo
+/// O programa do servidor ScreenFlow (1.6.0), para deixar ligado num PC (Linux ou Windows) que todo mundo alcança pelo
 /// Tailscale, pelo Radmin VPN ou pela rede local. Sem janela: escreve no console (no Linux, o journal do systemd guarda)
 /// e no log da pasta de dados. Ctrl+C ou SIGTERM desligam com calma (avisa quem está conectado).
 /// </summary>

@@ -9,6 +9,11 @@ namespace ScreenFlow.Core.Protocol;
 /// Null nas transmissões diretas.
 /// </param>
 /// <param name="Via">(1.4.1) O nome do servidor por onde a transmissão passa, ou null.</param>
+/// <param name="Addresses">
+/// (1.6.0) Os outros IPs em que o host atende (Radmin, Tailscale, rede local): quem assiste tenta os que alcança e fica
+/// com o primeiro que conectar (<see cref="ScreenFlow.Core.Network.ConnectionCandidates"/>). Null nas versões antigas.
+/// </param>
+/// <param name="MembersOnly">(1.6.0) Só para os membros de um servidor (só aparece pela presença lacrada dele).</param>
 public sealed record DiscoveryAnnouncement(
     string App,
     int Protocol,
@@ -21,8 +26,28 @@ public sealed record DiscoveryAnnouncement(
     ScreenFlow.Core.Media.StreamMode Mode = ScreenFlow.Core.Media.StreamMode.Screen,
     bool CameraOverlay = false,
     string? Stream = null,
-    string? Via = null)
+    string? Via = null,
+    string[]? Addresses = null,
+    bool MembersOnly = false)
 {
+    /// <summary>(1.6.0) Todos os IPs para tentar: o principal primeiro, depois os outros válidos (sem repetir).</summary>
+    [JsonIgnore]
+    public IReadOnlyList<System.Net.IPAddress> WatchAddresses
+    {
+        get
+        {
+            var list = new List<System.Net.IPAddress>();
+            foreach (var text in (string[])[Address, .. Addresses ?? []])
+            {
+                if (!System.Net.IPAddress.TryParse(text, out var address) || address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
+                if (address.Equals(System.Net.IPAddress.Any) || address.Equals(System.Net.IPAddress.Broadcast) || list.Contains(address)) continue;
+                list.Add(address);
+                if (list.Count > 8) break;
+            }
+            return list;
+        }
+    }
+
     /// <summary>Chave da transmissão na lista: o endereço e, num servidor, o id da transmissão.</summary>
     [JsonIgnore]
     public string Key => Stream is { Length: > 0 } stream ? $"{Address}/{stream}" : Address;

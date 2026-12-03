@@ -28,7 +28,7 @@ namespace ScreenFlow.App.Services;
 /// interface; o que chega da rede é trazido para cá antes de mexer nas listas. Quem junta os servidores é o
 /// <see cref="RoomService"/>.
 /// </summary>
-public sealed class RoomServer
+public sealed partial class RoomServer
 {
     private static readonly TimeSpan GroupWindow = TimeSpan.FromMinutes(5);
     private static readonly StringComparer Names = StringComparer.Create(CultureInfo.GetCultureInfo("pt-BR"), ignoreCase: true);
@@ -209,6 +209,8 @@ public sealed class RoomServer
         var blobs = AppServices.Blobs;
         // (1.5.0) Uma figurinha que já está na sua biblioteca não é baixada de novo (o arquivo é o mesmo, conferido pelo hash).
         var stickers = AppServices.Stickers.Library;
+        // (1.6.0) Os cargos e o dono do servidor abrem antes da sala (ela manda a certidão para quem chega).
+        if (Space is { Secret: { } spaceSecret }) StartGovernance(spaceSecret);
         var room = new NetworkRoom(SelfId, settings.DiscoveryPort, new RoomLocalState(settings.DeviceName, Avatar: SelfAvatarRef()), hub)
         {
             MicrophoneId = settings.MicrophoneId,
@@ -228,6 +230,15 @@ public sealed class RoomServer
             BroadcastTargets = IsSpace ? SpaceBroadcasts : () => NetworkRoom.RadminBroadcasts(includeLan: false),
             // (1.5.0) A chave do chat privado deste PC: quem quiser mandar uma mensagem direta cifra só para ela.
             IdentityKey = AppServices.Direct.PublicKey,
+            // (1.6.0) Cargos: a certidão e os registros do servidor, e a chave de assinatura deste PC na presença.
+            Governance = IsSpace ? _governance : null,
+            SigningKey = AppServices.Signer.PublicKeyText,
+            // (1.6.0) Toda ação administrativa do chat leva assinatura da identidade deste PC.
+            ControlSigner = AppServices.Signer,
+            KnownMemberKey = IsSpace ? SigningKeyOf : null,
+            // (1.6.0) As enquetes de expulsão do chat: os votos são assinados com a mesma chave dos cargos.
+            PollSigner = IsSpace ? AppServices.Signer : null,
+            SpaceTag = Space?.Tag,
         };
         // O volume de cada pessoa que você ajustou continua o mesmo nas próximas vezes.
         foreach (var (key, volume) in settings.PeerVolumes)
@@ -253,6 +264,7 @@ public sealed class RoomServer
         room.VoiceChanged += QueueRefresh;
         room.VoiceChanged += () => _dispatcher.BeginInvoke(_owner.UpdateTalkKey);
         room.MessageReceived += message => _dispatcher.BeginInvoke(() => OnMessage(message));
+        WireChatControl(room);
         room.BlobReceived += (id, data) =>
         {
             blobs.Save(id, data);
@@ -298,6 +310,7 @@ public sealed class RoomServer
         if (!IsSpace) AppServices.Server.Changed -= ApplyServer;
         _speakingTimer.Stop();
         _tailscaleTimer.Stop();
+        StopGovernance();
         var room = _room;
         _room = null;
         if (room is not null) await room.DisposeAsync();
@@ -481,6 +494,12 @@ public sealed class RoomServer
     {
         // A lista de pessoas e as fotos das mensagens só mudam com uma foto nova.
         if (photo) Refresh();
+        // (1.6.0) A foto do servidor chegou: a lista de servidores e o cabeçalho mostram.
+        if (Rules.Profile?.Icon?.Id == id)
+        {
+            UpdateRow();
+            GovernanceChanged?.Invoke();
+        }
         var referenced = false;
         var voiced = false;
         var stuck = false;
@@ -1343,7 +1362,7 @@ public sealed class RoomServer
     /// Manda no canal de texto aberto para todo mundo da sala, com uma imagem se quiser (quem recebe baixa a imagem
     /// deste PC). false quando a sala está desligada ou não há nada para mandar.
     /// </summary>
-    public bool Send(string text, PreparedImage? image = null, ChatFile? file = null)
+    public bool Send(string text, PreparedImage? image = null, ChatFile? file = null, ChatReply? reply = null)
     {
         ChatImage? attached = null;
         if (image is not null)
@@ -1357,27 +1376,27 @@ public sealed class RoomServer
             var clean = RoomPacket.CleanText(text);
             if (clean.Length == 0 && attached is null && file is null) return false;
             AddMessage(new RoomChatMessage(SelfId, SelfName, (ulong)Random.Shared.NextInt64(), DateTimeOffset.Now,
-                clean.Length == 0 ? file?.Placeholder ?? RoomPacket.ImagePlaceholder : clean, Image: attached, Channel: channel, File: file));
+                clean.Length == 0 ? file?.Placeholder ?? RoomPacket.ImagePlaceholder : clean, Image: attached, Channel: channel, File: file, Reply: reply));
             return true;
         }
-        return _room is { IsRunning: true } room && room.SendChat(text, attached, channel, file) is not null;
+        return _room is { IsRunning: true } room && room.SendChat(text, attached, channel, file, reply: reply) is not null;
     }
 
     /// <summary>
     /// (1.5.0) Manda uma mensagem de voz no canal de texto aberto. O arquivo fica neste PC e quem recebe baixa daqui (ou
     /// de quem já baixou), conferido pelo SHA-256 como as imagens. false quando a sala está desligada.
     /// </summary>
-    public bool SendVoice(RecordedVoiceNote note)
+    public bool SendVoice(RecordedVoiceNote note, ChatReply? reply = null)
     {
         var voice = new ChatVoice(AppServices.Blobs.Put(note.Data), note.Data.Length, note.DurationMs, note.Waveform);
         if (!voice.IsValid) return false;
         var channel = _currentText.IsDefaultText ? null : _currentText.Name;
         if (_demo)
         {
-            AddMessage(new RoomChatMessage(SelfId, SelfName, (ulong)Random.Shared.NextInt64(), DateTimeOffset.Now, voice.Placeholder, Channel: channel, Voice: voice));
+            AddMessage(new RoomChatMessage(SelfId, SelfName, (ulong)Random.Shared.NextInt64(), DateTimeOffset.Now, voice.Placeholder, Channel: channel, Voice: voice, Reply: reply));
             return true;
         }
-        return _room is { IsRunning: true } room && room.SendChat(string.Empty, null, channel, null, voice) is not null;
+        return _room is { IsRunning: true } room && room.SendChat(string.Empty, null, channel, null, voice, reply: reply) is not null;
     }
 
     /// <summary>
@@ -1390,7 +1409,7 @@ public sealed class RoomServer
     /// (1.5.0) Manda uma figurinha (o arquivo já conferido) no canal de texto aberto. O arquivo fica neste PC e quem recebe
     /// baixa daqui (ou de quem já baixou), conferido pelo SHA-256. Retorna o motivo quando não deu.
     /// </summary>
-    public string? SendSticker(byte[] data, string name)
+    public string? SendSticker(byte[] data, string name, ChatReply? reply = null)
     {
         if (data.Length > Sticker.MaxBytes || Sticker.TryRead(data) is not { } parsed) return "A figurinha não abriu.";
         var sticker = ChatStickers.Describe(AppServices.Blobs.Put(data), data.Length, parsed, name);
@@ -1398,11 +1417,11 @@ public sealed class RoomServer
         var channel = _currentText.IsDefaultText ? null : _currentText.Name;
         if (_demo)
         {
-            AddMessage(new RoomChatMessage(SelfId, SelfName, (ulong)Random.Shared.NextInt64(), DateTimeOffset.Now, sticker.Placeholder, Channel: channel, Sticker: sticker));
+            AddMessage(new RoomChatMessage(SelfId, SelfName, (ulong)Random.Shared.NextInt64(), DateTimeOffset.Now, sticker.Placeholder, Channel: channel, Sticker: sticker, Reply: reply));
             return null;
         }
         if (_room is not { IsRunning: true } room) return Error ?? "A sala está desligada.";
-        return room.SendChat(string.Empty, null, channel, null, null, sticker) is null ? "A figurinha não foi enviada." : null;
+        return room.SendChat(string.Empty, null, channel, null, null, sticker, reply) is null ? "A figurinha não foi enviada." : null;
     }
 
     /// <summary>
@@ -1763,6 +1782,8 @@ public sealed class RoomServer
             // (1.5.0) Alguém com quem você conversa no privado: confere a chave e manda o que estava esperando por ela.
             AppServices.Direct.OnPeerSeen(peer.Id, peer.Presence.Name, peer.Presence.IdentityKey, peer.Presence.Avatar?.Id, appeared: !before.ContainsKey(peer.Id));
         }
+        // (1.6.0) Quem passou pelo servidor fica anotado (nome e chave de assinatura) para a tela de cargos.
+        ObserveMembers(peers);
         Sync(People, peers.Select(p => (p.Id, p)), id => new RoomPersonRow(id), (row, peer) =>
         {
             row.Update(peer);

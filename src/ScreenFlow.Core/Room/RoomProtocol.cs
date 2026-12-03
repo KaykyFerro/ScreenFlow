@@ -40,6 +40,10 @@ public enum RoomPacketType : byte
 {
     Presence = 1, Leave = 2, Chat = 3, ChatAck = 4, Voice = 5, HistoryRequest = 6, BlobRequest = 7, BlobChunk = 8, Sealed = 9, Rekey = 10, Roster = 11,
     Relay = 12, ServerInfo = 13, ChannelOp = 14, PeerList = 15, ChannelTable = 16, Direct = 17, DirectAck = 18,
+    /// <summary>(1.6.0) Cargos e dono do servidor (só lacrado, só nos servidores por rede).</summary>
+    Governance = 19,
+    /// <summary>(1.6.0) Digitando/gravando, excluir mensagem e enquete de expulsão (<see cref="ChatControl"/>).</summary>
+    ChatControl = 20,
 }
 
 [Flags]
@@ -65,6 +69,11 @@ public enum PresenceFlags : ushort
     Server = 2048,
     /// <summary>(1.4.1) Ao vivo pelo servidor: quem quiser assistir entra no servidor e pede a transmissão pelo id desta pessoa.</summary>
     ViaServer = 4096,
+    /// <summary>
+    /// (1.6.0) A transmissão é só para quem está neste servidor: quem assiste prova a chave do servidor e assina com a
+    /// chave dele (<see cref="StreamAccess"/>). Só vai na presença lacrada do servidor.
+    /// </summary>
+    MembersOnly = 8192,
 }
 
 /// <summary>Um arquivo da sala (a foto do perfil ou uma imagem do chat): o id (hash do conteúdo) e o tamanho em bytes.</summary>
@@ -93,8 +102,30 @@ public sealed record RoomPresence(
     string? VoiceChannel = null,
     ValueList<RoomChannel>? Channels = null,
     string? ExchangeKey = null,
-    string? IdentityKey = null)
+    string? IdentityKey = null,
+    ValueList<IPAddress>? LiveAddresses = null,
+    string? SigningKey = null)
 {
+    // LiveAddresses (1.6.0): todos os IPs em que quem transmite atende (Radmin, Tailscale, rede local), além do
+    // LiveAddress: quem assiste tenta os que alcança e fica com o primeiro que conectar.
+    // SigningKey (1.6.0): a chave de assinatura dos servidores (P-256, 65 bytes em base64), para receber cargos.
+
+    /// <summary>(1.6.0) Os endereços para assistir: o principal primeiro, depois os outros (sem repetir).</summary>
+    public IReadOnlyList<IPAddress> WatchAddresses
+    {
+        get
+        {
+            var list = new List<IPAddress>();
+            if (LiveAddress is { } main) list.Add(main);
+            foreach (var other in LiveAddresses ?? ValueList<IPAddress>.Empty)
+                if (!list.Contains(other)) list.Add(other);
+            return list;
+        }
+    }
+
+    /// <summary>(1.6.0) A transmissão é só para os membros do servidor.</summary>
+    public bool MembersOnly => Flags.HasFlag(PresenceFlags.MembersOnly);
+
     // IdentityKey (1.5.0): a chave pública do chat privado deste PC (P-256, 65 bytes em base64), a mesma sempre.
 
     /// <summary>Na voz "Geral" (a única das versões antigas).</summary>
@@ -133,7 +164,10 @@ public sealed record RoomPresence(
     /// </summary>
     public ScreenFlow.Core.Protocol.DiscoveryAnnouncement ToAnnouncement(IPAddress address)
         => new(AppInfo.Name, AppInfo.ProtocolVersion, Name, address.ToString(), ControlPort, Version, Flags.HasFlag(PresenceFlags.PinRequired),
-            Viewers, LiveMode, Flags.HasFlag(PresenceFlags.LiveCamera));
+            Viewers, LiveMode, Flags.HasFlag(PresenceFlags.LiveCamera),
+            // (1.6.0) Os outros IPs de quem transmite (o de onde a presença veio fica primeiro) e se é só para membros.
+            Addresses: WatchAddresses.Where(a => !a.Equals(address)).Select(a => a.ToString()).ToArray() is { Length: > 0 } others ? others : null,
+            MembersOnly: MembersOnly);
 
     /// <summary>O que está ao vivo, em palavras ("tela, câmera e áudio"). Vazio se não está transmitindo.</summary>
     public string LiveSummary => Live ? StreamModes.Summary(LiveMode, Flags.HasFlag(PresenceFlags.LiveAudio), Flags.HasFlag(PresenceFlags.LiveCamera)) : string.Empty;
@@ -146,7 +180,8 @@ public sealed record RoomPresence(
 /// prévia dele; as versões antigas mostram a prévia e o texto <see cref="ChatFile.Placeholder"/>).
 /// </summary>
 public sealed record RoomChatMessage(Guid AuthorId, string AuthorName, ulong MessageId, DateTimeOffset Time, string Text, bool History = false,
-    ChatImage? Image = null, string? Channel = null, ChatFile? File = null, ChatVoice? Voice = null, ChatSticker? Sticker = null)
+    ChatImage? Image = null, string? Channel = null, ChatFile? File = null, ChatVoice? Voice = null, ChatSticker? Sticker = null,
+    ChatReply? Reply = null)
 {
     /// <summary>A legenda da imagem, do arquivo ou da voz (vazia quando o texto é só o aviso para as versões antigas).</summary>
     public string Caption => (Image is not null && Text == RoomPacket.ImagePlaceholder) || (File is not null && Text == File.Placeholder)
@@ -183,6 +218,11 @@ public static partial class RoomPacket
     private const byte CreatedChannelField = 3;
     private const byte ExchangeKeyField = 4;
     private const byte IdentityKeyField = 5;
+    /// <summary>(1.6.0) Os outros IPs de quem transmite (4 bytes cada, até <see cref="MaxLiveAddresses"/>).</summary>
+    private const byte LiveAddressesField = 6;
+    /// <summary>(1.6.0) A chave de assinatura dos servidores (65 bytes).</summary>
+    private const byte SigningKeyField = 7;
+    public const int MaxLiveAddresses = 6;
 
     // ───────────────────────── Cabeçalho ─────────────────────────
 
@@ -193,7 +233,7 @@ public static partial class RoomPacket
         if (data.Length < HeaderSize) return false;
         if (BinaryPrimitives.ReadUInt16BigEndian(data) != Magic || data[2] != Version) return false;
         type = (RoomPacketType)data[3];
-        if (type is < RoomPacketType.Presence or > RoomPacketType.DirectAck) return false;
+        if (type is < RoomPacketType.Presence or > RoomPacketType.ChatControl) return false;
         var limit = type switch
         {
             RoomPacketType.Sealed => RoomSeal.MaximumSealedSize,
@@ -326,6 +366,24 @@ public static partial class RoomPacket
             buffer[offset++] = (byte)identityBytes.Length;
             identityBytes.CopyTo(buffer, offset); offset += identityBytes.Length;
         }
+        // (1.6.0) Os outros endereços de quem transmite e a chave de assinatura dos servidores.
+        if (presence.LiveAddresses is { Count: > 0 } addresses)
+        {
+            var list = addresses.Where(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !a.Equals(IPAddress.Any)).Distinct()
+                .Take(MaxLiveAddresses).ToList();
+            if (list.Count > 0)
+            {
+                buffer[offset++] = LiveAddressesField;
+                buffer[offset++] = (byte)(list.Count * 4);
+                foreach (var item in list) { item.GetAddressBytes().CopyTo(buffer, offset); offset += 4; }
+            }
+        }
+        if (SpaceSigner.DecodePublicKey(presence.SigningKey) is { } signingBytes)
+        {
+            buffer[offset++] = SigningKeyField;
+            buffer[offset++] = (byte)signingBytes.Length;
+            signingBytes.CopyTo(buffer, offset); offset += signingBytes.Length;
+        }
         // Um campo por canal criado (cada campo tem no máximo 255 bytes). Os que não cabem no pacote ficam de fora.
         var maxChannels = presence.IsServer ? RoomChannels.MaxPerServer : RoomChannels.MaxPerPerson;
         foreach (var channel in RoomChannels.Normalize(presence.Channels, maxChannels))
@@ -363,6 +421,8 @@ public static partial class RoomPacket
         List<RoomChannel>? created = null;
         string? exchangeKey = null;
         string? identityKey = null;
+        List<IPAddress>? liveAddresses = null;
+        string? signingKey = null;
         var maxChannels = flags.HasFlag(PresenceFlags.Server) ? RoomChannels.MaxPerServer : RoomChannels.MaxPerPerson;
         while (offset + 2 <= body.Length)
         {
@@ -390,6 +450,20 @@ public static partial class RoomPacket
             {
                 identityKey = Convert.ToBase64String(value);
             }
+            else if (field == LiveAddressesField && length > 0 && length % 4 == 0 && length / 4 <= MaxLiveAddresses)
+            {
+                for (var i = 0; i < length; i += 4)
+                {
+                    var item = new IPAddress(value.Slice(i, 4));
+                    if (item.Equals(IPAddress.Any) || item.Equals(IPAddress.Broadcast) || IPAddress.IsLoopback(item)) continue;
+                    liveAddresses ??= [];
+                    if (!liveAddresses.Contains(item)) liveAddresses.Add(item);
+                }
+            }
+            else if (field == SigningKeyField && length == SpaceSigner.PublicKeyBytes && value[0] == 0x04)
+            {
+                signingKey = Convert.ToBase64String(value);
+            }
             else if (field == CreatedChannelField && length > 1 && (created?.Count ?? 0) < maxChannels
                      && RoomChannels.Create((RoomChannelKind)value[0], Encoding.UTF8.GetString(value[1..])) is { IsDefault: false } channel)
             {
@@ -399,7 +473,8 @@ public static partial class RoomPacket
         }
         presence = new RoomPresence(name, Truncate(version, 24), flags, mode, viewers, port,
             address.Equals(IPAddress.Any) ? null : address, sequence, avatar, voiceChannel,
-            created is null ? null : new ValueList<RoomChannel>(created), exchangeKey, identityKey);
+            created is null ? null : new ValueList<RoomChannel>(created), exchangeKey, identityKey,
+            liveAddresses is null ? null : new ValueList<IPAddress>(liveAddresses), signingKey);
         return true;
     }
 
@@ -484,15 +559,18 @@ public static partial class RoomPacket
         if (message.Voice is { IsValid: true, Key: null } voice) RoomFields.Write(fields, ChatVoices.VoiceField, ChatVoices.Encode(voice, withKey: false));
         // A figurinha também vai sem chave na sala (como as imagens).
         if (message.Sticker is { IsValid: true, Key: null } sticker) RoomFields.Write(fields, ChatStickers.StickerField, ChatStickers.Encode(sticker, withKey: false));
+        // (1.6.0) A mensagem que esta responde.
+        if (message.Reply is { IsValid: true } reply) RoomFields.Write(fields, ChatReplies.ReplyField, ChatReplies.Encode(reply));
         return fields.ToArray();
     }
 
     /// <summary>Lê os campos novos; os que esta versão não conhece são pulados.</summary>
-    private static bool TryReadExtras(ReadOnlySpan<byte> data, out ChatFile? file, out ChatVoice? voice, out ChatSticker? sticker)
+    private static bool TryReadExtras(ReadOnlySpan<byte> data, out ChatFile? file, out ChatVoice? voice, out ChatSticker? sticker, out ChatReply? reply)
     {
         file = null;
         voice = null;
         sticker = null;
+        reply = null;
         var offset = 0;
         while (offset < data.Length)
         {
@@ -504,6 +582,7 @@ public static partial class RoomPacket
             if (type == ChatFiles.FileField && ChatFiles.TryDecode(data.Slice(offset, size), out var decoded)) file = decoded;
             else if (type == ChatVoices.VoiceField && ChatVoices.TryDecode(data.Slice(offset, size), withKey: false, out var note)) voice = note;
             else if (type == ChatStickers.StickerField && ChatStickers.TryDecode(data.Slice(offset, size), withKey: false, out var decodedSticker)) sticker = decodedSticker;
+            else if (type == ChatReplies.ReplyField && ChatReplies.TryDecode(data.Slice(offset, size), out var decodedReply)) reply = decodedReply;
             offset += size;
         }
         return true;
@@ -560,8 +639,9 @@ public static partial class RoomPacket
         ChatFile? file = null;
         ChatVoice? voice = null;
         ChatSticker? sticker = null;
-        if (hasExtras && (!imageComplete || !TryReadExtras(body[offset..], out file, out voice, out sticker))) return false;
-        message = new RoomChatMessage(author, name, id, time, text, history, image, channel, file, voice, sticker);
+        ChatReply? reply = null;
+        if (hasExtras && (!imageComplete || !TryReadExtras(body[offset..], out file, out voice, out sticker, out reply))) return false;
+        message = new RoomChatMessage(author, name, id, time, text, history, image, channel, file, voice, sticker, reply);
         return true;
     }
 

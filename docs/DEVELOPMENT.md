@@ -4,7 +4,7 @@
 
 - Windows 10/11 x64 com o SDK do .NET 10.
 - PowerShell 7 para os scripts.
-- Para testar de verdade: dois PCs (ou um PC e uma VM com GPU) na mesma rede do Radmin VPN.
+- Para testar de verdade: dois PCs (ou um PC e uma VM com GPU) na mesma rede do Radmin VPN ou do Tailscale.
 
 ## Compilar e rodar
 

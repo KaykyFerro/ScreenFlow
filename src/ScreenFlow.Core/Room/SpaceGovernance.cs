@@ -1,0 +1,1357 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace ScreenFlow.Core.Room;
+
+/// <summary>
+/// (1.6.0) O que cada cargo deixa fazer num servidor. O dono do servidor pode tudo, sempre. O cargo "@todos" vale para
+/// todo mundo do servidor (o que ele não dá, só quem tem um cargo que dá pode fazer).
+/// </summary>
+/// <remarks>
+/// Os valores vão nos pacotes e no arquivo dos servidores: nunca mude o número de uma permissão, só acrescente.
+/// O que é "do servidor" (cargos, expulsar, foto) vai assinado e é conferido por todo mundo. As permissões que só
+/// dependem de quem recebe (mandar mensagem, voz, assistir) são cumpridas pelo app de cada pessoa: um app modificado
+/// com a chave do servidor ainda lê o que passa por ele. Por isso expulsar e banir também cortam a pessoa das
+/// transmissões só para membros (o host confere a assinatura de quem entra).
+/// </remarks>
+[Flags]
+public enum SpacePermission : ulong
+{
+    None = 0,
+    /// <summary>Assistir às transmissões do servidor.</summary>
+    ViewStreams = 1UL << 0,
+    /// <summary>Transmitir no servidor (tela, câmera, festa de música).</summary>
+    Stream = 1UL << 1,
+    /// <summary>Mandar mensagens nos canais de texto.</summary>
+    SendMessages = 1UL << 2,
+    /// <summary>Entrar nos canais de voz.</summary>
+    Voice = 1UL << 3,
+    /// <summary>Excluir mensagens dos outros (as próprias, todo mundo pode).</summary>
+    ManageMessages = 1UL << 4,
+    /// <summary>Expulsar (fora por até 24 horas).</summary>
+    Kick = 1UL << 5,
+    /// <summary>Banir (fora por mais de 24 horas ou para sempre) e tirar o banimento.</summary>
+    Ban = 1UL << 6,
+    /// <summary>Abrir uma enquete para expulsar alguém.</summary>
+    StartKickPoll = 1UL << 7,
+    /// <summary>Votar nas enquetes de expulsão.</summary>
+    VoteKick = 1UL << 8,
+    /// <summary>Criar, renomear e apagar canais.</summary>
+    ManageChannels = 1UL << 9,
+    /// <summary>Criar e mudar cargos abaixo do seu, e dar ou tirar esses cargos das pessoas abaixo de você.</summary>
+    ManageRoles = 1UL << 10,
+    /// <summary>Mudar o nome, a foto e a cor do servidor.</summary>
+    ManageServer = 1UL << 11,
+    /// <summary>Mandar o convite do servidor.</summary>
+    CreateInvites = 1UL << 12,
+    /// <summary>Pedir o controle remoto a quem transmite (quem transmite sempre decide se libera).</summary>
+    RequestRemoteControl = 1UL << 13,
+    /// <summary>Silenciar os outros na voz.</summary>
+    MuteMembers = 1UL << 14,
+    /// <summary>Todas as permissões (menos ser o dono: transferir o servidor é só do dono).</summary>
+    Administrator = 1UL << 30,
+}
+
+/// <summary>(1.6.0) Os conjuntos de permissões e os nomes que aparecem na tela.</summary>
+public static class SpacePermissions
+{
+    /// <summary>Todas as permissões que existem nesta versão.</summary>
+    public const SpacePermission All = SpacePermission.ViewStreams | SpacePermission.Stream | SpacePermission.SendMessages | SpacePermission.Voice
+        | SpacePermission.ManageMessages | SpacePermission.Kick | SpacePermission.Ban | SpacePermission.StartKickPoll | SpacePermission.VoteKick
+        | SpacePermission.ManageChannels | SpacePermission.ManageRoles | SpacePermission.ManageServer | SpacePermission.CreateInvites
+        | SpacePermission.RequestRemoteControl | SpacePermission.MuteMembers | SpacePermission.Administrator;
+
+    /// <summary>
+    /// O que o "@todos" dá enquanto o dono não muda: o que todo mundo já fazia na 1.5 (canais livres, transmitir,
+    /// chat, voz, convites) e as enquetes de expulsão. Expulsar, banir, cargos e foto ficam com o dono.
+    /// </summary>
+    public const SpacePermission EveryoneDefault = SpacePermission.ViewStreams | SpacePermission.Stream | SpacePermission.SendMessages
+        | SpacePermission.Voice | SpacePermission.StartKickPoll | SpacePermission.VoteKick | SpacePermission.ManageChannels
+        | SpacePermission.CreateInvites | SpacePermission.RequestRemoteControl;
+
+    /// <summary>As permissões que deixam mudar o servidor (quem tem alguma delas assina o que faz).</summary>
+    public const SpacePermission Governing = SpacePermission.ManageRoles | SpacePermission.Kick | SpacePermission.Ban | SpacePermission.ManageServer
+        | SpacePermission.Administrator;
+
+    /// <summary>Só as permissões que existem; com <see cref="SpacePermission.Administrator"/>, todas.</summary>
+    public static SpacePermission Expand(SpacePermission permissions)
+    {
+        permissions &= All;
+        return permissions.HasFlag(SpacePermission.Administrator) ? All : permissions;
+    }
+
+    /// <summary>Cada permissão com o nome e a explicação que aparecem na tela de cargos, na ordem da tela.</summary>
+    public static IReadOnlyList<(SpacePermission Permission, string Name, string Description)> Catalog { get; } =
+    [
+        (SpacePermission.Administrator, "Administrador", "Pode tudo, menos transferir o servidor (isso é só do dono)."),
+        (SpacePermission.ManageServer, "Gerenciar o servidor", "Muda o nome, a foto e a cor do servidor."),
+        (SpacePermission.ManageRoles, "Gerenciar cargos", "Cria e muda cargos abaixo do seu, e dá ou tira esses cargos de quem está abaixo."),
+        (SpacePermission.ManageChannels, "Gerenciar canais", "Cria, renomeia e apaga canais de texto e de voz."),
+        (SpacePermission.Kick, "Expulsar", "Tira alguém do servidor por até 24 horas."),
+        (SpacePermission.Ban, "Banir", "Tira alguém do servidor por mais tempo ou para sempre, e desfaz banimentos."),
+        (SpacePermission.ManageMessages, "Excluir mensagens dos outros", "Apaga mensagens de quem está abaixo (as suas, todo mundo apaga)."),
+        (SpacePermission.MuteMembers, "Silenciar na voz", "Deixa alguém sem microfone na voz do servidor."),
+        (SpacePermission.StartKickPoll, "Abrir enquete de expulsão", "Pergunta ao servidor se alguém deve sair."),
+        (SpacePermission.VoteKick, "Votar em enquetes de expulsão", "Conta como voto nas enquetes."),
+        (SpacePermission.Stream, "Transmitir", "Transmite tela, câmera ou festa de música para o servidor."),
+        (SpacePermission.ViewStreams, "Assistir", "Assiste às transmissões do servidor."),
+        (SpacePermission.RequestRemoteControl, "Pedir controle remoto", "Pede para mexer no PC de quem transmite (quem transmite decide)."),
+        (SpacePermission.SendMessages, "Mandar mensagens", "Escreve nos canais de texto."),
+        (SpacePermission.Voice, "Entrar na voz", "Entra nos canais de voz."),
+        (SpacePermission.CreateInvites, "Convidar", "Copia e manda o convite do servidor."),
+    ];
+}
+
+/// <summary>
+/// (1.6.0) Um cargo do servidor. <see cref="Position"/> é a altura na lista: quem tem um cargo mais alto manda em quem
+/// está abaixo (como no Discord). O "@todos" tem a posição 0 e não pode ser apagado; o dono fica acima de todos.
+/// </summary>
+public sealed record SpaceRole(string Id, string Name, int Color, SpacePermission Permissions, int Position)
+{
+    public const string EveryoneId = "todos";
+    public const string EveryoneName = "@todos";
+    public const int IdLength = 12;
+    public const int MaxNameLength = 32;
+    public const int MaxPosition = 9999;
+
+    public bool IsEveryone => Id == EveryoneId;
+
+    /// <summary>As permissões de verdade (com <see cref="SpacePermission.Administrator"/>, todas).</summary>
+    public SpacePermission Effective => SpacePermissions.Expand(Permissions);
+
+    public static SpaceRole Everyone(SpacePermission permissions = SpacePermissions.EveryoneDefault)
+        => new(EveryoneId, EveryoneName, 0, permissions & SpacePermissions.All, 0);
+
+    public static bool IsValidId(string? id)
+        => id == EveryoneId || (id is { Length: IdLength } && id.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f')));
+
+    public static string NewId() => Convert.ToHexString(RandomNumberGenerator.GetBytes(IdLength / 2)).ToLowerInvariant();
+
+    /// <summary>Nome do cargo: sem caracteres de controle nem invisíveis, sem espaços sobrando, até 32 letras.</summary>
+    public static string CleanName(string? name)
+    {
+        var clean = RoomPacket.CleanName(name);
+        if (clean.Length > MaxNameLength) clean = clean[..(char.IsHighSurrogate(clean[MaxNameLength - 1]) ? MaxNameLength - 1 : MaxNameLength)].TrimEnd();
+        return clean;
+    }
+}
+
+/// <summary>(1.6.0) O que um registro de cargos muda (o tipo da chave do registro).</summary>
+public enum GovernanceKind : byte
+{
+    /// <summary>Um cargo (chave: o id do cargo).</summary>
+    Role = 1,
+    /// <summary>Os cargos de uma pessoa (chave: o id da pessoa).</summary>
+    Member = 2,
+    /// <summary>Expulsão ou banimento de uma pessoa (chave: o id da pessoa).</summary>
+    Sanction = 3,
+    /// <summary>Nome, foto e cor do servidor (chave: "perfil").</summary>
+    Profile = 4,
+}
+
+/// <summary>(1.6.0) A definição de um cargo, como vai no registro.</summary>
+public sealed record RoleDefinition(string Name, int Color, SpacePermission Permissions, int Position, bool Deleted = false);
+
+/// <summary>
+/// (1.6.0) Os cargos de uma pessoa. <see cref="Key"/> é a chave de assinatura dela (65 bytes, ou vazio): quem dá o
+/// cargo diz qual chave é da pessoa, e é com ela que se confere o que a pessoa assinar com o poder do cargo.
+/// </summary>
+public sealed record MemberGrant(byte[] Key, IReadOnlyList<string> Roles);
+
+/// <summary>
+/// (1.6.0) Expulsão ou banimento. <see cref="Until"/> é a hora (ms desde 1970) em que a pessoa pode voltar:
+/// <see cref="Permanent"/> é para sempre e 0 desfaz. <see cref="Proof"/> é o resultado de uma enquete (vazio quando
+/// quem assina tem a permissão), conferido por <see cref="SpaceGovernance.PollProofValidator"/>.
+/// </summary>
+public sealed record SpaceSanction(long Until, string Reason, byte[] Proof)
+{
+    public const long Permanent = long.MaxValue;
+    public const int MaxReasonLength = 120;
+    public const int MaxProofBytes = 900;
+
+    public bool Lifted => Until == 0;
+    public bool IsPermanent => Until == Permanent;
+
+    public bool ActiveAt(DateTimeOffset now) => !Lifted && (IsPermanent || Until > now.ToUnixTimeMilliseconds());
+}
+
+/// <summary>(1.6.0) Nome, foto e cor do servidor, iguais para todo mundo (quem tem "Gerenciar o servidor" muda).</summary>
+public sealed record SpaceProfile(string Name, RoomBlobRef? Icon, int Color)
+{
+    /// <summary>A foto do servidor: até 96 KB (o mesmo da foto de perfil), PNG ou JPEG quadrado.</summary>
+    public const int MaxIconBytes = RoomBlob.MaxAvatarBytes;
+}
+
+/// <summary>(1.6.0) Quem o convite diz que é o dono (id e o começo do hash da chave dele), para ninguém se passar por ele.</summary>
+public sealed record SpaceOwnerHint(Guid Owner, byte[] KeyHash)
+{
+    public bool Matches(SpaceCharter charter)
+        => charter.Owner == Owner && KeyHash.Length == 8 && SpaceSigner.ShortHash(charter.OwnerKey).AsSpan().SequenceEqual(KeyHash);
+
+    public override string ToString() => $"{Owner:N}:{Convert.ToHexString(KeyHash).ToLowerInvariant()}";
+
+    public static SpaceOwnerHint? Parse(string? text)
+    {
+        if (text is null) return null;
+        var parts = text.Split(':');
+        if (parts.Length != 2 || !Guid.TryParseExact(parts[0], "N", out var owner) || owner == Guid.Empty || parts[1].Length != 16) return null;
+        try { return new SpaceOwnerHint(owner, Convert.FromHexString(parts[1])); }
+        catch (FormatException) { return null; }
+    }
+}
+
+/// <summary>
+/// (1.6.0) A certidão do dono do servidor: quem é o dono e a chave dele, assinada. A primeira (geração 0) é assinada
+/// pelo próprio dono quando ele cria o servidor; cada transferência é uma geração nova assinada pelo dono anterior.
+/// </summary>
+public sealed class SpaceCharter
+{
+    public const int WireBytes = 16 + SpaceSigner.PublicKeyBytes + 8 + 4 + SpaceSigner.SignatureBytes;
+
+    public SpaceCharter(Guid owner, byte[] ownerKey, long created, int epoch, byte[] signature)
+    {
+        Owner = owner;
+        OwnerKey = ownerKey;
+        Created = created;
+        Epoch = epoch;
+        Signature = signature;
+    }
+
+    public Guid Owner { get; }
+    public byte[] OwnerKey { get; }
+    public long Created { get; }
+    public int Epoch { get; }
+    public byte[] Signature { get; }
+
+    public string OwnerFingerprint => SpaceSigner.Fingerprint(OwnerKey);
+
+    public bool SameAs(SpaceCharter other)
+        => Owner == other.Owner && Created == other.Created && Epoch == other.Epoch && OwnerKey.AsSpan().SequenceEqual(other.OwnerKey)
+           && Signature.AsSpan().SequenceEqual(other.Signature);
+
+    internal static byte[] SignedData(ReadOnlySpan<byte> tag, Guid owner, ReadOnlySpan<byte> ownerKey, long created, int epoch)
+    {
+        var data = new byte[10 + tag.Length + 16 + ownerKey.Length + 12];
+        "SFCHARTER1"u8.CopyTo(data);
+        var offset = 10;
+        tag.CopyTo(data.AsSpan(offset)); offset += tag.Length;
+        owner.TryWriteBytes(data.AsSpan(offset, 16), bigEndian: true, out _); offset += 16;
+        ownerKey.CopyTo(data.AsSpan(offset)); offset += ownerKey.Length;
+        BinaryPrimitives.WriteInt64BigEndian(data.AsSpan(offset), created); offset += 8;
+        BinaryPrimitives.WriteInt32BigEndian(data.AsSpan(offset), epoch);
+        return data;
+    }
+
+    /// <summary>A certidão da geração 0: <paramref name="signer"/> é o dono.</summary>
+    public static SpaceCharter Create(ReadOnlySpan<byte> tag, SpaceSigner signer, Guid owner, DateTimeOffset now)
+    {
+        var created = now.ToUnixTimeMilliseconds();
+        return new SpaceCharter(owner, signer.PublicKey, created, 0, signer.Sign(SignedData(tag, owner, signer.PublicKey, created, 0)));
+    }
+
+    /// <summary>Transfere: <paramref name="currentOwner"/> assina a geração seguinte com o novo dono.</summary>
+    public static SpaceCharter Transfer(ReadOnlySpan<byte> tag, SpaceCharter previous, SpaceSigner currentOwner, Guid newOwner, byte[] newOwnerKey, DateTimeOffset now)
+    {
+        var created = Math.Max(now.ToUnixTimeMilliseconds(), previous.Created + 1);
+        var epoch = previous.Epoch + 1;
+        return new SpaceCharter(newOwner, newOwnerKey, created, epoch, currentOwner.Sign(SignedData(tag, newOwner, newOwnerKey, created, epoch)));
+    }
+
+    /// <summary>
+    /// A corrente de certidões é válida: começa na geração 0 assinada pelo próprio dono e cada uma seguinte foi assinada
+    /// pelo dono da anterior, com a hora sempre andando para frente.
+    /// </summary>
+    public static bool IsValidChain(ReadOnlySpan<byte> tag, IReadOnlyList<SpaceCharter> chain)
+    {
+        if (chain.Count == 0 || chain.Count > SpaceGovernance.MaxCharterChain) return false;
+        for (var i = 0; i < chain.Count; i++)
+        {
+            var charter = chain[i];
+            if (charter.Epoch != i || charter.Owner == Guid.Empty || !SpaceSigner.IsValidPublicKey(charter.OwnerKey) || charter.Created <= 0) return false;
+            var signer = i == 0 ? charter.OwnerKey : chain[i - 1].OwnerKey;
+            if (i > 0 && charter.Created <= chain[i - 1].Created) return false;
+            if (!SpaceSigner.Verify(signer, SignedData(tag, charter.Owner, charter.OwnerKey, charter.Created, charter.Epoch), charter.Signature)) return false;
+        }
+        return true;
+    }
+
+    public void Write(Span<byte> destination)
+    {
+        Owner.TryWriteBytes(destination[..16], bigEndian: true, out _);
+        OwnerKey.CopyTo(destination[16..]);
+        BinaryPrimitives.WriteInt64BigEndian(destination[(16 + SpaceSigner.PublicKeyBytes)..], Created);
+        BinaryPrimitives.WriteInt32BigEndian(destination[(24 + SpaceSigner.PublicKeyBytes)..], Epoch);
+        Signature.CopyTo(destination[(28 + SpaceSigner.PublicKeyBytes)..]);
+    }
+
+    public byte[] ToBytes()
+    {
+        var bytes = new byte[WireBytes];
+        Write(bytes);
+        return bytes;
+    }
+
+    public static SpaceCharter? Read(ReadOnlySpan<byte> data)
+    {
+        if (data.Length != WireBytes) return null;
+        var owner = new Guid(data[..16], bigEndian: true);
+        var key = data.Slice(16, SpaceSigner.PublicKeyBytes).ToArray();
+        var created = BinaryPrimitives.ReadInt64BigEndian(data[(16 + SpaceSigner.PublicKeyBytes)..]);
+        var epoch = BinaryPrimitives.ReadInt32BigEndian(data[(24 + SpaceSigner.PublicKeyBytes)..]);
+        var signature = data[(28 + SpaceSigner.PublicKeyBytes)..].ToArray();
+        return owner == Guid.Empty || !SpaceSigner.IsValidPublicKey(key) || epoch < 0 ? null : new SpaceCharter(owner, key, created, epoch, signature);
+    }
+}
+
+/// <summary>
+/// (1.6.0) Um registro assinado dos cargos do servidor: o que muda (<see cref="Kind"/> e <see cref="Key"/>), quando
+/// (<see cref="Version"/>, ms), quem assinou e o conteúdo. Cada PC guarda os registros, manda para quem chega e
+/// calcula o mesmo resultado (<see cref="SpaceGovernance.State"/>), mesmo com o dono desligado.
+/// </summary>
+public sealed class GovernanceEntry
+{
+    public const int MaxKeyBytes = 40;
+    public const int MaxPayloadBytes = 1000;
+    public const string ProfileKey = "perfil";
+    private string? _id;
+
+    public GovernanceEntry(GovernanceKind kind, string key, long version, Guid author, byte[] payload, byte[] signature)
+    {
+        Kind = kind;
+        Key = key;
+        Version = version;
+        Author = author;
+        Payload = payload;
+        Signature = signature;
+    }
+
+    public GovernanceKind Kind { get; }
+    public string Key { get; }
+    public long Version { get; }
+    public Guid Author { get; }
+    public byte[] Payload { get; }
+    public byte[] Signature { get; }
+
+    /// <summary>Identifica o registro (SHA-256 dos bytes, com a assinatura): o mesmo registro tem o mesmo id em todo PC.</summary>
+    public string Id => _id ??= Convert.ToHexString(SHA256.HashData(ToBytes())).ToLowerInvariant();
+
+    /// <summary>O id da pessoa (nos registros de cargos de uma pessoa e de expulsão).</summary>
+    public Guid? Target => Kind is GovernanceKind.Member or GovernanceKind.Sanction && Guid.TryParseExact(Key, "N", out var id) && id != Guid.Empty ? id : null;
+
+    /// <summary>A chave e o tipo têm o formato certo.</summary>
+    public bool HasValidKey => Kind switch
+    {
+        GovernanceKind.Role => SpaceRole.IsValidId(Key),
+        GovernanceKind.Member or GovernanceKind.Sanction => Target is not null,
+        GovernanceKind.Profile => Key == ProfileKey,
+        _ => false,
+    };
+
+    internal static byte[] SignedData(ReadOnlySpan<byte> tag, GovernanceKind kind, string key, long version, Guid author, ReadOnlySpan<byte> payload)
+    {
+        var keyBytes = Encoding.ASCII.GetBytes(key);
+        var data = new byte[6 + tag.Length + 1 + 1 + keyBytes.Length + 8 + 16 + 2 + payload.Length];
+        "SFGOV1"u8.CopyTo(data);
+        var offset = 6;
+        tag.CopyTo(data.AsSpan(offset)); offset += tag.Length;
+        data[offset++] = (byte)kind;
+        data[offset++] = (byte)keyBytes.Length;
+        keyBytes.CopyTo(data, offset); offset += keyBytes.Length;
+        BinaryPrimitives.WriteInt64BigEndian(data.AsSpan(offset), version); offset += 8;
+        author.TryWriteBytes(data.AsSpan(offset, 16), bigEndian: true, out _); offset += 16;
+        BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(offset), (ushort)payload.Length); offset += 2;
+        payload.CopyTo(data.AsSpan(offset));
+        return data;
+    }
+
+    /// <summary>Monta e assina um registro.</summary>
+    public static GovernanceEntry Create(ReadOnlySpan<byte> tag, SpaceSigner signer, GovernanceKind kind, string key, long version, Guid author, byte[] payload)
+        => new(kind, key, version, author, payload, signer.Sign(SignedData(tag, kind, key, version, author, payload)));
+
+    /// <summary>A assinatura bate com <paramref name="publicKey"/>.</summary>
+    public bool VerifyWith(ReadOnlySpan<byte> tag, ReadOnlySpan<byte> publicKey)
+        => SpaceSigner.Verify(publicKey, SignedData(tag, Kind, Key, Version, Author, Payload), Signature);
+
+    public int WireLength => 1 + 1 + Encoding.ASCII.GetByteCount(Key) + 8 + 16 + 2 + Payload.Length + SpaceSigner.SignatureBytes;
+
+    public int Write(Span<byte> destination)
+    {
+        var keyBytes = Encoding.ASCII.GetBytes(Key);
+        var offset = 0;
+        destination[offset++] = (byte)Kind;
+        destination[offset++] = (byte)keyBytes.Length;
+        keyBytes.CopyTo(destination[offset..]); offset += keyBytes.Length;
+        BinaryPrimitives.WriteInt64BigEndian(destination[offset..], Version); offset += 8;
+        Author.TryWriteBytes(destination.Slice(offset, 16), bigEndian: true, out _); offset += 16;
+        BinaryPrimitives.WriteUInt16BigEndian(destination[offset..], (ushort)Payload.Length); offset += 2;
+        Payload.CopyTo(destination[offset..]); offset += Payload.Length;
+        Signature.CopyTo(destination[offset..]); offset += Signature.Length;
+        return offset;
+    }
+
+    public byte[] ToBytes()
+    {
+        var bytes = new byte[WireLength];
+        Write(bytes);
+        return bytes;
+    }
+
+    /// <summary>Lê um registro a partir de <paramref name="offset"/> (que anda). Null se estiver malformado.</summary>
+    public static GovernanceEntry? Read(ReadOnlySpan<byte> data, ref int offset)
+    {
+        if (offset + 2 > data.Length) return null;
+        var kind = (GovernanceKind)data[offset];
+        var keyLength = data[offset + 1];
+        if (keyLength == 0 || keyLength > MaxKeyBytes || offset + 2 + keyLength + 26 > data.Length) return null;
+        var start = offset + 2;
+        foreach (var b in data.Slice(start, keyLength)) if (b is < 0x21 or > 0x7E) return null;
+        var key = Encoding.ASCII.GetString(data.Slice(start, keyLength));
+        var at = start + keyLength;
+        var version = BinaryPrimitives.ReadInt64BigEndian(data[at..]); at += 8;
+        var author = new Guid(data.Slice(at, 16), bigEndian: true); at += 16;
+        var payloadLength = BinaryPrimitives.ReadUInt16BigEndian(data[at..]); at += 2;
+        if (payloadLength > MaxPayloadBytes || at + payloadLength + SpaceSigner.SignatureBytes > data.Length) return null;
+        var payload = data.Slice(at, payloadLength).ToArray(); at += payloadLength;
+        var signature = data.Slice(at, SpaceSigner.SignatureBytes).ToArray(); at += SpaceSigner.SignatureBytes;
+        offset = at;
+        var entry = new GovernanceEntry(kind, key, version, author, payload, signature);
+        return Enum.IsDefined(kind) && author != Guid.Empty && version > 0 && entry.HasValidKey ? entry : null;
+    }
+
+    public static GovernanceEntry? FromBytes(ReadOnlySpan<byte> data)
+    {
+        var offset = 0;
+        var entry = Read(data, ref offset);
+        return entry is not null && offset == data.Length ? entry : null;
+    }
+}
+
+/// <summary>(1.6.0) O conteúdo de cada tipo de registro, em bytes.</summary>
+public static class GovernancePayload
+{
+    private const byte DeletedFlag = 1;
+
+    public static byte[] Role(RoleDefinition role)
+    {
+        var name = Encoding.UTF8.GetBytes(RoomPacket.TrimToBytes(SpaceRole.CleanName(role.Name), SpaceRole.MaxNameLength * 4));
+        var data = new byte[1 + name.Length + 4 + 8 + 4 + 1];
+        var offset = 0;
+        data[offset++] = (byte)name.Length;
+        name.CopyTo(data, offset); offset += name.Length;
+        BinaryPrimitives.WriteInt32BigEndian(data.AsSpan(offset), role.Color & 0xFFFFFF); offset += 4;
+        BinaryPrimitives.WriteUInt64BigEndian(data.AsSpan(offset), (ulong)(role.Permissions & SpacePermissions.All)); offset += 8;
+        BinaryPrimitives.WriteInt32BigEndian(data.AsSpan(offset), role.Position); offset += 4;
+        data[offset] = role.Deleted ? DeletedFlag : (byte)0;
+        return data;
+    }
+
+    public static RoleDefinition? ReadRole(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 1) return null;
+        var nameLength = data[0];
+        if (data.Length != 1 + nameLength + 17) return null;
+        string name;
+        try { name = new UTF8Encoding(false, true).GetString(data.Slice(1, nameLength)); }
+        catch (DecoderFallbackException) { return null; }
+        var offset = 1 + nameLength;
+        var color = BinaryPrimitives.ReadInt32BigEndian(data[offset..]) & 0xFFFFFF; offset += 4;
+        var permissions = (SpacePermission)BinaryPrimitives.ReadUInt64BigEndian(data[offset..]) & SpacePermissions.All; offset += 8;
+        var position = BinaryPrimitives.ReadInt32BigEndian(data[offset..]); offset += 4;
+        var deleted = (data[offset] & DeletedFlag) != 0;
+        var clean = SpaceRole.CleanName(name);
+        if (position is < 0 or > SpaceRole.MaxPosition || (!deleted && clean.Length == 0)) return null;
+        return new RoleDefinition(clean, color, permissions, position, deleted);
+    }
+
+    public static byte[] Member(MemberGrant grant)
+    {
+        var roles = grant.Roles.Where(SpaceRole.IsValidId).Where(r => r != SpaceRole.EveryoneId).Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal).Take(SpaceGovernance.MaxRolesPerMember).ToList();
+        var key = SpaceSigner.IsValidPublicKey(grant.Key) ? grant.Key : [];
+        var data = new byte[1 + key.Length + 1 + roles.Count * (1 + SpaceRole.IdLength)];
+        var offset = 0;
+        data[offset++] = (byte)key.Length;
+        key.CopyTo(data, offset); offset += key.Length;
+        data[offset++] = (byte)roles.Count;
+        foreach (var role in roles)
+        {
+            var bytes = Encoding.ASCII.GetBytes(role);
+            data[offset++] = (byte)bytes.Length;
+            bytes.CopyTo(data, offset); offset += bytes.Length;
+        }
+        return data[..offset];
+    }
+
+    public static MemberGrant? ReadMember(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 2) return null;
+        var keyLength = data[0];
+        if (keyLength is not 0 and not SpaceSigner.PublicKeyBytes || data.Length < 2 + keyLength) return null;
+        var key = data.Slice(1, keyLength).ToArray();
+        if (keyLength > 0 && !SpaceSigner.IsValidPublicKey(key)) return null;
+        var offset = 1 + keyLength;
+        var count = data[offset++];
+        if (count > SpaceGovernance.MaxRolesPerMember) return null;
+        var roles = new List<string>(count);
+        for (var i = 0; i < count; i++)
+        {
+            if (offset >= data.Length) return null;
+            var length = data[offset++];
+            if (offset + length > data.Length) return null;
+            var id = Encoding.ASCII.GetString(data.Slice(offset, length));
+            offset += length;
+            if (!SpaceRole.IsValidId(id) || id == SpaceRole.EveryoneId) return null;
+            if (!roles.Contains(id)) roles.Add(id);
+        }
+        return offset == data.Length ? new MemberGrant(key, roles) : null;
+    }
+
+    public static byte[] Sanction(SpaceSanction sanction)
+    {
+        var reason = Encoding.UTF8.GetBytes(RoomPacket.TrimToBytes(CleanReason(sanction.Reason), 255));
+        var proof = sanction.Proof.Length <= SpaceSanction.MaxProofBytes ? sanction.Proof : [];
+        var data = new byte[8 + 1 + reason.Length + 2 + proof.Length];
+        BinaryPrimitives.WriteInt64BigEndian(data, sanction.Until);
+        data[8] = (byte)reason.Length;
+        reason.CopyTo(data, 9);
+        BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(9 + reason.Length), (ushort)proof.Length);
+        proof.CopyTo(data, 11 + reason.Length);
+        return data;
+    }
+
+    public static SpaceSanction? ReadSanction(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 11) return null;
+        var until = BinaryPrimitives.ReadInt64BigEndian(data);
+        var reasonLength = data[8];
+        if (data.Length < 11 + reasonLength) return null;
+        string reason;
+        try { reason = new UTF8Encoding(false, true).GetString(data.Slice(9, reasonLength)); }
+        catch (DecoderFallbackException) { return null; }
+        var proofLength = BinaryPrimitives.ReadUInt16BigEndian(data[(9 + reasonLength)..]);
+        if (proofLength > SpaceSanction.MaxProofBytes || data.Length != 11 + reasonLength + proofLength || until < 0) return null;
+        return new SpaceSanction(until, CleanReason(reason), data.Slice(11 + reasonLength, proofLength).ToArray());
+    }
+
+    public static byte[] Profile(SpaceProfile profile)
+    {
+        var name = Encoding.UTF8.GetBytes(RoomPacket.TrimToBytes(RoomSpace.CleanName(profile.Name), RoomSpace.MaxNameLength * 4));
+        var hasIcon = profile.Icon is { } icon && RoomBlob.TryParseId(icon.Id, out _) && icon.Size is > 0 and <= SpaceProfile.MaxIconBytes;
+        var data = new byte[1 + name.Length + 1 + (hasIcon ? RoomBlob.IdBytes + 4 : 0) + 4];
+        var offset = 0;
+        data[offset++] = (byte)name.Length;
+        name.CopyTo(data, offset); offset += name.Length;
+        data[offset++] = hasIcon ? (byte)(RoomBlob.IdBytes + 4) : (byte)0;
+        if (hasIcon && RoomBlob.TryParseId(profile.Icon!.Id, out var hash))
+        {
+            hash.CopyTo(data, offset); offset += RoomBlob.IdBytes;
+            BinaryPrimitives.WriteInt32BigEndian(data.AsSpan(offset), profile.Icon.Size); offset += 4;
+        }
+        BinaryPrimitives.WriteInt32BigEndian(data.AsSpan(offset), profile.Color & 0xFFFFFF);
+        return data;
+    }
+
+    public static SpaceProfile? ReadProfile(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 6) return null;
+        var nameLength = data[0];
+        if (data.Length < 1 + nameLength + 1 + 4) return null;
+        string name;
+        try { name = new UTF8Encoding(false, true).GetString(data.Slice(1, nameLength)); }
+        catch (DecoderFallbackException) { return null; }
+        var offset = 1 + nameLength;
+        var iconLength = data[offset++];
+        if (iconLength is not 0 and not RoomBlob.IdBytes + 4 || data.Length != offset + iconLength + 4) return null;
+        RoomBlobRef? icon = null;
+        if (iconLength > 0)
+        {
+            var size = BinaryPrimitives.ReadInt32BigEndian(data[(offset + RoomBlob.IdBytes)..]);
+            if (size is <= 0 or > SpaceProfile.MaxIconBytes) return null;
+            icon = new RoomBlobRef(RoomBlob.IdText(data.Slice(offset, RoomBlob.IdBytes)), size);
+            offset += iconLength;
+        }
+        var color = BinaryPrimitives.ReadInt32BigEndian(data[offset..]) & 0xFFFFFF;
+        return new SpaceProfile(RoomSpace.CleanName(name), icon, color);
+    }
+
+    /// <summary>O motivo de uma expulsão: uma linha, sem caracteres de controle, até 120 letras.</summary>
+    public static string CleanReason(string? reason)
+    {
+        var clean = RoomPacket.CleanText(reason).ReplaceLineEndings(" ");
+        return clean.Length <= SpaceSanction.MaxReasonLength ? clean : clean[..SpaceSanction.MaxReasonLength].TrimEnd();
+    }
+}
+
+/// <summary>
+/// (1.6.0) Como o servidor está agora (o resultado dos registros): quem é o dono, os cargos, quem tem qual cargo, quem
+/// está expulso e o perfil. Não muda: cada mudança gera um novo. Pode ser lido de qualquer thread.
+/// </summary>
+public sealed class SpaceGovernanceState
+{
+    private static readonly IReadOnlyList<string> NoRoles = [];
+
+    internal SpaceGovernanceState(SpaceCharter? charter, IReadOnlyDictionary<string, SpaceRole> roles,
+        IReadOnlyDictionary<Guid, MemberGrant> members, IReadOnlyDictionary<Guid, SpaceSanction> sanctions, SpaceProfile? profile)
+    {
+        Charter = charter;
+        Roles = roles;
+        Members = members;
+        Sanctions = sanctions;
+        Profile = profile;
+        Everyone = roles.GetValueOrDefault(SpaceRole.EveryoneId) ?? SpaceRole.Everyone();
+    }
+
+    /// <summary>Sem dono ainda (servidor da 1.5, ou ninguém reivindicou): todo mundo tem o "@todos" padrão e ninguém manda.</summary>
+    public static SpaceGovernanceState Unowned { get; } = new(null,
+        new Dictionary<string, SpaceRole> { [SpaceRole.EveryoneId] = SpaceRole.Everyone() },
+        new Dictionary<Guid, MemberGrant>(), new Dictionary<Guid, SpaceSanction>(), null);
+
+    public SpaceCharter? Charter { get; }
+    public Guid? Owner => Charter?.Owner;
+    public byte[]? OwnerKey => Charter?.OwnerKey;
+    public bool HasOwner => Charter is not null;
+
+    /// <summary>Os cargos que existem (com o "@todos"), pelo id.</summary>
+    public IReadOnlyDictionary<string, SpaceRole> Roles { get; }
+
+    /// <summary>Quem tem cargos (e a chave de assinatura que quem deu o cargo disse ser da pessoa).</summary>
+    public IReadOnlyDictionary<Guid, MemberGrant> Members { get; }
+
+    /// <summary>A última expulsão ou banimento de cada pessoa (inclusive as desfeitas e as que já acabaram).</summary>
+    public IReadOnlyDictionary<Guid, SpaceSanction> Sanctions { get; }
+
+    /// <summary>Nome, foto e cor do servidor (null enquanto ninguém mudou).</summary>
+    public SpaceProfile? Profile { get; }
+
+    public SpaceRole Everyone { get; }
+
+    /// <summary>Os cargos do mais alto para o mais baixo (o "@todos" por último).</summary>
+    public IReadOnlyList<SpaceRole> OrderedRoles => Roles.Values.OrderByDescending(r => r.Position).ThenBy(r => r.Name, StringComparer.CurrentCultureIgnoreCase)
+        .ThenBy(r => r.Id, StringComparer.Ordinal).ToList();
+
+    public bool IsOwner(Guid member) => Charter is { } charter && charter.Owner == member;
+
+    /// <summary>Os cargos de uma pessoa (sem o "@todos"), do mais alto para o mais baixo.</summary>
+    public IReadOnlyList<SpaceRole> RolesOf(Guid member)
+    {
+        if (!Members.TryGetValue(member, out var grant)) return [];
+        return grant.Roles.Select(id => Roles.GetValueOrDefault(id)).OfType<SpaceRole>().OrderByDescending(r => r.Position).ToList();
+    }
+
+    /// <summary>Os ids dos cargos de uma pessoa que existem (sem o "@todos").</summary>
+    public IReadOnlyList<string> RoleIdsOf(Guid member)
+        => Members.TryGetValue(member, out var grant) ? grant.Roles.Where(Roles.ContainsKey).ToList() : NoRoles;
+
+    /// <summary>O que a pessoa pode fazer: o dono, tudo; os outros, o "@todos" mais os cargos dela.</summary>
+    public SpacePermission PermissionsOf(Guid member)
+    {
+        if (IsOwner(member)) return SpacePermissions.All;
+        var permissions = Everyone.Permissions;
+        foreach (var role in RolesOf(member)) permissions |= role.Permissions;
+        return SpacePermissions.Expand(permissions);
+    }
+
+    /// <summary>A pessoa tem todas as permissões de <paramref name="permission"/>.</summary>
+    public bool Can(Guid member, SpacePermission permission) => (PermissionsOf(member) & permission) == permission;
+
+    /// <summary>A altura da pessoa: o dono acima de todos; os outros, o cargo mais alto (0 sem cargo).</summary>
+    public int RankOf(Guid member)
+    {
+        if (IsOwner(member)) return int.MaxValue;
+        var rank = 0;
+        foreach (var role in RolesOf(member)) rank = Math.Max(rank, role.Position);
+        return rank;
+    }
+
+    /// <summary>
+    /// <paramref name="actor"/> pode usar <paramref name="permission"/> contra <paramref name="target"/>: tem a
+    /// permissão, está acima dele e não é ele mesmo. Ninguém age contra o dono.
+    /// </summary>
+    public bool CanActOn(Guid actor, Guid target, SpacePermission permission)
+        => actor != target && !IsOwner(target) && Can(actor, permission) && RankOf(actor) > RankOf(target);
+
+    /// <summary>A chave com que se confere o que a pessoa assina com o poder de um cargo (null: ela não tem como assinar).</summary>
+    public byte[]? KeyOf(Guid member)
+    {
+        if (Charter is { } charter && charter.Owner == member) return charter.OwnerKey;
+        return Members.TryGetValue(member, out var grant) && grant.Key.Length == SpaceSigner.PublicKeyBytes ? grant.Key : null;
+    }
+
+    /// <summary>A expulsão ou o banimento em vigor (null se a pessoa pode estar no servidor). O dono nunca.</summary>
+    public SpaceSanction? ActiveSanction(Guid member, DateTimeOffset now)
+        => !IsOwner(member) && Sanctions.TryGetValue(member, out var sanction) && sanction.ActiveAt(now) ? sanction : null;
+
+    public bool IsExcluded(Guid member, DateTimeOffset now) => ActiveSanction(member, now) is not null;
+
+    /// <summary>A cor do nome da pessoa (a do cargo mais alto com cor), ou null.</summary>
+    public int? ColorOf(Guid member) => RolesOf(member).FirstOrDefault(r => r.Color != 0)?.Color;
+}
+
+/// <summary>(1.6.0) Os cargos de um servidor como ficam guardados em "servers.json" (registros em base64).</summary>
+public sealed class SpaceGovernanceData
+{
+    public List<string> Charters { get; set; } = [];
+    public List<string> Entries { get; set; } = [];
+    /// <summary>Quem o convite disse ser o dono ("id:hash").</summary>
+    public string? ExpectedOwner { get; set; }
+    /// <summary>Servidor criado neste PC na 1.6.0 que ainda não tem dono: vira seu se ninguém mais aparecer com um.</summary>
+    public bool AutoClaim { get; set; }
+}
+
+/// <summary>
+/// (1.6.0) Os cargos e o dono de um servidor, iguais em todos os PCs dele, sem servidor central.
+/// </summary>
+/// <remarks>
+/// <para><b>Dono</b>: quem cria o servidor assina a certidão (<see cref="SpaceCharter"/>) com a chave dele. Cada PC fixa
+/// a primeira certidão que vê (ou a que o convite indicou) e não troca por outra; uma certidão diferente vira um aviso
+/// (<see cref="ConflictDetected"/>). Só o dono transfere.</para>
+/// <para><b>Registros</b>: cada mudança é um <see cref="GovernanceEntry"/> assinado. O resultado
+/// (<see cref="State"/>) é calculado do mesmo jeito em todo PC: primeiro o que o dono assinou, depois quem manda, do
+/// cargo mais alto para o mais baixo, cada um só podendo mexer no que está abaixo dele (como no Discord). Por registro
+/// vale o mais novo que foi permitido. Como ninguém mexe em quem está acima, a ordem não cria ciclos.</para>
+/// <para>Tirar o poder de alguém desfaz o que essa pessoa fez com ele (os registros dela deixam de valer). O registro
+/// anterior de outra pessoa sobre a mesma coisa volta a valer.</para>
+/// </remarks>
+public sealed class SpaceGovernance
+{
+    /// <summary>Até quantas certidões (a criação e 7 transferências): a corrente inteira cabe num pacote.</summary>
+    public const int MaxCharterChain = 8;
+    public const int MaxEntries = 4096;
+    public const int MaxAuthorsPerKey = 6;
+    public const int MaxRoles = 64;
+    public const int MaxRolesPerMember = 16;
+    public static readonly TimeSpan MaxClockSkew = TimeSpan.FromMinutes(10);
+    /// <summary>Até quanto tempo uma expulsão é só "expulsar" (mais que isso é banimento).</summary>
+    public static readonly TimeSpan KickMaximum = TimeSpan.FromHours(24);
+
+    private readonly object _gate = new();
+    private readonly byte[] _tag;
+    private readonly List<SpaceCharter> _charters = [];
+    private readonly Dictionary<(GovernanceKind, string), Dictionary<Guid, GovernanceEntry>> _entries = [];
+    private readonly Dictionary<string, string> _verified = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _conflictsSeen = new(StringComparer.Ordinal);
+    private readonly List<GovernanceEntry> _waiting = [];
+    private int _count;
+    private SpaceGovernanceState _state = SpaceGovernanceState.Unowned;
+    private IReadOnlyList<SpaceCharter>? _conflict;
+
+    public SpaceGovernance(ReadOnlySpan<byte> tag, SpaceGovernanceData? data = null)
+    {
+        if (tag.Length != RoomKeys.TagBytes) throw new ArgumentException("Etiqueta do servidor com tamanho errado.", nameof(tag));
+        _tag = tag.ToArray();
+        if (data is null) return;
+        ExpectedOwner = SpaceOwnerHint.Parse(data.ExpectedOwner);
+        AutoClaim = data.AutoClaim;
+        var chain = new List<SpaceCharter>();
+        foreach (var text in data.Charters)
+            if (Decode(text) is { } bytes && SpaceCharter.Read(bytes) is { } charter) chain.Add(charter);
+        if (SpaceCharter.IsValidChain(_tag, chain) && (ExpectedOwner is null || ExpectedOwner.Matches(chain[0]))) _charters.AddRange(chain);
+        var entries = data.Entries.Select(Decode).OfType<byte[]>().Select(b => GovernanceEntry.FromBytes(b)).OfType<GovernanceEntry>().ToList();
+        lock (_gate)
+        {
+            Recompute();
+            // Guardados: entram sem o filtro de quem pode mandar agora (o cálculo decide o que vale).
+            foreach (var entry in entries) Store(entry);
+            Recompute();
+        }
+    }
+
+    /// <summary>A etiqueta do servidor (8 bytes): todo registro é assinado junto com ela, então não vale em outro servidor.</summary>
+    public ReadOnlySpan<byte> Tag => _tag;
+
+    /// <summary>Quem o convite disse ser o dono: certidões de outra pessoa são recusadas.</summary>
+    public SpaceOwnerHint? ExpectedOwner { get; set; }
+
+    /// <summary>Criado neste PC na 1.6.0 e ainda sem dono: o app reivindica sozinho se ninguém aparecer com uma certidão.</summary>
+    public bool AutoClaim { get; set; }
+
+    /// <summary>Como o servidor está agora.</summary>
+    public SpaceGovernanceState State
+    {
+        get { lock (_gate) return _state; }
+    }
+
+    /// <summary>A corrente de certidões fixada (vazia sem dono).</summary>
+    public IReadOnlyList<SpaceCharter> Charters
+    {
+        get { lock (_gate) return _charters.ToList(); }
+    }
+
+    public SpaceCharter? Charter
+    {
+        get { lock (_gate) return _charters.Count == 0 ? null : _charters[^1]; }
+    }
+
+    /// <summary>Outra certidão (de outro dono) que chegou e foi recusada, para a tela avisar. Null sem conflito.</summary>
+    public IReadOnlyList<SpaceCharter>? Conflict
+    {
+        get { lock (_gate) return _conflict; }
+    }
+
+    /// <summary>Todos os registros guardados (para mandar a quem chega e guardar no disco).</summary>
+    public IReadOnlyList<GovernanceEntry> Entries
+    {
+        get { lock (_gate) return _entries.Values.SelectMany(g => g.Values).OrderBy(e => e.Version).ThenBy(e => e.Id, StringComparer.Ordinal).ToList(); }
+    }
+
+    /// <summary>
+    /// Confere uma expulsão por enquete (registro de expulsão com <see cref="SpaceSanction.Proof"/>). Precisa ser
+    /// determinística (só olhar o registro, a expulsão e o estado) e conferir ela mesma as assinaturas: a do registro
+    /// (com <see cref="GovernanceEntry.VerifyWith"/>) e as dos votos. Null: expulsão por enquete não vale.
+    /// </summary>
+    public Func<GovernanceEntry, SpaceSanction, SpaceGovernanceState, bool>? PollProofValidator { get; set; }
+
+    /// <summary>O resultado mudou (chamado fora do lock, na thread de quem mudou).</summary>
+    public event Action? Changed;
+
+    /// <summary>Chegou uma certidão de outro dono (recusada). A tela pode perguntar à pessoa.</summary>
+    public event Action<IReadOnlyList<SpaceCharter>>? ConflictDetected;
+
+    // ───────────────────────── Dono ─────────────────────────
+
+    /// <summary>
+    /// Junta uma corrente de certidões que chegou: fixa a primeira, aceita transferências que continuam a fixada e
+    /// guarda as de outro dono como conflito. true quando algo mudou aqui.
+    /// </summary>
+    public bool MergeCharters(IReadOnlyList<SpaceCharter> chain)
+    {
+        if (!SpaceCharter.IsValidChain(_tag, chain)) return false;
+        if (ExpectedOwner is { } hint && !hint.Matches(chain[0])) return false;
+        IReadOnlyList<SpaceCharter>? conflict = null;
+        lock (_gate)
+        {
+            if (_charters.Count == 0)
+            {
+                _charters.AddRange(chain);
+                AutoClaim = false;
+                Recompute();
+            }
+            else if (chain[0].SameAs(_charters[0]))
+            {
+                if (chain.Count <= _charters.Count) return false;
+                for (var i = 0; i < _charters.Count; i++)
+                    if (!chain[i].SameAs(_charters[i])) return false;
+                _charters.Clear();
+                _charters.AddRange(chain);
+                Recompute();
+            }
+            else
+            {
+                var id = Convert.ToHexString(SHA256.HashData(chain[0].ToBytes()));
+                if (!_conflictsSeen.Add(id)) return false;
+                _conflict = chain.ToList();
+                conflict = _conflict;
+            }
+        }
+        if (conflict is not null)
+        {
+            ConflictDetected?.Invoke(conflict);
+            return false;
+        }
+        Changed?.Invoke();
+        // Os registros que chegaram antes da certidão agora podem ser conferidos.
+        bool waiting;
+        lock (_gate) waiting = _waiting.Count > 0;
+        if (waiting) Merge([], DateTimeOffset.UtcNow);
+        return true;
+    }
+
+    /// <summary>
+    /// A pessoa escolheu a outra certidão (depois de conferir com quem é o dono de verdade): passa a valer no lugar da
+    /// fixada. Os registros assinados pelo dono anterior deixam de valer.
+    /// </summary>
+    public bool AcceptConflict()
+    {
+        lock (_gate)
+        {
+            if (_conflict is not { } chain) return false;
+            if (ExpectedOwner is { } hint && !hint.Matches(chain[0])) return false;
+            _charters.Clear();
+            _charters.AddRange(chain);
+            _conflict = null;
+            Recompute();
+        }
+        Changed?.Invoke();
+        return true;
+    }
+
+    /// <summary>Esquece o aviso de conflito (a pessoa decidiu manter o dono que já estava).</summary>
+    public void DismissConflict()
+    {
+        lock (_gate) _conflict = null;
+    }
+
+    /// <summary>Este PC vira o dono (só se o servidor ainda não tem). A certidão volta para ser mandada a todos.</summary>
+    public SpaceCharter? Claim(SpaceSigner signer, Guid self, DateTimeOffset now, out string? problem)
+    {
+        problem = null;
+        SpaceCharter charter;
+        lock (_gate)
+        {
+            if (_charters.Count > 0)
+            {
+                problem = "Este servidor já tem dono.";
+                return null;
+            }
+            charter = SpaceCharter.Create(_tag, signer, self, now);
+            if (ExpectedOwner is { } hint && !hint.Matches(charter))
+            {
+                problem = "O convite diz que o dono deste servidor é outra pessoa.";
+                return null;
+            }
+            _charters.Add(charter);
+            AutoClaim = false;
+            Recompute();
+        }
+        Changed?.Invoke();
+        return charter;
+    }
+
+    /// <summary>O dono passa o servidor para outra pessoa (que precisa ter chave de assinatura).</summary>
+    public SpaceCharter? Transfer(SpaceSigner signer, Guid self, Guid newOwner, byte[] newOwnerKey, DateTimeOffset now, out string? problem)
+    {
+        problem = null;
+        SpaceCharter next;
+        lock (_gate)
+        {
+            if (_charters.Count == 0 || _charters[^1].Owner != self || !_charters[^1].OwnerKey.AsSpan().SequenceEqual(signer.PublicKey))
+            {
+                problem = "Só o dono pode transferir o servidor.";
+                return null;
+            }
+            if (newOwner == Guid.Empty || newOwner == self || !SpaceSigner.IsValidPublicKey(newOwnerKey))
+            {
+                problem = "Essa pessoa ainda não pode receber o servidor (ela precisa estar com o ScreenFlow 1.6.0 aberto no servidor).";
+                return null;
+            }
+            if (_charters.Count >= MaxCharterChain)
+            {
+                problem = "Este servidor já foi transferido vezes demais.";
+                return null;
+            }
+            next = SpaceCharter.Transfer(_tag, _charters[^1], signer, newOwner, newOwnerKey, now);
+            _charters.Add(next);
+            Recompute();
+        }
+        Changed?.Invoke();
+        return next;
+    }
+
+    // ───────────────────────── Registros ─────────────────────────
+
+    /// <summary>
+    /// Junta registros que chegaram. Entra só o que tem assinatura de quem hoje pode mandar em algo (o dono, ou alguém
+    /// com cargo que dá poder): o resto é ignorado, para ninguém encher a lista. Devolve quantos entraram.
+    /// </summary>
+    public int Merge(IEnumerable<GovernanceEntry> entries, DateTimeOffset now)
+    {
+        var accepted = 0;
+        lock (_gate)
+        {
+            // Os que ainda não dava para conferir (chegaram antes do cargo de quem assinou) entram junto na conta.
+            var pending = entries.Concat(_waiting).DistinctBy(e => e.Id).ToList();
+            _waiting.Clear();
+            // Em várias voltas: um registro do dono que dá um cargo deixa entrar, na volta seguinte, o que essa pessoa assinou.
+            while (pending.Count > 0)
+            {
+                var round = 0;
+                for (var i = pending.Count - 1; i >= 0; i--)
+                {
+                    if (!Acceptable(pending[i], now)) continue;
+                    if (Store(pending[i])) round++;
+                    pending.RemoveAt(i);
+                }
+                if (round == 0) break;
+                accepted += round;
+                Recompute();
+            }
+            // Espera um pouco os que ainda não deu para conferir (poucos, e os mais novos ficam): a rede não garante ordem.
+            foreach (var entry in pending.Where(e => e.HasValidKey && e.Version <= (now + MaxClockSkew).ToUnixTimeMilliseconds()).OrderByDescending(e => e.Version).Take(MaxWaiting))
+                _waiting.Add(entry);
+        }
+        if (accepted > 0) Changed?.Invoke();
+        return accepted;
+    }
+
+    /// <summary>Quantos registros ainda sem como conferir ficam esperando o cargo de quem assinou chegar.</summary>
+    public const int MaxWaiting = 256;
+
+    private bool Acceptable(GovernanceEntry entry, DateTimeOffset now)
+    {
+        if (!entry.HasValidKey || entry.Version <= 0 || entry.Version > (now + MaxClockSkew).ToUnixTimeMilliseconds()) return false;
+        if (_charters.Count == 0) return false;
+        if (entry.Kind == GovernanceKind.Sanction && GovernancePayload.ReadSanction(entry.Payload) is { Proof.Length: > 0 } sanction)
+            return PollProofValidator is { } validator && SafeValidate(validator, entry, sanction, _state);
+        var key = _state.KeyOf(entry.Author);
+        if (key is null || !Verified(entry, key)) return false;
+        return _state.IsOwner(entry.Author) || (_state.PermissionsOf(entry.Author) & SpacePermissions.Governing) != 0;
+    }
+
+    /// <summary>Guarda (o mais novo de cada pessoa por registro). true quando entrou algo novo.</summary>
+    private bool Store(GovernanceEntry entry)
+    {
+        var slot = (entry.Kind, entry.Key);
+        if (!_entries.TryGetValue(slot, out var byAuthor))
+        {
+            if (_count >= MaxEntries) return false;
+            _entries[slot] = byAuthor = [];
+        }
+        if (byAuthor.TryGetValue(entry.Author, out var current))
+        {
+            if (current.Id == entry.Id || Compare(current, entry) >= 0) return false;
+            byAuthor[entry.Author] = entry;
+            return true;
+        }
+        if (_count >= MaxEntries) return false;
+        byAuthor[entry.Author] = entry;
+        _count++;
+        // Por registro, guarda no máximo as versões de 6 pessoas (sai a mais antiga, nunca a do dono).
+        while (byAuthor.Count > MaxAuthorsPerKey)
+        {
+            var oldest = byAuthor.Values.Where(e => !_state.IsOwner(e.Author)).OrderBy(e => e, Comparer<GovernanceEntry>.Create(Compare)).First();
+            byAuthor.Remove(oldest.Author);
+            _count--;
+        }
+        return byAuthor.ContainsKey(entry.Author);
+    }
+
+    // ───────────────────────── Mudanças feitas aqui ─────────────────────────
+
+    /// <summary>Cria (com <paramref name="roleId"/> null) ou muda um cargo. O registro volta para ser mandado a todos.</summary>
+    public GovernanceEntry? SaveRole(SpaceSigner signer, Guid self, string? roleId, RoleDefinition role, DateTimeOffset now, out string? problem)
+    {
+        problem = null;
+        var state = State;
+        var clean = role with { Name = SpaceRole.CleanName(role.Name), Permissions = role.Permissions & SpacePermissions.All, Color = role.Color & 0xFFFFFF };
+        if (roleId is null)
+        {
+            if (state.Roles.Count - 1 >= MaxRoles) { problem = $"O servidor já tem {MaxRoles} cargos."; return null; }
+            roleId = SpaceRole.NewId();
+        }
+        else if (!SpaceRole.IsValidId(roleId)) { problem = "Cargo inválido."; return null; }
+        if (roleId == SpaceRole.EveryoneId) clean = clean with { Name = SpaceRole.EveryoneName, Position = 0, Deleted = false };
+        else if (!clean.Deleted && clean.Name.Length == 0) { problem = "Dê um nome ao cargo."; return null; }
+        else if (!clean.Deleted && clean.Position < 1) clean = clean with { Position = 1 };
+        if (!clean.Deleted && roleId != SpaceRole.EveryoneId && state.Roles.Values.Any(r => r.Id != roleId && RoomChannels.SameName(r.Name, clean.Name)))
+        {
+            problem = "Já existe um cargo com esse nome.";
+            return null;
+        }
+        return Sign(signer, self, GovernanceKind.Role, roleId, GovernancePayload.Role(clean), now, out problem);
+    }
+
+    /// <summary>Apaga um cargo (o "@todos" não).</summary>
+    public GovernanceEntry? DeleteRole(SpaceSigner signer, Guid self, string roleId, DateTimeOffset now, out string? problem)
+    {
+        problem = null;
+        if (roleId == SpaceRole.EveryoneId) { problem = "O @todos não pode ser apagado."; return null; }
+        if (!State.Roles.TryGetValue(roleId, out var role)) { problem = "Esse cargo não existe mais."; return null; }
+        return Sign(signer, self, GovernanceKind.Role, roleId, GovernancePayload.Role(new RoleDefinition(role.Name, role.Color, role.Permissions, role.Position, true)), now, out problem);
+    }
+
+    /// <summary>
+    /// Troca os cargos de uma pessoa. <paramref name="memberKey"/> é a chave de assinatura dela (a fixada ou a da
+    /// presença): sem ela a pessoa tem o cargo, mas não consegue usar o poder dele.
+    /// </summary>
+    /// <remarks>
+    /// (Segurança) A chave que os cargos já ligaram à pessoa continua valendo: a presença não prova quem é quem (qualquer
+    /// um com a chave do servidor pode anunciar o id de outra pessoa), então uma chave diferente só entra com
+    /// <paramref name="replaceKey"/>, quando alguém conferiu com a pessoa e aceitou a chave nova.
+    /// </remarks>
+    public GovernanceEntry? SetMemberRoles(SpaceSigner signer, Guid self, Guid member, byte[]? memberKey, IReadOnlyList<string> roles, DateTimeOffset now, out string? problem, bool replaceKey = false)
+    {
+        problem = null;
+        if (member == Guid.Empty) { problem = "Pessoa inválida."; return null; }
+        if (roles.Count > MaxRolesPerMember) { problem = $"Cada pessoa pode ter até {MaxRolesPerMember} cargos."; return null; }
+        var bound = State.Members.GetValueOrDefault(member)?.Key is { Length: SpaceSigner.PublicKeyBytes } existing ? existing : null;
+        var given = memberKey is { } candidate && SpaceSigner.IsValidPublicKey(candidate) ? candidate : null;
+        var key = (replaceKey ? given ?? bound : bound ?? given) ?? [];
+        return Sign(signer, self, GovernanceKind.Member, member.ToString("N"), GovernancePayload.Member(new MemberGrant(key, roles)), now, out problem);
+    }
+
+    /// <summary>
+    /// Expulsa (<paramref name="duration"/> até 24 h), bane (mais que isso, ou null para sempre) ou desfaz
+    /// (<see cref="TimeSpan.Zero"/>). <paramref name="proof"/> é o resultado de uma enquete, quando for o caso.
+    /// </summary>
+    public GovernanceEntry? Sanction(SpaceSigner signer, Guid self, Guid member, TimeSpan? duration, string? reason, DateTimeOffset now, out string? problem, byte[]? proof = null)
+    {
+        problem = null;
+        if (member == Guid.Empty) { problem = "Pessoa inválida."; return null; }
+        var until = duration switch
+        {
+            null => SpaceSanction.Permanent,
+            { } d when d <= TimeSpan.Zero => 0,
+            { } d => now.ToUnixTimeMilliseconds() + (long)d.TotalMilliseconds,
+        };
+        var payload = GovernancePayload.Sanction(new SpaceSanction(until, reason ?? string.Empty, proof ?? []));
+        return Sign(signer, self, GovernanceKind.Sanction, member.ToString("N"), payload, now, out problem);
+    }
+
+    /// <summary>Muda o nome, a foto e a cor do servidor (iguais para todo mundo).</summary>
+    public GovernanceEntry? SetProfile(SpaceSigner signer, Guid self, SpaceProfile profile, DateTimeOffset now, out string? problem)
+        => Sign(signer, self, GovernanceKind.Profile, GovernanceEntry.ProfileKey, GovernancePayload.Profile(profile), now, out problem);
+
+    private GovernanceEntry? Sign(SpaceSigner signer, Guid self, GovernanceKind kind, string key, byte[] payload, DateTimeOffset now, out string? problem)
+    {
+        problem = null;
+        GovernanceEntry entry;
+        lock (_gate)
+        {
+            if (_charters.Count == 0) { problem = "Este servidor ainda não tem dono, então ninguém mexe nos cargos."; return null; }
+            var bound = _state.KeyOf(self);
+            if (bound is null || !bound.AsSpan().SequenceEqual(signer.PublicKey))
+            {
+                problem = "Você não tem permissão para isso neste servidor.";
+                return null;
+            }
+            var latest = _entries.TryGetValue((kind, key), out var byAuthor) && byAuthor.Count > 0 ? byAuthor.Values.Max(e => e.Version) : 0;
+            var version = Math.Max(now.ToUnixTimeMilliseconds(), latest + 1);
+            entry = GovernanceEntry.Create(_tag, signer, kind, key, version, self, payload);
+            var reason = Authorize(_state, entry);
+            if (reason is not null) { problem = reason; return null; }
+            _verified[entry.Id] = Convert.ToBase64String(signer.PublicKey);
+            if (!Store(entry)) { problem = "O servidor tem registros demais."; return null; }
+            Recompute();
+        }
+        Changed?.Invoke();
+        return entry;
+    }
+
+    // ───────────────────────── Cálculo ─────────────────────────
+
+    private void Recompute()
+    {
+        var all = _entries.Values.SelectMany(g => g.Values).ToList();
+        _state = Evaluate(_charters.Count == 0 ? null : _charters[^1], all);
+    }
+
+    private SpaceGovernanceState Evaluate(SpaceCharter? charter, IReadOnlyList<GovernanceEntry> all)
+    {
+        if (charter is null) return SpaceGovernanceState.Unowned;
+        var chosen = new Dictionary<(GovernanceKind, string), GovernanceEntry>();
+        var state = Build(charter, chosen);
+        var ordered = all.OrderBy(e => e, Comparer<GovernanceEntry>.Create(Compare)).ToList();
+        var polls = new List<(GovernanceEntry Entry, SpaceSanction Sanction)>();
+        var byAuthor = new Dictionary<Guid, List<GovernanceEntry>>();
+        foreach (var entry in ordered)
+        {
+            if (entry.Kind == GovernanceKind.Sanction && GovernancePayload.ReadSanction(entry.Payload) is { Proof.Length: > 0 } sanction)
+            {
+                polls.Add((entry, sanction));
+                continue;
+            }
+            if (!byAuthor.TryGetValue(entry.Author, out var list)) byAuthor[entry.Author] = list = [];
+            list.Add(entry);
+        }
+
+        // 1) O dono: sempre vale (o que estiver bem formado).
+        if (byAuthor.Remove(charter.Owner, out var mine))
+        {
+            foreach (var entry in mine)
+                if (Verified(entry, charter.OwnerKey) && Authorize(state, entry) is null) Choose(chosen, entry);
+            state = Build(charter, chosen);
+        }
+
+        // 2) Quem manda, do cargo mais alto para o mais baixo: cada nível confere as permissões como estavam no começo dele.
+        for (var guard = 0; guard < 4096 && byAuthor.Count > 0; guard++)
+        {
+            var snapshot = state;
+            var ready = byAuthor.Keys.Where(a => snapshot.KeyOf(a) is not null && (snapshot.PermissionsOf(a) & SpacePermissions.Governing) != 0).ToList();
+            if (ready.Count == 0) break;
+            var top = ready.Max(snapshot.RankOf);
+            var tier = ready.Where(a => snapshot.RankOf(a) == top).ToList();
+            foreach (var entry in tier.SelectMany(a => byAuthor[a]).OrderBy(e => e, Comparer<GovernanceEntry>.Create(Compare)))
+                if (Verified(entry, snapshot.KeyOf(entry.Author)!) && Authorize(snapshot, entry) is null) Choose(chosen, entry);
+            foreach (var author in tier) byAuthor.Remove(author);
+            state = Build(charter, chosen);
+        }
+
+        // 3) Expulsões por enquete, conferidas por quem implementa a enquete. (Segurança) Uma enquete nunca encurta nem
+        // troca uma expulsão ou banimento de quem tem o poder: sem isso, um cúmplice abriria uma enquete contra quem foi
+        // banido para trocar o "para sempre" por 1 hora. Só vale se a pessoa não estava fora na hora da enquete.
+        if (polls.Count > 0 && PollProofValidator is { } validator)
+        {
+            var snapshot = state;
+            foreach (var (entry, sanction) in polls)
+            {
+                if (entry.Target is not { } target || snapshot.IsOwner(target)) continue;
+                if (chosen.TryGetValue((GovernanceKind.Sanction, entry.Key), out var current) && OverridesPoll(current, sanction)) continue;
+                if (SafeValidate(validator, entry, sanction, snapshot)) Choose(chosen, entry);
+            }
+            state = Build(charter, chosen);
+        }
+        return state;
+    }
+
+    /// <summary>
+    /// A expulsão que já vale (assinada por quem tem o poder) fica no lugar da enquete: a não ser que já tenha sido
+    /// desfeita ou acabe antes da expulsão da enquete.
+    /// </summary>
+    internal static bool OverridesPoll(GovernanceEntry current, SpaceSanction poll)
+    {
+        if (GovernancePayload.ReadSanction(current.Payload) is not { } existing || existing.Lifted) return false;
+        if (existing.Proof.Length > 0) return false; // outra enquete: vale a mais nova, como sempre
+        return existing.IsPermanent || existing.Until >= poll.Until;
+    }
+
+    private static bool SafeValidate(Func<GovernanceEntry, SpaceSanction, SpaceGovernanceState, bool> validator, GovernanceEntry entry, SpaceSanction sanction, SpaceGovernanceState state)
+    {
+        try { return validator(entry, sanction, state); }
+        catch (Exception) { return false; }
+    }
+
+    /// <summary>Fica o mais novo por registro (no empate, o do autor com o maior id; depois o id do registro).</summary>
+    private static void Choose(Dictionary<(GovernanceKind, string), GovernanceEntry> chosen, GovernanceEntry entry)
+    {
+        var slot = (entry.Kind, entry.Key);
+        if (!chosen.TryGetValue(slot, out var current) || Compare(entry, current) > 0) chosen[slot] = entry;
+    }
+
+    private static int Compare(GovernanceEntry a, GovernanceEntry b)
+    {
+        var byVersion = a.Version.CompareTo(b.Version);
+        if (byVersion != 0) return byVersion;
+        var byAuthor = a.Author.CompareTo(b.Author);
+        return byAuthor != 0 ? byAuthor : string.CompareOrdinal(a.Id, b.Id);
+    }
+
+    private bool Verified(GovernanceEntry entry, byte[] key)
+    {
+        var keyText = Convert.ToBase64String(key);
+        if (_verified.TryGetValue(entry.Id, out var known) && known == keyText) return true;
+        if (!entry.VerifyWith(_tag, key)) return false;
+        if (_verified.Count > MaxEntries * 2) _verified.Clear();
+        _verified[entry.Id] = keyText;
+        return true;
+    }
+
+    /// <summary>
+    /// O registro é permitido para quem assinou, olhando o servidor como está em <paramref name="state"/>. Null se pode;
+    /// senão, o motivo (para quem tentou aqui).
+    /// </summary>
+    internal static string? Authorize(SpaceGovernanceState state, GovernanceEntry entry)
+    {
+        var author = entry.Author;
+        var isOwner = state.IsOwner(author);
+        var permissions = state.PermissionsOf(author);
+        var rank = state.RankOf(author);
+        switch (entry.Kind)
+        {
+            case GovernanceKind.Role:
+            {
+                if (GovernancePayload.ReadRole(entry.Payload) is not { } role) return "Cargo inválido.";
+                var everyone = entry.Key == SpaceRole.EveryoneId;
+                if (everyone && (role.Deleted || role.Position != 0)) return "O @todos não pode ser apagado nem mudar de lugar.";
+                if (!everyone && !role.Deleted && role.Position < 1) return "Cargo inválido.";
+                if (isOwner) return null;
+                if (!permissions.HasFlag(SpacePermission.ManageRoles)) return "Você não pode mexer nos cargos deste servidor.";
+                if (state.Roles.TryGetValue(entry.Key, out var existing) && existing.Position >= rank) return "Esse cargo está no seu nível ou acima: só quem está acima dele muda.";
+                if (!role.Deleted && role.Position >= rank) return "Você só cria e move cargos abaixo do seu.";
+                if (!role.Deleted && (role.Permissions & ~permissions) != 0) return "Você só dá permissões que você mesmo tem.";
+                return null;
+            }
+            case GovernanceKind.Member:
+            {
+                if (GovernancePayload.ReadMember(entry.Payload) is not { } grant || entry.Target is not { } target) return "Cargos inválidos.";
+                if (state.IsOwner(target)) return "O dono não tem cargos: ele pode tudo.";
+                if (isOwner) return null;
+                if (!permissions.HasFlag(SpacePermission.ManageRoles)) return "Você não pode dar cargos neste servidor.";
+                if (target == author) return "Você não pode mudar os seus próprios cargos.";
+                if (state.RankOf(target) >= rank) return "Essa pessoa está no seu nível ou acima.";
+                var before = state.RoleIdsOf(target);
+                foreach (var id in before.Except(grant.Roles).Concat(grant.Roles.Except(before)))
+                {
+                    if (!state.Roles.TryGetValue(id, out var role)) continue; // cargo que já não existe: só some
+                    if (role.Position >= rank) return $"O cargo {role.Name} está no seu nível ou acima.";
+                    if ((role.Effective & ~permissions) != 0) return $"O cargo {role.Name} dá permissões que você não tem.";
+                }
+                return null;
+            }
+            case GovernanceKind.Sanction:
+            {
+                if (GovernancePayload.ReadSanction(entry.Payload) is not { } sanction || entry.Target is not { } target) return "Expulsão inválida.";
+                if (sanction.Proof.Length > 0) return "Expulsão por enquete vai pela enquete.";
+                if (state.IsOwner(target)) return "Ninguém expulsa o dono do servidor.";
+                if (target == author) return "Você não pode se expulsar.";
+                if (isOwner) return null;
+                if (state.RankOf(target) >= rank) return "Essa pessoa está no seu nível ou acima.";
+                SpacePermission needed;
+                if (sanction.Lifted)
+                    needed = state.Sanctions.TryGetValue(target, out var current) && !current.Lifted && (current.IsPermanent || current.Until - entry.Version > KickMaximum.TotalMilliseconds)
+                        ? SpacePermission.Ban : SpacePermission.Kick;
+                else needed = sanction.IsPermanent || sanction.Until - entry.Version > (long)KickMaximum.TotalMilliseconds ? SpacePermission.Ban : SpacePermission.Kick;
+                // Quem bane também expulsa.
+                if (!permissions.HasFlag(needed) && !(needed == SpacePermission.Kick && permissions.HasFlag(SpacePermission.Ban)))
+                    return needed == SpacePermission.Ban ? "Você não pode banir neste servidor." : "Você não pode expulsar neste servidor.";
+                return null;
+            }
+            case GovernanceKind.Profile:
+                if (GovernancePayload.ReadProfile(entry.Payload) is null) return "Perfil inválido.";
+                return isOwner || permissions.HasFlag(SpacePermission.ManageServer) ? null : "Você não pode mudar o servidor.";
+            default:
+                return "Registro desconhecido.";
+        }
+    }
+
+    private static SpaceGovernanceState Build(SpaceCharter charter, Dictionary<(GovernanceKind, string), GovernanceEntry> chosen)
+    {
+        var roles = new Dictionary<string, SpaceRole>(StringComparer.Ordinal) { [SpaceRole.EveryoneId] = SpaceRole.Everyone() };
+        var members = new Dictionary<Guid, MemberGrant>();
+        var sanctions = new Dictionary<Guid, SpaceSanction>();
+        SpaceProfile? profile = null;
+        var custom = 0;
+        foreach (var entry in chosen.Values.Where(e => e.Kind == GovernanceKind.Role).OrderBy(e => e.Version).ThenBy(e => e.Key, StringComparer.Ordinal))
+        {
+            if (GovernancePayload.ReadRole(entry.Payload) is not { } role) continue;
+            if (entry.Key == SpaceRole.EveryoneId)
+            {
+                roles[SpaceRole.EveryoneId] = SpaceRole.Everyone(role.Permissions);
+                continue;
+            }
+            if (role.Deleted || custom >= MaxRoles) continue;
+            roles[entry.Key] = new SpaceRole(entry.Key, role.Name, role.Color, role.Permissions, role.Position);
+            custom++;
+        }
+        foreach (var entry in chosen.Values)
+        {
+            switch (entry.Kind)
+            {
+                case GovernanceKind.Member when entry.Target is { } target && GovernancePayload.ReadMember(entry.Payload) is { } grant:
+                    var kept = grant.Roles.Where(roles.ContainsKey).ToList();
+                    if (kept.Count > 0 || grant.Key.Length > 0) members[target] = grant with { Roles = kept };
+                    break;
+                case GovernanceKind.Sanction when entry.Target is { } target && GovernancePayload.ReadSanction(entry.Payload) is { } sanction:
+                    sanctions[target] = sanction;
+                    break;
+                case GovernanceKind.Profile when GovernancePayload.ReadProfile(entry.Payload) is { } read:
+                    profile = read;
+                    break;
+            }
+        }
+        return new SpaceGovernanceState(charter, roles, members, sanctions, profile);
+    }
+
+    // ───────────────────────── Guardar ─────────────────────────
+
+    public SpaceGovernanceData Export()
+    {
+        lock (_gate)
+        {
+            return new SpaceGovernanceData
+            {
+                Charters = _charters.Select(c => Convert.ToBase64String(c.ToBytes())).ToList(),
+                Entries = _entries.Values.SelectMany(g => g.Values).OrderBy(e => e.Version).Select(e => Convert.ToBase64String(e.ToBytes())).ToList(),
+                ExpectedOwner = ExpectedOwner?.ToString(),
+                AutoClaim = AutoClaim && _charters.Count == 0,
+            };
+        }
+    }
+
+    private static byte[]? Decode(string? base64)
+    {
+        if (string.IsNullOrEmpty(base64)) return null;
+        try { return Convert.FromBase64String(base64); }
+        catch (FormatException) { return null; }
+    }
+}

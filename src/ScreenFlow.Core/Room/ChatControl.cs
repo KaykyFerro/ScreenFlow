@@ -1,0 +1,153 @@
+using System.Buffers.Binary;
+using System.Text;
+
+namespace ScreenFlow.Core.Room;
+
+/// <summary>(1.6.0) O que alguém está fazendo no chat, para os outros verem "fulano está digitando…".</summary>
+public enum ChatActivity : byte
+{
+    None = 0,
+    Typing = 1,
+    Recording = 2,
+}
+
+/// <summary>
+/// (1.6.0) Avisos do chat que não são mensagens (pacote <see cref="RoomPacketType.ChatControl"/>): digitando ou gravando,
+/// mensagem excluída e enquete para expulsar. Quem tem uma versão antiga ignora o pacote inteiro.
+/// </summary>
+public abstract record ChatControlMessage;
+
+/// <summary>Está digitando ou gravando áudio (None: parou) no canal de texto <see cref="Channel"/> (null: o "geral").</summary>
+public sealed record TypingNotice(ChatActivity Activity, string? Channel) : ChatControlMessage;
+
+/// <summary>Quem mandou o pacote excluiu (ou cancelou o envio de) a mensagem <see cref="MessageId"/> de <see cref="Author"/>.</summary>
+public sealed record DeleteNotice(Guid Author, ulong MessageId, byte[] Signature) : ChatControlMessage;
+
+/// <summary>Quem mandou o pacote abriu uma enquete para expulsar <see cref="Target"/> (<see cref="Eligible"/> pessoas podem votar).</summary>
+public sealed record PollStartNotice(Guid PollId, Guid Target, long Started, int Eligible, byte[] Signature) : ChatControlMessage;
+
+/// <summary>O voto de quem mandou o pacote (assinado com a chave dele, como os cargos).</summary>
+public sealed record PollVoteNotice(Guid PollId, Guid Target, long Started, bool Yes, byte[] Key, byte[] Signature) : ChatControlMessage;
+
+public static partial class RoomPacket
+{
+    private const byte ControlTyping = 1;
+    private const byte ControlDelete = 2;
+    private const byte ControlPollStart = 3;
+    private const byte ControlPollVote = 4;
+
+    public static byte[] ChatControl(Guid sender, ChatControlMessage message)
+    {
+        var buffer = new byte[MaximumSize];
+        var offset = WriteHeader(buffer, RoomPacketType.ChatControl, sender);
+        switch (message)
+        {
+            case TypingNotice typing:
+            {
+                buffer[offset++] = ControlTyping;
+                buffer[offset++] = (byte)typing.Activity;
+                var channel = RoomChannels.IsDefaultText(typing.Channel) ? string.Empty : RoomChannels.CleanName(RoomChannelKind.Text, typing.Channel);
+                offset += WriteShortString(buffer.AsSpan(offset), channel, MaxChannelBytes);
+                break;
+            }
+            case DeleteNotice delete when delete.Signature.Length == SpaceSigner.SignatureBytes:
+                buffer[offset++] = ControlDelete;
+                delete.Author.TryWriteBytes(buffer.AsSpan(offset, 16), bigEndian: true, out _); offset += 16;
+                BinaryPrimitives.WriteUInt64BigEndian(buffer.AsSpan(offset), delete.MessageId); offset += 8;
+                delete.Signature.CopyTo(buffer, offset); offset += SpaceSigner.SignatureBytes;
+                break;
+            case PollStartNotice start when start.Signature.Length == SpaceSigner.SignatureBytes:
+                buffer[offset++] = ControlPollStart;
+                start.PollId.TryWriteBytes(buffer.AsSpan(offset, 16), bigEndian: true, out _); offset += 16;
+                start.Target.TryWriteBytes(buffer.AsSpan(offset, 16), bigEndian: true, out _); offset += 16;
+                BinaryPrimitives.WriteInt64BigEndian(buffer.AsSpan(offset), start.Started); offset += 8;
+                buffer[offset++] = (byte)Math.Clamp(start.Eligible, 0, byte.MaxValue);
+                start.Signature.CopyTo(buffer, offset); offset += SpaceSigner.SignatureBytes;
+                break;
+            case PollVoteNotice vote when SpaceSigner.IsValidPublicKey(vote.Key) && vote.Signature.Length == SpaceSigner.SignatureBytes:
+                buffer[offset++] = ControlPollVote;
+                vote.PollId.TryWriteBytes(buffer.AsSpan(offset, 16), bigEndian: true, out _); offset += 16;
+                vote.Target.TryWriteBytes(buffer.AsSpan(offset, 16), bigEndian: true, out _); offset += 16;
+                BinaryPrimitives.WriteInt64BigEndian(buffer.AsSpan(offset), vote.Started); offset += 8;
+                buffer[offset++] = (byte)(vote.Yes ? 1 : 0);
+                vote.Key.CopyTo(buffer, offset); offset += SpaceSigner.PublicKeyBytes;
+                vote.Signature.CopyTo(buffer, offset); offset += SpaceSigner.SignatureBytes;
+                break;
+            default:
+                throw new ArgumentException("Aviso do chat inválido.", nameof(message));
+        }
+        return buffer[..offset];
+    }
+
+    public static bool TryReadChatControl(ReadOnlySpan<byte> body, out ChatControlMessage message)
+    {
+        message = null!;
+        if (body.Length < 1) return false;
+        var rest = body[1..];
+        switch (body[0])
+        {
+            case ControlTyping:
+            {
+                if (rest.Length < 2 || rest[0] > (byte)ChatActivity.Recording) return false;
+                var offset = 1;
+                if (!TryReadShortString(rest, ref offset, out var raw)) return false;
+                string? channel = null;
+                if (raw.Length > 0)
+                {
+                    channel = RoomChannels.CleanName(RoomChannelKind.Text, raw);
+                    if (channel.Length == 0) return false;
+                    if (RoomChannels.IsDefaultText(channel)) channel = null;
+                }
+                message = new TypingNotice((ChatActivity)rest[0], channel);
+                return true;
+            }
+            case ControlDelete:
+            {
+                if (rest.Length != 24 + SpaceSigner.SignatureBytes) return false;
+                var author = new Guid(rest[..16], bigEndian: true);
+                var id = BinaryPrimitives.ReadUInt64BigEndian(rest[16..]);
+                if (author == Guid.Empty) return false;
+                message = new DeleteNotice(author, id, rest[24..].ToArray());
+                return true;
+            }
+            case ControlPollStart:
+            {
+                if (rest.Length != 16 + 16 + 8 + 1 + SpaceSigner.SignatureBytes) return false;
+                var poll = new Guid(rest[..16], bigEndian: true);
+                var target = new Guid(rest.Slice(16, 16), bigEndian: true);
+                if (poll == Guid.Empty || target == Guid.Empty) return false;
+                message = new PollStartNotice(poll, target, BinaryPrimitives.ReadInt64BigEndian(rest[32..]), rest[40], rest[41..].ToArray());
+                return true;
+            }
+            case ControlPollVote:
+            {
+                if (rest.Length != 16 + 16 + 8 + 1 + SpaceSigner.PublicKeyBytes + SpaceSigner.SignatureBytes) return false;
+                var poll = new Guid(rest[..16], bigEndian: true);
+                var target = new Guid(rest.Slice(16, 16), bigEndian: true);
+                var key = rest.Slice(41, SpaceSigner.PublicKeyBytes).ToArray();
+                if (poll == Guid.Empty || target == Guid.Empty || rest[40] > 1 || !SpaceSigner.IsValidPublicKey(key)) return false;
+                message = new PollVoteNotice(poll, target, BinaryPrimitives.ReadInt64BigEndian(rest[32..]), rest[40] == 1, key,
+                    rest.Slice(41 + SpaceSigner.PublicKeyBytes, SpaceSigner.SignatureBytes).ToArray());
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+}
+
+
+/// <summary>Bytes assinados dos comandos administrativos do chat, para impedir alteração ou falsificação do emissor.</summary>
+public static class ChatControlSigning
+{
+    /// <summary>A assinatura da exclusão prende o ator, o autor original e o id da mensagem.</summary>
+    public static byte[] DeleteStatement(Guid actor, Guid author, ulong messageId)
+    {
+        var data = new byte[9 + 16 + 16 + 8];
+        "SFDELETE1"u8.CopyTo(data);
+        actor.TryWriteBytes(data.AsSpan(9, 16), bigEndian: true, out _);
+        author.TryWriteBytes(data.AsSpan(25, 16), bigEndian: true, out _);
+        BinaryPrimitives.WriteUInt64BigEndian(data.AsSpan(41), messageId);
+        return data;
+    }
+}

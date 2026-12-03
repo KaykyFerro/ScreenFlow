@@ -24,6 +24,14 @@ public static class AppServices
     /// <summary>Instalar o Radmin VPN pelo app (o andamento aparece na Visão geral e na Transmissão).</summary>
     public static RadminSetup RadminSetup { get; } = new();
 
+    private static RemoteControlService? _remoteControl;
+
+    /// <summary>(1.6.0) O controle remoto do PC de quem transmite. Criado na thread da interface.</summary>
+    public static RemoteControlService RemoteControl => _remoteControl ??= new RemoteControlService(System.Windows.Threading.Dispatcher.CurrentDispatcher);
+
+    /// <summary>(1.6.0) Para o controle remoto se ele chegou a ser usado (o ScreenFlow fechando).</summary>
+    internal static void StopRemoteControl() => _remoteControl?.Detach();
+
     private static RoomService? _room;
     private static ServerService? _server;
 
@@ -80,6 +88,35 @@ public static class AppServices
             Settings.Save();
         }
         return settings.FilesKey;
+    }
+
+    private static Core.Room.SpaceSigner? _signer;
+    private static readonly object SignerGate = new();
+
+    /// <summary>
+    /// (1.6.0) A chave de assinatura dos servidores deste PC (dono, cargos, transmissões só para membros). Criada na
+    /// primeira vez e gravada cifrada nas configurações (DPAPI).
+    /// </summary>
+    public static Core.Room.SpaceSigner Signer
+    {
+        get
+        {
+            lock (SignerGate)
+            {
+                if (_signer is not null) return _signer;
+                var settings = Settings.Current;
+                var signer = Core.Room.SpaceSigner.Import(settings.SigningKey);
+                if (signer is null)
+                {
+                    if (settings.SigningKey is not null) Log.Warn("A chave de assinatura dos servidores guardada não abriu: este PC passa a ter uma nova.");
+                    signer = Core.Room.SpaceSigner.Create();
+                    settings.SigningKey = signer.Export();
+                    try { Settings.Save(); }
+                    catch (Exception exception) { Log.Warn($"Configurações não salvas: {exception.Message}"); }
+                }
+                return _signer = signer;
+            }
+        }
     }
 
     /// <summary>(1.4.1) O que o instalador pediu ao abrir o ScreenFlow (instalar o Tailscale ou o Radmin VPN junto).</summary>

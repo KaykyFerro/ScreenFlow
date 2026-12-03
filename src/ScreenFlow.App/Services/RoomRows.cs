@@ -423,6 +423,54 @@ public sealed class ChatRow : RoomRowBase
 
     public bool HasVoice => Message.Voice is { IsValid: true };
 
+    // ───────────── (1.6.0) Resposta, links e convite ─────────────
+
+    private IReadOnlyList<ChatTextPart>? _parts;
+    private string? _body;
+    private (string Code, SpaceInvite Invite)? _invite;
+    private bool _inviteLooked;
+
+    /// <summary>A mensagem que esta responde (null se não responde nenhuma).</summary>
+    public ChatReply? Reply => Message.Reply is { IsValid: true } reply ? reply : null;
+    public bool HasReply => Reply is not null;
+    public string ReplyAuthor => Reply?.AuthorName ?? string.Empty;
+    public string ReplySnippet => Reply is { Snippet.Length: > 0 } reply ? reply.Snippet : "Mensagem sem texto";
+
+    /// <summary>O convite de servidor que está no texto (null se não tem). Aparece como cartão com o botão "Entrar no servidor".</summary>
+    public (string Code, SpaceInvite Invite)? Invite
+    {
+        get
+        {
+            if (_inviteLooked) return _invite;
+            _inviteLooked = true;
+            // Só nas conversas dos canais: o convite que alguém te manda no privado também vale, mas o botão é o mesmo.
+            if (ChatInvites.TryFind(Text, out var code, out var invite)) _invite = (code, invite);
+            return _invite;
+        }
+    }
+
+    public bool HasInvite => Invite is not null;
+    public string InviteName => Invite?.Invite.Name is { Length: > 0 } name ? name : "um servidor";
+    public string InviteTitle => $"Convite para entrar em {InviteName}";
+
+    /// <summary>O texto que aparece: sem o código do convite (que vira o cartão).</summary>
+    public string BodyText => _body ??= Invite is { } found
+        ? string.Join(' ', Text.Replace(found.Code, string.Empty, StringComparison.Ordinal).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        : Text;
+
+    public bool HasBody => BodyText.Length > 0;
+
+    /// <summary>O texto em pedaços, com os links separados (só http e https).</summary>
+    public IReadOnlyList<ChatTextPart> TextParts => _parts ??= ChatLinks.Split(BodyText);
+
+    private bool HasLinks => TextParts.Any(part => part.IsLink);
+
+    /// <summary>Texto comum (selecionável).</summary>
+    public bool HasPlainBody => HasBody && !HasLinks;
+
+    /// <summary>Texto com links clicáveis.</summary>
+    public bool HasLinkBody => HasBody && HasLinks;
+
     private StickerItem? _stickerPlayer;
 
     /// <summary>
@@ -566,6 +614,10 @@ public sealed class ServerRailRow(RoomServer server) : RoomRowBase
     }
 
     public AvatarColors Colors => SpaceColors[Math.Abs(Server.Space?.Color ?? 0) % SpaceColors.Length];
+
+    /// <summary>(1.6.0) A foto do servidor (a mesma para todos), ou null para mostrar as iniciais.</summary>
+    public System.Windows.Media.ImageSource? Photo => Server.Icon;
+    public bool HasPhoto => Server.Icon is not null;
     public int Unread { get => _unread; private set => Set(ref _unread, value, nameof(Unread), nameof(HasUnread), nameof(UnreadText), nameof(Hint)); }
     public bool HasUnread => _unread > 0;
     public string UnreadText => _unread > 99 ? "99+" : _unread.ToString(CultureInfo.InvariantCulture);
@@ -615,5 +667,48 @@ public sealed class ServerRailRow(RoomServer server) : RoomRowBase
         Connection = Server.Connection;
         Online = Server.OnlineCount;
         Notify(nameof(Colors));
+        Notify(nameof(Photo));
+        Notify(nameof(HasPhoto));
+    }
+}
+
+/// <summary>(1.6.0) Uma enquete de expulsão que aparece no chat do servidor.</summary>
+public sealed class PollRow : RoomRowBase
+{
+    private int _yes;
+    private int _no;
+    private bool _open = true;
+    private bool _canVote;
+    private string _status = string.Empty;
+
+    public PollRow(KickPoll poll, string targetName)
+    {
+        Poll = poll;
+        TargetName = targetName;
+    }
+
+    public KickPoll Poll { get; }
+    public Guid Id => Poll.Id;
+    public Guid Target => Poll.Target;
+    public string TargetName { get; }
+    public string Title => $"Expulsar {TargetName} do servidor?";
+
+    public int Yes { get => _yes; private set => Set(ref _yes, value, nameof(Yes), nameof(Summary)); }
+    public int No { get => _no; private set => Set(ref _no, value, nameof(No), nameof(Summary)); }
+    public bool IsOpen { get => _open; private set => Set(ref _open, value, nameof(IsOpen)); }
+    public bool CanVote { get => _canVote; private set => Set(ref _canVote, value, nameof(CanVote)); }
+    public string Status { get => _status; private set => Set(ref _status, value, nameof(Status), nameof(HasStatus)); }
+    public bool HasStatus => _status.Length > 0;
+
+    /// <summary>"2 de 3 votos para expulsar · 0 contra".</summary>
+    public string Summary => $"{Yes} de {Poll.Required} votos para expulsar · {No} contra";
+
+    public void Refresh(Guid self, bool canVote, DateTimeOffset now)
+    {
+        Yes = Poll.Yes;
+        No = Poll.No;
+        IsOpen = Poll.IsOpen(now);
+        CanVote = IsOpen && canVote && !Poll.HasVoted(self);
+        Status = Poll.Resolved ? $"{TargetName} foi expulso por {KickPolls.Duration.TotalHours:0} hora." : IsOpen ? string.Empty : "A enquete acabou sem votos suficientes.";
     }
 }

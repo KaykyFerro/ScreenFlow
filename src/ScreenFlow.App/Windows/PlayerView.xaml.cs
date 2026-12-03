@@ -24,7 +24,7 @@ namespace ScreenFlow.App.Windows;
 /// em janelas sobrepostas, porque o WPF não desenha por cima de uma janela nativa. Quando a câmera vem junto com a
 /// tela, ela aparece num quadrinho num canto (clique muda de canto, C esconde).
 /// </summary>
-public partial class PlayerWindow : Window
+public partial class PlayerView : UserControl
 {
     private static readonly Uri DarkTheme = new("/Themes/Dark.xaml", UriKind.Relative);
     private readonly DispatcherTimer _hideControls = new() { Interval = TimeSpan.FromSeconds(2.5) };
@@ -49,7 +49,6 @@ public partial class PlayerWindow : Window
     private bool _gpuPath;
     private bool _demo;
     private bool _fullscreen;
-    private WindowState _previousState;
     private double _volumeBeforeMute = 0.8;
     private int _framesShown;
     private DateTime _fpsWindow = DateTime.UtcNow;
@@ -80,14 +79,14 @@ public partial class PlayerWindow : Window
     private readonly SeekTracker _seek = new();
     private string? _seekSessionKey;
 
-    public PlayerWindow(ViewerSession session, string host, StreamMode? expectedMode = null)
+    public PlayerView(ViewerSession session, string host, StreamMode? expectedMode = null)
     {
         Session = session;
         _host = host;
         ExpectedMode = expectedMode;
         _mode = expectedMode ?? StreamMode.Screen;
         InitializeComponent();
-        Title = $"{host} · ScreenFlow";
+        SetTitle($"{host} · ScreenFlow");
         BarTitle.Text = host;
         PartyHost.Text = host;
 
@@ -131,21 +130,15 @@ public partial class PlayerWindow : Window
         CompositionTarget.Rendering += OnRendering;
         _hideControls.Tick += (_, _) => HideControls();
         _cameraWatch.Tick += (_, _) => UpdateCameraPip();
-        SourceInitialized += (_, _) =>
-        {
-            ThemeManager.ApplyFrame(this);
-            StartSystemMedia();
-        };
         Loaded += (_, _) => OnLoaded();
-        Activated += (_, _) => AudioFocusRequested?.Invoke(this);
-        LocationChanged += (_, _) => RepositionOverlays();
+        Unloaded += (_, _) => DetachFromWindow();
+        IsVisibleChanged += (_, _) => UpdateOverlayVisibility();
         SizeChanged += (_, _) =>
         {
             ResizeCameraPip();
             FitControlBar();
             RepositionOverlays();
         };
-        StateChanged += (_, _) => RepositionOverlays();
         ShowState(ConnectionState.Connecting, $"Conectando em {host}…");
         UpdateLayers();
         UpdateStatsVisibility();
@@ -158,7 +151,85 @@ public partial class PlayerWindow : Window
     /// (1.5.0) Pedido para este player ser o que toca o som quando há várias transmissões abertas em grade: ele foi
     /// ativado ou a pessoa mexeu no volume dele.
     /// </summary>
-    public event Action<PlayerWindow>? AudioFocusRequested;
+    public event Action<PlayerView>? AudioFocusRequested;
+
+    /// <summary>O título que a janela do player mostra (quem transmite, e "sem som" na grade).</summary>
+    public string Title { get; private set; } = "ScreenFlow";
+
+    public event Action<string>? TitleChanged;
+
+    private void SetTitle(string title)
+    {
+        Title = title;
+        TitleChanged?.Invoke(title);
+    }
+
+    /// <summary>A pessoa pediu tela cheia (botão, F, F11 ou duplo clique): quem hospeda o player decide como e avisa com <see cref="SetFullscreenState"/>.</summary>
+    public event Action? FullscreenRequested;
+
+    /// <summary>O player já terminou de fechar (a sessão, o áudio e o decoder pararam): quem hospeda tira ele da tela.</summary>
+    public event Action? Closed;
+
+    /// <summary>O player começou a fechar (some da tela já, enquanto a sessão termina).</summary>
+    public event Action? ShuttingDown;
+
+    /// <summary>Verdadeiro quando o player mora dentro da janela do ScreenFlow (modo janela única) e não numa janela própria.</summary>
+    public bool Embedded { get; set; }
+
+    /// <summary>A janela onde o player está agora (a própria ou a do ScreenFlow).</summary>
+    public Window? HostWindow => Window.GetWindow(this);
+
+    internal void RaiseAudioFocus() => AudioFocusRequested?.Invoke(this);
+
+    private void View_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!IsKeyboardFocusWithin) Focus();
+        if (Embedded && _gridSilent) AudioFocusRequested?.Invoke(this);
+    }
+
+    // ───────────────────────── Janela que hospeda o player ─────────────────────────
+
+    private Window? _attachedWindow;
+    private long _lastOverlaySync;
+
+    private void AttachToWindow()
+    {
+        var window = HostWindow;
+        if (window is null || ReferenceEquals(window, _attachedWindow)) return;
+        DetachFromWindow();
+        _attachedWindow = window;
+        window.LocationChanged += HostWindowMoved;
+        window.StateChanged += HostWindowMoved;
+    }
+
+    private void DetachFromWindow()
+    {
+        if (_attachedWindow is null) return;
+        _attachedWindow.LocationChanged -= HostWindowMoved;
+        _attachedWindow.StateChanged -= HostWindowMoved;
+        _attachedWindow = null;
+    }
+
+    private void HostWindowMoved(object? sender, EventArgs e) => RepositionOverlays();
+
+    /// <summary>Os controles e as estatísticas só aparecem junto com o player (escondido, num painel fechado, eles somem também).</summary>
+    private void UpdateOverlayVisibility()
+    {
+        var visible = IsVisible && !_shuttingDown;
+        foreach (var overlay in new[] { _controlsOverlay, _statsOverlay })
+            if (overlay is not null) overlay.Visibility = visible ? Visibility.Visible : Visibility.Hidden;
+        UpdateCameraPip();
+        if (visible) RepositionOverlays();
+    }
+
+    /// <summary>A janela que hospeda mudou o estado da tela cheia: o player acompanha (botão, cursor e posição das janelinhas).</summary>
+    public void SetFullscreenState(bool fullscreen)
+    {
+        _fullscreen = fullscreen;
+        FullscreenButton.Content = fullscreen ? "\uE73F" : "\uE740";
+        if (!fullscreen) SetCursorHidden(false);
+        RepositionOverlays();
+    }
 
     /// <summary>
     /// (1.5.0) Na grade só um player toca o som por vez: os outros ficam em silêncio sem mexer no controle de volume
@@ -175,23 +246,8 @@ public partial class PlayerWindow : Window
         }
         else StartSystemMedia();
         Session.Volume = audible ? (float)VolumeSlider.Value : 0f;
-        Title = audible ? $"{_host} · ScreenFlow" : $"{_host} (sem som) · ScreenFlow";
+        SetTitle(audible ? $"{_host} · ScreenFlow" : $"{_host} (sem som) · ScreenFlow");
     }
-
-    /// <summary>(1.5.0) Põe a janela (em estado normal) num retângulo da tela, em pixels físicos, para montar a grade.</summary>
-    public void PlaceInGrid(Rect pixels)
-    {
-        if (_fullscreen) ToggleFullscreen();
-        if (WindowState != WindowState.Normal) WindowState = WindowState.Normal;
-        var hwnd = new WindowInteropHelper(this).EnsureHandle();
-        SetWindowPos(hwnd, IntPtr.Zero, (int)pixels.X, (int)pixels.Y, (int)pixels.Width, (int)pixels.Height, SwpNoZOrder | SwpNoActivate);
-        RepositionOverlays();
-    }
-
-    private const uint SwpNoZOrder = 0x0004, SwpNoActivate = 0x0010;
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
 
     /// <summary>O modo anunciado na rede (antes de conectar). O modo real chega com a configuração do host.</summary>
     public StreamMode? ExpectedMode { get; }
@@ -200,6 +256,9 @@ public partial class PlayerWindow : Window
 
     private void OnLoaded()
     {
+        AttachToWindow();
+        StartSystemMedia();
+        if (Embedded) Focus();
         if (_demo || AppServices.DemoMode) return;
         if (AppServices.Settings.Current.GpuVideoRenderer) CreateSurface();
     }
@@ -258,15 +317,16 @@ public partial class PlayerWindow : Window
         }
     }
 
-    private OverlayWindow MoveToOverlay(FrameworkElement element, HorizontalAlignment horizontal, VerticalAlignment vertical, Thickness margin)
+    private OverlayWindow? MoveToOverlay(FrameworkElement element, HorizontalAlignment horizontal, VerticalAlignment vertical, Thickness margin)
     {
+        if (HostWindow is not { } window) return null;
         Root.Children.Remove(element);
         element.Margin = new Thickness(0);
         element.HorizontalAlignment = HorizontalAlignment.Left;
         element.VerticalAlignment = VerticalAlignment.Top;
         element.Visibility = Visibility.Visible;
-        var overlay = new OverlayWindow(this, element, horizontal, vertical, margin, new ResourceDictionary { Source = DarkTheme });
-        overlay.Show();
+        var overlay = new OverlayWindow(window, this, element, horizontal, vertical, margin, new ResourceDictionary { Source = DarkTheme });
+        if (IsVisible) overlay.Show();
         overlay.Reposition();
         return overlay;
     }
@@ -297,7 +357,7 @@ public partial class PlayerWindow : Window
         _cameraExpected = config.VideoEnabled && config.CameraOverlay;
         if (Session.HostName.Length > 0)
         {
-            Title = $"{Session.HostName} · ScreenFlow";
+            SetTitle($"{Session.HostName} · ScreenFlow");
             BarTitle.Text = PartyHost.Text = Session.HostName;
             CameraLabel.Text = $"Câmera · {Session.HostName}";
         }
@@ -317,8 +377,9 @@ public partial class PlayerWindow : Window
     {
         // Na grade só o player com som fica ligado aos controles de mídia do Windows (senão a tecla de pausa cai no player errado).
         if (_demo || AppServices.DemoMode || _gridSilent || _systemMedia is not null || !AppServices.Settings.Current.SystemMediaControls) return;
-        if (new WindowInteropHelper(this).Handle == IntPtr.Zero) return;
-        _systemMedia = SystemMediaSession.Create(new WindowInteropHelper(this).Handle);
+        var handle = HostWindow is { } host ? new WindowInteropHelper(host).Handle : IntPtr.Zero;
+        if (handle == IntPtr.Zero) return;
+        _systemMedia = SystemMediaSession.Create(handle);
         if (_systemMedia is null) return;
         _systemMedia.ButtonPressed += button => Dispatcher.BeginInvoke(() => OnSystemMediaButton(button));
         _systemMedia.SeekRequested += position => Dispatcher.BeginInvoke(() =>
@@ -410,6 +471,16 @@ public partial class PlayerWindow : Window
     private void OnRendering(object? sender, EventArgs e)
     {
         ShowCameraFrame();
+        // Dentro da janela do ScreenFlow o player pode mudar de lugar sem mudar de tamanho (menu recolhido, grade): as janelinhas acompanham.
+        if (Embedded && IsVisible)
+        {
+            var tick = Environment.TickCount64;
+            if (tick - _lastOverlaySync > 250)
+            {
+                _lastOverlaySync = tick;
+                RepositionOverlays();
+            }
+        }
         if (DisplayFpsLimit > 0)
         {
             var ticks = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -466,13 +537,13 @@ public partial class PlayerWindow : Window
         var connected = _demo || Session.State == ConnectionState.Connected;
         var arriving = _cameraDemo || DateTime.UtcNow - _lastCameraFrame < CameraTimeout;
         var show = _cameraExpected && !_cameraHidden && connected && _mode == StreamMode.Screen && arriving && !_shuttingDown;
-        if (show && _cameraOverlay is null && _presenter is not null && WindowState != WindowState.Minimized)
+        if (show && _cameraOverlay is null && _presenter is not null && IsVisible && HostWindow is { WindowState: not WindowState.Minimized })
         {
             // Com o vídeo na GPU o quadrinho precisa de uma janela sobreposta; ela só nasce quando a câmera chega.
             var (horizontal, vertical, margin) = CameraPlacement;
             _cameraOverlay = MoveToOverlay(CameraPip, horizontal, vertical, margin);
         }
-        if (_cameraOverlay is not null) _cameraOverlay.Visibility = show ? Visibility.Visible : Visibility.Hidden;
+        if (_cameraOverlay is not null) _cameraOverlay.Visibility = show && IsVisible ? Visibility.Visible : Visibility.Hidden;
         else CameraPip.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         CameraButton.Visibility = _cameraExpected && _mode == StreamMode.Screen ? Visibility.Visible : Visibility.Collapsed;
         CameraButton.SetResourceReference(ForegroundProperty, _cameraHidden ? "Text" : "AccentText");
@@ -652,36 +723,7 @@ public partial class PlayerWindow : Window
 
     private void Fullscreen_Click(object sender, RoutedEventArgs e) => ToggleFullscreen();
 
-    private void ToggleFullscreen()
-    {
-        if (!_fullscreen)
-        {
-            _previousState = WindowState;
-            WindowStyle = WindowStyle.None;
-            ResizeMode = ResizeMode.NoResize;
-            WindowState = WindowState.Normal; // necessário para cobrir a barra de tarefas
-            WindowState = WindowState.Maximized;
-            FullscreenButton.Content = "";
-        }
-        else
-        {
-            WindowStyle = WindowStyle.SingleBorderWindow;
-            ResizeMode = ResizeMode.CanResize;
-            WindowState = _previousState;
-            FullscreenButton.Content = "";
-            SetCursorHidden(false);
-        }
-        _fullscreen = !_fullscreen;
-        RepositionOverlays();
-    }
-
-    /// <summary>Traz o player para a frente (e tira do minimizado).</summary>
-    public void BringToFront()
-    {
-        if (WindowState == WindowState.Minimized) WindowState = _fullscreen ? WindowState.Maximized : WindowState.Normal;
-        Show();
-        Activate();
-    }
+    private void ToggleFullscreen() => FullscreenRequested?.Invoke();
 
     private void Root_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -1141,31 +1183,19 @@ public partial class PlayerWindow : Window
 
     // ───────────────────────── Fechar ─────────────────────────
 
-    private void Close_Click(object sender, RoutedEventArgs e) => Close();
+    private void Close_Click(object sender, RoutedEventArgs e) => _ = ShutdownAsync();
 
     /// <summary>Fecha o player e espera a sessão, o áudio e o decoder pararem.</summary>
     public Task ShutdownAsync()
     {
-        if (!_cleaned && !_shuttingDown)
-        {
-            if (IsLoaded || IsVisible) Close();
-            else _ = CleanupAsync();
-        }
+        if (!_cleaned && !_shuttingDown) _ = CleanupAsync();
         return _closed.Task;
-    }
-
-    private async void Window_Closing(object? sender, CancelEventArgs e)
-    {
-        if (_cleaned) return;
-        e.Cancel = true;
-        if (_shuttingDown) return;
-        await CleanupAsync();
-        Close();
     }
 
     private async Task CleanupAsync()
     {
         _shuttingDown = true;
+        ShuttingDown?.Invoke();
         CompositionTarget.Rendering -= OnRendering;
         _hideControls.Stop();
         _cameraWatch.Stop();
@@ -1178,7 +1208,8 @@ public partial class PlayerWindow : Window
         _statsOverlay?.Close();
         _cameraOverlay?.Close();
         _controlsOverlay = _statsOverlay = _cameraOverlay = null;
-        Hide();
+        DetachFromWindow();
+        Visibility = Visibility.Collapsed;
         AppServices.Settings.Save();
         try { await Session.DisposeAsync(); }
         catch (Exception exception) { Log.Warn($"Falha ao encerrar a sessão: {exception.Message}"); }
@@ -1186,13 +1217,8 @@ public partial class PlayerWindow : Window
         _presenter?.Dispose();
         _presenter = null;
         _cleaned = true;
-        if (!IsLoaded) _closed.TrySetResult();
-    }
-
-    protected override void OnClosed(EventArgs e)
-    {
-        base.OnClosed(e);
         _closed.TrySetResult();
+        Closed?.Invoke();
     }
 
     // ───────────────────────── Capturas de tela (CI) ─────────────────────────
