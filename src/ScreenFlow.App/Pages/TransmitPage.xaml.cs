@@ -509,7 +509,11 @@ public partial class TransmitPage : UserControl, IShellPage
             ? adapters.FirstOrDefault(a => a.Address.Equals(route))
             : null;
         AdapterCombo.Fill(adapters.Select(a => new Choice<NetworkAdapterInfo>(a, a.Label)));
-        AdapterCombo.SelectValue(adapters.FirstOrDefault(a => a.Address.Equals(previous?.Address)) ?? toServer ?? radmin ?? tailscale ?? adapters.FirstOrDefault()!);
+        // (1.6.0) A rede preferida (Configurações › Rede) vale quando ela está ligada; "automática" segue a ordem de sempre.
+        var preferred = Core.Network.NetworkPreference.KindOf(Settings.PreferredNetwork) is { } wanted
+            ? adapters.FirstOrDefault(a => a.Kind == wanted)
+            : null;
+        AdapterCombo.SelectValue(adapters.FirstOrDefault(a => a.Address.Equals(previous?.Address)) ?? preferred ?? toServer ?? radmin ?? tailscale ?? adapters.FirstOrDefault()!);
         RadminMissing.Visibility = radmin is null && tailscale is null && AppServices.Server.Target is null ? Visibility.Visible : Visibility.Collapsed;
         UpdateIp();
         UpdateRadminPanel();
@@ -863,6 +867,7 @@ public partial class TransmitPage : UserControl, IShellPage
             _liveServerLabel = publish is null ? null : AppServices.Server.Target?.Label ?? publish.Host;
             _liveWindowExe = target.Kind == CaptureKind.Window ? WindowDiscovery.ProcessExe(target.Handle) : null;
             _session = session;
+            _liveOverlay.Start(target, mode);
             PublishRemoteState();
             _ = PublishAudioAppsAsync();
             _remoteAppsTimer.Start();
@@ -901,6 +906,9 @@ public partial class TransmitPage : UserControl, IShellPage
             StartButton.IsEnabled = true;
         }
     }
+
+    /// <summary>(1.6.0) O aviso "AO VIVO" com as fotos de quem assiste, por cima da tela transmitida.</summary>
+    private readonly LiveOverlayController _liveOverlay = new();
 
     private async void Stop_Click(object sender, RoutedEventArgs e) => await StopAsync(StopKind.Ended);
 
@@ -943,6 +951,7 @@ public partial class TransmitPage : UserControl, IShellPage
             await session.DisposeAsync();
         }
         if (!Dispatcher.CheckAccess()) return;
+        _liveOverlay.Stop();
         StopMedia();
         _remoteAppsTimer.Stop();
         _publishedMedia = null;
@@ -1316,6 +1325,7 @@ public partial class TransmitPage : UserControl, IShellPage
         }
         // Quem entrou já recebeu a lista de apps do som guardada; uma lida nova vai logo em seguida.
         if (joined) _ = PublishAudioAppsAsync();
+        _liveOverlay.Update(current);
         var people = Viewers;
         var changed = StatViewers.Text != people.ToString();
         NoViewers.Visibility = _viewerRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
