@@ -100,16 +100,9 @@ public sealed partial class NetworkRoom
 
     // ───────────────────────── Enquete de expulsão ─────────────────────────
 
-    /// <summary>Quantas pessoas podem votar numa enquete contra <paramref name="target"/> (as daqui agora, e você).</summary>
+    /// <summary>Quantos membros cadastrados e com permissão podem votar (contagem igual em todos os PCs).</summary>
     public int PollEligible(Guid target)
-    {
-        if (Governance is not { } governance) return 0;
-        var state = governance.State;
-        var count = KickPolls.CanVote(state, SelfId, target) ? 1 : 0;
-        foreach (var peer in _peers.All())
-            if (peer.Id != target && KickPolls.CanVote(state, peer.Id, target)) count++;
-        return count;
-    }
+        => Governance is { } governance ? KickPolls.EligibleVoterCount(governance.State, target) : 0;
 
     /// <summary>Abre uma enquete para expulsar <paramref name="target"/> (e já vota "sim"). Devolve por que não deu, ou null.</summary>
     public string? StartKickPoll(Guid target)
