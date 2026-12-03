@@ -24,3 +24,17 @@ O que mudou no chat dos canais e dos servidores, e os limites que ainda valem. (
 - O chat guardado em pasta (Google Drive) não apaga o `.txt` do dia, só impede a mensagem de voltar quando o app abre.
 - Responder e excluir valem nos canais e nos servidores, não nas conversas privadas.
 - Nada disso foi testado com cinco PCs reais: o autoteste (`--selftest`, "Chat do servidor") cobre isso no 127.0.0.1 e roda só no Windows.
+
+## Ajustes de segurança (auditoria)
+
+- O app de quem administra cadastra nos cargos a chave de cada pessoa que aparece no servidor, para ela poder votar. O
+  cadastro usa só a chave fixada da primeira vez (e só se a pessoa ainda anuncia a mesma), só de quem está abaixo de
+  quem cadastra, até 1 a cada 10 segundos e até 256 pessoas. Sem isso, um impostor ficava com o id de outra pessoa e ids
+  inventados enchiam os registros até travar expulsões e cargos.
+- A enquete segue a hierarquia dos cargos: não dá para abrir enquete contra quem está acima de você (um moderador só sai
+  por quem está acima dele).
+- Uma enquete nunca encurta uma expulsão ou banimento de quem tem o poder (antes, uma enquete trocava o "para sempre"
+  por 1 hora).
+- Limite que continua: quem tem a chave do servidor pode aparecer com vários ids enquanto alguém que administra está
+  online e ganhar votos com eles. A enquete protege de acidente e de quem tem só um voto; para quem ataca de dentro, o
+  caminho é expulsar/banir pelos cargos e trocar o servidor (ver as notas da base).

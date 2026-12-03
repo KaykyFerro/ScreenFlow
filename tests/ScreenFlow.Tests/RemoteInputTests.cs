@@ -296,4 +296,99 @@ public sealed class RemoteInputTests
         Assert.Contains(StreamModes.FeatureRemoteInput, StreamModes.ViewerFeatures);
         Assert.Contains(StreamModes.HostFeatureRemoteInput, StreamModes.HostFeatures);
     }
+
+    // ───────── segurança: mouse preso na área transmitida e permissão a cada pacote ─────────
+
+    private static readonly ScreenRect TwoMonitors = new(0, 0, 2560 + 1920, 1440);
+
+    [Fact]
+    public void TheMouseLandsOnTheTransmittedMonitorNotOnThePrimary()
+    {
+        // Transmitindo o segundo monitor (à direita do principal): o canto do vídeo é o canto do segundo monitor.
+        var area = new RemoteInputArea(new ScreenRect(2560, 0, 1920, 1080), TwoMonitors);
+        var (x, y) = area.Map(0, 0)!.Value;
+        Assert.Equal((2560, 0), area.ToPixels(x, y));
+        (x, y) = area.Map(65535, 65535)!.Value;
+        Assert.Equal((2560 + 1919, 1079), area.ToPixels(x, y));
+        (x, y) = area.Map(32768, 32768)!.Value;
+        var (px, py) = area.ToPixels(x, y);
+        Assert.InRange(px, 2560 + 958, 2560 + 961);
+        Assert.InRange(py, 538, 541);
+    }
+
+    [Fact]
+    public void TheMouseStaysInsideTheCropAndTheDesktop()
+    {
+        // Recorte da metade de baixo, à direita, de um monitor à esquerda do principal (coordenadas negativas).
+        var monitor = new ScreenRect(-1920, 0, 1920, 1080);
+        var crop = RemoteInputArea.Crop(monitor, new ScreenFlow.Core.Media.RelativeRect(0.5, 0.5, 0.5, 0.5));
+        Assert.Equal(new ScreenRect(-960, 540, 960, 540), crop);
+        var desktop = new ScreenRect(-1920, 0, 1920 + 2560, 1440);
+        var area = new RemoteInputArea(crop, desktop);
+        foreach (var (vx, vy) in new (ushort, ushort)[] { (0, 0), (65535, 65535), (100, 60000), (65535, 0) })
+        {
+            var (x, y) = area.Map(vx, vy)!.Value;
+            var (px, py) = area.ToPixels(x, y);
+            Assert.InRange(px, -960, -1);
+            Assert.InRange(py, 540, 1079);
+        }
+        // Janela meio fora da tela: só a parte visível vale.
+        var partly = new RemoteInputArea(new ScreenRect(4000, 1000, 1000, 1000), TwoMonitors);
+        var (ex, ey) = partly.ToPixels(partly.Map(65535, 65535)!.Value.X, partly.Map(65535, 65535)!.Value.Y);
+        Assert.True(ex < TwoMonitors.Right && ey < TwoMonitors.Bottom);
+        // Nada visível: o movimento não vale.
+        Assert.Null(new RemoteInputArea(new ScreenRect(9000, 9000, 100, 100), TwoMonitors).Map(1, 1));
+        Assert.Null(new RemoteInputArea(default, TwoMonitors).Map(1, 1));
+    }
+
+    [Fact]
+    public void TheHostMapsMovesAndDropsMouseWithoutATransmittedArea()
+    {
+        var injector = new FakeInjector();
+        RemoteInputArea? area = new(new ScreenRect(2560, 0, 1920, 1080), TwoMonitors);
+        using var host = new RemoteControlHost(injector, new FakePads(), area: () => area);
+        host.Grant(Alice, "Alice", RemoteControlScope.Mouse | RemoteControlScope.Keyboard);
+        host.Apply(Alice, [RemoteInputEvent.Move(0, 0)], 0);
+        var move = Assert.Single(injector.Events);
+        Assert.True(move.VirtualDesk);
+        Assert.Equal((2560, 0), area.ToPixels(move.X, move.Y));
+
+        // Janela minimizada: o mouse não anda nem clica; soltar e o teclado continuam.
+        host.Apply(Alice, [RemoteInputEvent.MouseButtonEvent(0, true)], 1);
+        area = null;
+        injector.Events.Clear();
+        host.Apply(Alice, [RemoteInputEvent.Move(10, 10), RemoteInputEvent.MouseButtonEvent(1, true), RemoteInputEvent.WheelEvent(120, false),
+            RemoteInputEvent.MouseButtonEvent(0, false), RemoteInputEvent.KeyEvent(0x41, 0, true, false)], 2);
+        Assert.Equal([RemoteInputKind.MouseButton, RemoteInputKind.Key], injector.Events.Select(e => e.Kind));
+        Assert.False(injector.Events[0].Down);
+    }
+
+    private sealed class Switchable(Guid member) : IRemoteControlAuthority
+    {
+        public bool Allowed { get; set; } = true;
+        public bool MayRequestRemoteControl(Guid? who) => Allowed && who == member;
+    }
+
+    [Fact]
+    public void LosingTheRolePermissionCutsControlOnTheNextPacket()
+    {
+        var member = Guid.NewGuid();
+        var authority = new Switchable(member);
+        var injector = new FakeInjector();
+        using var host = new RemoteControlHost(injector, new FakePads(), authority);
+        Assert.Equal(GrantOutcome.Granted, host.Grant(Alice, "Alice", RemoteControlScope.Keyboard, member));
+        Assert.Equal(1, host.Apply(Alice, [RemoteInputEvent.KeyEvent(0x41, 0, true, false)], 0, member));
+        // Expulsa ou sem "Pedir controle remoto": o próximo pacote não roda, a tecla presa é solta e o controle acaba.
+        authority.Allowed = false;
+        injector.Events.Clear();
+        Assert.Equal(0, host.Apply(Alice, [RemoteInputEvent.KeyEvent(0x42, 0, true, false)], 1, member));
+        var release = Assert.Single(injector.Events);
+        Assert.Equal((ushort)0x41, release.VirtualKey);
+        Assert.False(release.Down);
+        Assert.Equal(RemoteControlScope.None, host.ScopeOf(Alice));
+        // Outro id no lugar do membro também não passa.
+        authority.Allowed = true;
+        host.Grant(Alice, "Alice", RemoteControlScope.Keyboard, member);
+        Assert.Equal(0, host.Apply(Alice, [RemoteInputEvent.KeyEvent(0x43, 0, true, false)], 2, Guid.NewGuid()));
+    }
 }

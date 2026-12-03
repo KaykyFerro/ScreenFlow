@@ -49,6 +49,16 @@ public static class RemoteControlDialog
                 var stack = new StackPanel();
                 var title = new TextBlock { FontWeight = FontWeights.SemiBold, Text = viewer.Name };
                 stack.Children.Add(title);
+                // (Segurança) O nome é o que a pessoa digitou: sem servidor, qualquer um pode usar o nome de um amigo.
+                var who = new TextBlock
+                {
+                    Style = (Style)app.FindResource("Caption"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0),
+                    Text = viewer.Member is not null
+                        ? $"IP {viewer.Address} · membro do servidor (identidade conferida pela assinatura)"
+                        : $"IP {viewer.Address} · nome não conferido: confira quem é antes de liberar",
+                };
+                if (viewer.Member is null) who.SetResourceReference(TextBlock.ForegroundProperty, "Amber");
+                stack.Children.Add(who);
                 stack.Children.Add(new TextBlock
                 {
                     Style = (Style)app.FindResource("Caption"), Margin = new Thickness(0, 2, 0, 6),
@@ -123,14 +133,14 @@ public static class RemoteControlDialog
     {
         var yes = ConfirmDialog.Ask(owner, "Instalar o driver do controle virtual?",
             $"Para a outra pessoa usar um controle de jogo no seu PC, o Windows precisa do driver ViGEmBus {GamepadDriverInstaller.Version}, de {GamepadDriverInstaller.Publisher}. "
-            + "O ScreenFlow baixa do GitHub oficial do autor, confere a assinatura digital e instala. O Windows vai pedir permissão de administrador. Só acontece esta vez.",
+            + "O ScreenFlow baixa do GitHub oficial do autor, confere se é exatamente o arquivo oficial e a assinatura digital, e instala. O Windows vai pedir permissão de administrador. Só acontece esta vez.",
             "Instalar o driver");
         if (!yes) return false;
         try
         {
             status.Text = "Baixando o driver…";
             var path = await GamepadDriverInstaller.DownloadAsync(null);
-            GamepadDriverInstaller.VerifySignature(path);
+            // InstallAsync confere o hash fixo e a assinatura com o arquivo travado e só então pede o administrador.
             status.Text = "Instalando o driver (aceite o pedido de permissão do Windows)…";
             var code = await GamepadDriverInstaller.InstallAsync(path);
             var ok = code is 0 or 3010 && GamepadDriverInstaller.IsInstalled();

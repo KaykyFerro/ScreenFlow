@@ -34,8 +34,12 @@ public readonly record struct RemoteInputEvent(
     ushort VirtualKey = 0,
     ushort ScanCode = 0,
     bool Extended = false,
-    GamepadState Pad = default)
+    GamepadState Pad = default,
+    bool VirtualDesk = false)
 {
+    // VirtualDesk: (só no host, nunca vem da rede) X e Y já são a posição na área de trabalho inteira do Windows
+    // (RemoteInputArea.Map), e não a posição sobre o vídeo.
+
     public const int MouseButtonLeft = 0, MouseButtonRight = 1, MouseButtonMiddle = 2, MouseButtonX1 = 3, MouseButtonX2 = 4;
 
     public static RemoteInputEvent Move(ushort x, ushort y) => new(RemoteInputKind.MouseMove, X: x, Y: y);
