@@ -137,12 +137,15 @@ public partial class ChatPage
 
     // ───────────────────────── Menu da mensagem ─────────────────────────
 
-    private void Message_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    private void Message_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
     {
         if (sender is not FrameworkElement row || row.DataContext is not ChatRow message || e.Handled) return;
-        // A imagem e o cartão do arquivo têm menu próprio.
-        for (var element = e.OriginalSource as DependencyObject; element is not null && !ReferenceEquals(element, row); element = VisualTreeHelper.GetParent(element) is { } parent ? parent : LogicalTreeHelper.GetParent(element))
+        // A imagem e o cartão do arquivo têm menu próprio, e um texto selecionado usa o menu de copiar do próprio texto.
+        for (var element = e.OriginalSource as DependencyObject; element is not null && !ReferenceEquals(element, row); element = ParentOf(element))
+        {
             if (element is FrameworkElement { ContextMenu: not null }) return;
+            if (element is TextBox { SelectionLength: > 0 }) return;
+        }
         e.Handled = true;
         var server = _socialServer;
         var menu = new ContextMenu { PlacementTarget = row };
@@ -160,6 +163,10 @@ public partial class ChatPage
         if (menu.Items.Count == 0) return;
         menu.IsOpen = true;
     }
+
+    /// <summary>O pai na árvore visual (ou na lógica, para os pedaços de texto, como um link, que não são visuais).</summary>
+    private static DependencyObject? ParentOf(DependencyObject element)
+        => element is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(element) : LogicalTreeHelper.GetParent(element);
 
     private void DeleteMessage(ChatRow row)
     {

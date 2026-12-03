@@ -661,7 +661,7 @@
                         <ItemsControl x:Name="MessageList" Margin="0,8,0,10" Focusable="False">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Grid x:Name="Row" Margin="0,0,0,0" MouseRightButtonUp="Message_MouseRightButtonUp">
+                                    <Grid x:Name="Row" Margin="0,0,0,0" PreviewMouseRightButtonUp="Message_PreviewMouseRightButtonUp">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="66"/>
                                             <ColumnDefinition Width="*"/>
