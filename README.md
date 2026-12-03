@@ -2,12 +2,11 @@
 <div align="center">
   <img src="./.github/assets/screenflow-banner.svg" alt="ScreenFlow — compartilhamento remoto de tela, áudio, chat e voz" width="100%" />
 
-  <p><strong>Compartilhamento remoto de tela, câmera e áudio. Sala com chat e voz. Seu próprio servidor quando precisar.</strong></p>
+  <p><strong>Compartilhamento remoto de tela, câmera e áudio. Sala com chat e voz. Conexão direta entre PCs por Radmin VPN ou Tailscale.</strong></p>
 
   <p>
     <a href="https://github.com/KaykyFerro/ScreenFlow/releases/latest"><img src="https://img.shields.io/github/v/release/KaykyFerro/ScreenFlow?style=for-the-badge&logo=github&color=16a6a0" alt="Última versão" /></a>
     <a href="https://github.com/KaykyFerro/ScreenFlow/actions/workflows/windows-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/KaykyFerro/ScreenFlow/windows-build.yml?branch=main&style=for-the-badge&label=Windows%20CI" alt="Windows CI" /></a>
-    <a href="https://github.com/KaykyFerro/ScreenFlow/actions/workflows/server-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/KaykyFerro/ScreenFlow/server-build.yml?branch=main&style=for-the-badge&label=Server%20CI" alt="Server CI" /></a>
     <img src="https://img.shields.io/badge/.NET-10.0-512BD4?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET 10" />
     <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10 e 11" />
     <img src="https://img.shields.io/badge/license-not%20declared-red?style=for-the-badge" alt="Licença do projeto não declarada" />
@@ -17,8 +16,6 @@
     <a href="https://github.com/KaykyFerro/ScreenFlow/releases/latest/download/ScreenFlow-Setup-win-x64.exe"><strong>⬇ Baixar para Windows</strong></a>
     &nbsp; · &nbsp;
     <a href="https://github.com/KaykyFerro/ScreenFlow/releases/latest">Todas as versões</a>
-    &nbsp; · &nbsp;
-    <a href="./docs/SERVIDOR.md">Servidor próprio</a>
   </p>
 </div>
 
@@ -26,15 +23,15 @@
 
 ## O que é o ScreenFlow?
 
-O **ScreenFlow** é um aplicativo desktop para Windows que transmite a tela, a câmera e o áudio do PC para outras pessoas pela rede. Ele funciona diretamente entre computadores usando **Radmin VPN**, **Tailscale** ou uma rede local confiável. Quando é melhor centralizar o tráfego, também pode usar um **servidor ScreenFlow próprio**, executado no Windows ou Linux.
+O **ScreenFlow** é um aplicativo desktop para Windows que transmite a tela, a câmera e o áudio do PC diretamente para outras pessoas pela rede. Nesta linha, o foco é a conexão entre computadores usando **Radmin VPN**, **Tailscale** ou uma rede local confiável. A distribuição do servidor independente para Windows/Linux foi pausada e está preservada separadamente.
 
 Com GPU e rede compatíveis, a transmissão pode chegar a **4K (3840 × 2160) e 165 FPS**. O aplicativo também inclui uma sala de rede com chat, imagens, canais de voz e compartilhamento de áudio.
 
 | Compartilhamento | Sala e comunicação | Infraestrutura |
 |---|---|---|
 | Tela, janela ou câmera | Chat com imagens, arquivos e figurinhas | Conexão direta ou via VPN |
-| Áudio do PC ou de um app | Voz com canais e mensagens de voz | Servidor próprio opcional |
-| Festa de música sem vídeo | Servidores por rede do Radmin | Windows e Linux no servidor |
+| Áudio do PC ou de um app | Voz com canais e mensagens de voz | Radmin VPN / Tailscale |
+| Festa de música sem vídeo | Servidores por rede do Radmin | Aplicativo desktop Windows x64 |
 | Controles de mídia e qualidade | Conversas privadas cifradas | Atualização com SHA-256 |
 | Troca entre tela, câmera e festa ao vivo | Mixer com 3 volumes | Senhas guardadas com DPAPI |
 
@@ -49,7 +46,7 @@ Com GPU e rede compatíveis, a transmissão pode chegar a **4K (3840 × 2160) e 
 - **Qualidade ajustável ao vivo:** resolução, FPS e bitrate podem ser alterados sem encerrar a transmissão. Também existe a opção de qualidade fixa.
 - **Controles para quem assiste:** quando o host permite, o viewer pode trocar a qualidade, controlar a reprodução de mídia e pedir para excluir aplicativos do áudio transmitido.
 - **Várias transmissões em grade:** assista até 6 transmissões ao mesmo tempo, lado a lado, com o som de uma por vez.
-- **Trocar sem derrubar ninguém:** quem transmite troca entre tela, câmera e festa de música, e quem assiste segue sozinho para a transmissão nova, direto ou pelo servidor.
+- **Trocar sem derrubar ninguém:** quem transmite troca entre tela, câmera e festa de música, e quem assiste segue sozinho para a transmissão nova, diretamente pela rede.
 - **Vários viewers:** o host codifica o vídeo uma vez e envia uma cópia para cada pessoa. O aplicativo mede a rede e pode reduzir bitrate, FPS e resolução para se adaptar ao upload disponível.
 
 ### Sala de rede
@@ -66,34 +63,18 @@ Com GPU e rede compatíveis, a transmissão pode chegar a **4K (3840 × 2160) e 
 - Voz com ganho automático, compressor e limitador, e um **mixer** com volumes separados para a voz, as transmissões e os sons do app, sem mexer no volume do Windows.
 - Histórico de conversas em arquivos locais, inclusive em uma pasta sincronizada pelo Google Drive para computador.
 
-### Servidor ScreenFlow
-
-O servidor é opcional. Quando usado, o host envia **uma única transmissão** ao servidor; ele distribui o fluxo aos viewers. A sala, o chat, a voz e os canais também podem passar por ele.
-
-O servidor pode rodar como parte do aplicativo Windows ou como programa independente em:
-
-- Windows x64
-- Linux x64
-- Linux ARM64
-
-O guia de instalação, portas, firewall, senhas e configuração do Tailscale/Radmin está em **[docs/SERVIDOR.md](./docs/SERVIDOR.md)**.
-
 ## Como funciona
 
-O ScreenFlow pode operar em conexão direta ou com um servidor intermediário:
+O modo recomendado é ponto a ponto: host e viewers precisam estar na mesma rede lógica do **Radmin VPN** ou do **Tailscale** (ou em uma LAN confiável). O vídeo e o áudio seguem diretamente do PC que transmite para cada PC que assiste.
 
 ```mermaid
 flowchart LR
-    A["PC que transmite<br/>ScreenFlow Windows"] -->|"UDP / mídia"| B{"Rota"}
-    B -->|"Direto pela VPN ou LAN"| C["PCs que assistem"]
-    B -->|"Uma cópia"| D["Servidor ScreenFlow"]
-    D -->|"Distribuição"| C
-    A <-->|"TCP / controle"| C
-    A <-->|"Sala, chat e voz"| C
-    D <-->|"Sala, chat e voz"| C
+    A["PC que transmite<br/>ScreenFlow Windows"] -->|"UDP / mídia"| B["PCs que assistem"]
+    A <-->|"TCP / controle"| B
+    A <-->|"Sala, chat e voz pela VPN/LAN"| B
 ```
 
-Na rota direta, os computadores precisam estar na mesma rede lógica. Com o servidor, os participantes se conectam ao endereço e à senha configurados nele.
+O ScreenFlow não exige um servidor externo para o uso ponto a ponto. O servidor independente para Windows/Linux está fora da linha ativa e não é produzido pelos workflows de build ou release.
 
 ## Downloads
 
@@ -102,21 +83,14 @@ Na rota direta, os computadores precisam estar na mesma rede lógica. Com o serv
 | Pacote | Plataforma | Download |
 |---|---|---|
 | Aplicativo + instalador | Windows x64 | [ScreenFlow-Setup-win-x64.exe](https://github.com/KaykyFerro/ScreenFlow/releases/latest/download/ScreenFlow-Setup-win-x64.exe) |
-| Servidor independente | Windows x64 | [ScreenFlow-Servidor-win-x64.zip](https://github.com/KaykyFerro/ScreenFlow/releases/latest/download/ScreenFlow-Servidor-win-x64.zip) |
-| Servidor independente | Linux x64 | [ScreenFlow-Servidor-linux-x64.tar.gz](https://github.com/KaykyFerro/ScreenFlow/releases/latest/download/ScreenFlow-Servidor-linux-x64.tar.gz) |
-| Servidor independente | Linux ARM64 | [ScreenFlow-Servidor-linux-arm64.tar.gz](https://github.com/KaykyFerro/ScreenFlow/releases/latest/download/ScreenFlow-Servidor-linux-arm64.tar.gz) |
 
-Cada pacote possui um arquivo **.sha256** na mesma release. Confira o hash antes de instalar ou executar um arquivo baixado.
+O instalador possui um arquivo **.sha256** na mesma release. Confira o hash antes de instalar.
 
 **Windows PowerShell**
     
     Get-FileHash .\ScreenFlow-Setup-win-x64.exe -Algorithm SHA256
 
-**Linux**
-
-    sha256sum ScreenFlow-Servidor-linux-x64.tar.gz
-
-Compare o resultado com o conteúdo do arquivo .sha256 correspondente.
+Compare o resultado com o conteúdo de `ScreenFlow-Setup-win-x64.exe.sha256`.
 
 ## Instalação e primeiro uso
 
@@ -160,10 +134,6 @@ O instalador configura as regras padrão do Firewall do Windows e pode auxiliar 
 
 O ScreenFlow detecta NVENC (NVIDIA), AMF (AMD) e Intel Quick Sync. A ordem de preferência é AV1 → HEVC → H.264. Quando não há encoder por hardware disponível, existe fallback por software, mas **4K a 165 FPS não é uma meta realista nesse cenário**.
 
-### Servidor independente
-
-O servidor .NET 10 é publicado como executável autocontido para Windows x64 e Linux x64/ARM64. Não é necessário instalar o SDK .NET no computador que apenas executa os pacotes publicados.
-
 ### Largura de banda estimada
 
 Os valores abaixo são referências de transmissão por viewer, não garantias. O resultado depende do conteúdo, codec, GPU e qualidade real da conexão.
@@ -185,11 +155,8 @@ O aplicativo reserva uma parte do upload medido e ajusta bitrate, FPS e resoluç
 | 47801 | TCP | Handshake, controle, NACK e estatísticas |
 | 47802 | UDP | Descoberta, presença, chat e voz da sala e dos servidores por rede |
 | 47803 | TCP | Arquivos do chat, direto entre os PCs (desde a 1.5.0) |
-| 47810 | TCP | Controle do servidor ScreenFlow |
-| 47811 | UDP | Mídia encaminhada pelo servidor |
-| 47812 | UDP | Sala, presença, chat, voz e canais no servidor |
 
-As portas padrão são configuradas pelo instalador. Caso sejam alteradas, os dois lados da conexão precisam usar os mesmos valores. Para instalação de servidor, consulte o [guia de rede](./docs/SERVIDOR.md).
+As portas do modo direto são configuradas pelo instalador. Caso sejam alteradas, os dois lados da conexão precisam usar os mesmos valores. Em Radmin VPN e Tailscale, os PCs precisam estar na mesma rede lógica.
 
 ## Segurança e privacidade
 
@@ -202,10 +169,9 @@ As portas padrão são configuradas pelo instalador. Caso sejam alteradas, os do
 - A voz e o chat da **sala da rede** (fora da sala privada e dos servidores por rede) **não são criptografados pelo próprio ScreenFlow**. Em redes Radmin VPN ou Tailscale, eles contam com a proteção do túnel. Em uma LAN comum, use somente uma rede confiável.
 - Senhas, PIN e convites ficam cifrados nas configurações com a proteção da conta do Windows (DPAPI). O histórico dos servidores e das conversas privadas fica cifrado neste PC.
 - O chat guardado em pasta (Google Drive ou outra) fica em texto simples. Escolha um local adequado para as conversas e imagens.
-- O servidor independente processa a mídia que encaminha e deve ser tratado como infraestrutura confiável.
 - Downloads de atualizações do aplicativo são realizados por HTTPS a partir do GitHub e verificados por SHA-256 antes da instalação.
 
-Leia a documentação de [arquitetura](./docs/ARCHITECTURE.md) e do [servidor](./docs/SERVIDOR.md) antes de expor serviços em uma rede.
+Leia a documentação de [arquitetura](./docs/ARCHITECTURE.md) antes de alterar o protocolo ou expor portas em uma rede.
 
 ## Arquitetura e tecnologias
 
@@ -218,7 +184,6 @@ Leia a documentação de [arquitetura](./docs/ARCHITECTURE.md) e do [servidor](.
 | Vídeo | FFmpeg 7.1 · FFmpeg.AutoGen | Encode/decode e integração com hardware |
 | Áudio | WASAPI · NAudio · Opus | Captura, mixagem e reprodução |
 | Rede | UDP · TCP · AES-GCM | Transporte de mídia, controle e proteção |
-| Servidor | .NET 10 | Relay de mídia e serviços de sala |
 | Testes | xUnit · GitHub Actions | Testes automatizados e smoke tests |
 
 ### Estrutura do repositório
@@ -227,7 +192,6 @@ Leia a documentação de [arquitetura](./docs/ARCHITECTURE.md) e do [servidor](.
     ├── .github/
     │   ├── assets/                 Banner do README
     │   └── workflows/              CI, testes e release
-    ├── deploy/linux/               Scripts de instalação do servidor Linux
     ├── docs/                       Arquitetura, servidor, desenvolvimento e suporte
     ├── installer/                  Script do instalador Inno Setup
     ├── scripts/                    Download das DLLs FFmpeg
@@ -235,7 +199,6 @@ Leia a documentação de [arquitetura](./docs/ARCHITECTURE.md) e do [servidor](.
     │   ├── ScreenFlow.App/          Aplicativo desktop WPF
     │   ├── ScreenFlow.Core/         Núcleo e protocolo
     │   ├── ScreenFlow.Infrastructure/ Captura, GPU, mídia, rede e dispositivos
-    │   └── ScreenFlow.Server/       Servidor independente
     ├── tests/
     │   └── ScreenFlow.Tests/        Testes automatizados
     ├── Directory.Build.props
@@ -280,16 +243,14 @@ Os workflows do GitHub Actions executam validações independentes:
 | Workflow | O que verifica |
 |---|---|
 | Windows build and tests | Build do desktop, testes, diagnóstico, autoteste e capturas de telas |
-| Server build and tests | Testes do núcleo/servidor, publicação Linux x64/ARM64 e smoke tests |
-| Release | Build do instalador Windows, servidor Windows/Linux e geração dos arquivos SHA-256 |
+| Release | Build do instalador desktop Windows e geração do arquivo SHA-256 |
 
-Para publicar uma versão, crie uma tag no formato **vX.Y.Z** na branch principal. O workflow de release gera os pacotes e cria a release com os respectivos checksums.
+Para publicar uma versão, crie uma tag no formato **vX.Y.Z** na branch principal. O workflow de release gera apenas o instalador desktop Windows e seu checksum.
 
 ## Documentação
 
 - [Guia de uso e instalação](#instalação-e-primeiro-uso)
 - [Arquitetura técnica](./docs/ARCHITECTURE.md)
-- [Servidor ScreenFlow](./docs/SERVIDOR.md)
 - [Desenvolvimento e compilação](./docs/DEVELOPMENT.md)
 - [Decisões técnicas](./docs/TECHNICAL_DECISIONS.md)
 - [Solução de problemas](./docs/TROUBLESHOOTING.md)
