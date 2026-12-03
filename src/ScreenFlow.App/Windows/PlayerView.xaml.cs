@@ -49,7 +49,6 @@ public partial class PlayerView : UserControl
     private bool _gpuPath;
     private bool _demo;
     private bool _fullscreen;
-    private WindowState _previousState;
     private double _volumeBeforeMute = 0.8;
     private int _framesShown;
     private DateTime _fpsWindow = DateTime.UtcNow;
