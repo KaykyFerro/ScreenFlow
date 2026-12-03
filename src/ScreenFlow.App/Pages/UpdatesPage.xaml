@@ -1,6 +1,7 @@
 <UserControl x:Class="ScreenFlow.App.Pages.UpdatesPage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:ScreenFlow.App.Controls">
     <ScrollViewer Style="{StaticResource PageScroll}">
         <StackPanel Margin="{DynamicResource PagePadding}" MaxWidth="{DynamicResource ContentMaxWidth}">
             <TextBlock Style="{StaticResource PageTitle}" Text="Atualizações" Margin="0,22,0,6"/>
@@ -42,12 +43,7 @@
                         </StackPanel>
                         <DockPanel>
                             <Border Width="64" Height="64" CornerRadius="18" Background="#0E1733" BorderBrush="#2C3E78" BorderThickness="1" VerticalAlignment="Center">
-                                <Viewbox Width="36" Height="36">
-                                    <Canvas Width="24" Height="24">
-                                        <Path Data="M7.2,19.2 L11.2,4.8 M13.4,19.2 L17.4,4.8" StrokeThickness="4.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                                              Stroke="{DynamicResource BrandGradient}"/>
-                                    </Canvas>
-                                </Viewbox>
+                                <controls:BrandLogo Width="40" Height="36" Play="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                             <StackPanel Margin="20,0,0,0" VerticalAlignment="Center">
                                 <TextBlock x:Name="VersionTitle" FontFamily="{DynamicResource FontDisplay}" FontSize="28" FontWeight="Bold" Text="ScreenFlow"/>
