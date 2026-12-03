@@ -18,6 +18,8 @@ public sealed record PrivateRoomPolicy(Guid Owner, bool ApprovedOnly);
 /// O que este PC mostra para a sala: nome, foto e se está ao vivo (e o quê). <see cref="LiveViaServer"/> (1.4.1): a
 /// transmissão já está no servidor ScreenFlow, e quem está nele assiste por lá (com a senha do servidor, sem o PIN);
 /// <see cref="LiveAddress"/> e <see cref="ControlPort"/> continuam os deste PC, para quem entra direto.
+/// (1.6.0) <see cref="LiveAddresses"/>: os outros IPs em que a transmissão atende (Radmin, Tailscale, rede local);
+/// <see cref="MembersOnly"/>: a transmissão é só para quem está neste servidor (o app só põe ao vivo no servidor escolhido).
 /// </summary>
 public sealed record RoomLocalState(
     string Name,
@@ -31,7 +33,9 @@ public sealed record RoomLocalState(
     bool Watching = false,
     int ControlPort = AppInfo.DefaultControlPort,
     RoomBlobRef? Avatar = null,
-    bool LiveViaServer = false);
+    bool LiveViaServer = false,
+    IReadOnlyList<IPAddress>? LiveAddresses = null,
+    bool MembersOnly = false);
 
 /// <summary>
 /// Sala da rede: todo mundo com o ScreenFlow aberto na mesma rede do Radmin se vê, conversa no chat e pode entrar na
@@ -298,9 +302,15 @@ public sealed partial class NetworkRoom : IAsyncDisposable
                 {
                     var presence = peer.Presence;
                     if (!presence.Live || presence.LiveViaServer || presence.IsServer) continue;
+                    // (1.6.0) Num servidor, só aparece quem tem "Transmitir" nos cargos.
+                    if (!MayStream(peer.Id)) continue;
                     var announcement = presence.ToAnnouncement(peer.WatchAddress);
-                    if (found.Any(h => h.Announcement.Key == announcement.Key)) continue;
-                    found.Add(new DiscoveredHost(announcement, peer.EndPoint.Address, now));
+                    var index = found.FindIndex(h => h.Announcement.Key == announcement.Key);
+                    // A presença lacrada do servidor sabe mais (quem é a pessoa, de qual servidor) que o anúncio aberto.
+                    if (index >= 0 && !IsSpace) continue;
+                    var host = new DiscoveredHost(announcement, peer.EndPoint.Address, now, peer.Id, IsSpace ? SpaceTag : null);
+                    if (index >= 0) found[index] = host;
+                    else found.Add(host);
                 }
             }
             return found.OrderBy(h => h.Announcement.HostName).ToArray();
@@ -708,12 +718,15 @@ public sealed partial class NetworkRoom : IAsyncDisposable
         if (local.Live && local.LiveCamera) flags |= PresenceFlags.LiveCamera;
         if (local.Live && local.PinRequired) flags |= PresenceFlags.PinRequired;
         if (local.Live && local.LiveViaServer) flags |= PresenceFlags.ViaServer;
+        if (local.Live && local.MembersOnly && IsSpace) flags |= PresenceFlags.MembersOnly;
         if (local.Watching) flags |= PresenceFlags.Watching;
         if (wantsReply) flags |= PresenceFlags.WantsReply;
         return new RoomPresence(local.Name, AppInfo.DisplayVersion, flags, local.LiveMode, local.Viewers, local.ControlPort,
             local.Live ? local.LiveAddress : null, Interlocked.Increment(ref _presenceSequence), local.Avatar,
             _inVoice && !defaultVoice ? channel : null, _createdChannels,
-            Keys.Active ? _exchange.PublicKey : null, IdentityKey);
+            Keys.Active ? _exchange.PublicKey : null, IdentityKey,
+            local.Live && local.LiveAddresses is { Count: > 0 } others ? new ValueList<IPAddress>(others) : null,
+            IsSpace ? SigningKey : null);
     }
 
     private byte[] PresencePacket(bool wantsReply) => RoomPacket.Presence(SelfId, LocalPresence(wantsReply));
@@ -920,6 +933,8 @@ public sealed partial class NetworkRoom : IAsyncDisposable
             // Na sala privada, nada aberto entra; troca de chave e lista do dono nunca valem abertas.
             return;
         }
+        // (1.6.0) Quem está expulso ou banido deste servidor não é ouvido.
+        if (IsSpace && IsExcluded(sender)) return;
         var body = RoomPacket.Body(data);
         if (_private is { } policy)
         {
@@ -977,6 +992,10 @@ public sealed partial class NetworkRoom : IAsyncDisposable
                 break;
             case RoomPacketType.ChannelTable when wasSealed && IsSpace:
                 OnChannelTable(sender, body, from, now);
+                break;
+            // (1.6.0) Cargos e dono: só lacrados com a chave do servidor.
+            case RoomPacketType.Governance when wasSealed && IsSpace:
+                OnGovernance(sender, body, now);
                 break;
             // (1.5.0) Chat privado: em qualquer sala (o conteúdo já vem cifrado só para este PC).
             case RoomPacketType.Direct or RoomPacketType.DirectAck:

@@ -10,11 +10,14 @@ using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using ScreenFlow.App.Services;
+using ScreenFlow.Core.Control;
 using ScreenFlow.App.Windows;
 using ScreenFlow.Core;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Media;
+using ScreenFlow.Core.Network;
 using ScreenFlow.Core.Protocol;
+using ScreenFlow.Core.Room;
 using ScreenFlow.Core.Settings;
 using ScreenFlow.Infrastructure.Capture;
 using ScreenFlow.Infrastructure.Media;
@@ -93,6 +96,11 @@ public partial class TransmitPage : UserControl, IShellPage
             ModeGrid.Columns = ActualWidth >= 700 ? 3 : 1;
             ResponsiveGrid.Apply(Columns, ActualWidth < 1000);
         };
+        // (1.6.0) Servidor novo ou removido: "Quem pode assistir" acompanha.
+        AppServices.Room.ServersChanged += () =>
+        {
+            if (_session is null && _loaded) RefreshAudience();
+        };
         shell.NetworkStatusChanged += () =>
         {
             if (_session is null && _loaded) RefreshNetwork();
@@ -128,6 +136,18 @@ public partial class TransmitPage : UserControl, IShellPage
     /// <summary>IP em que a transmissão está (o do adaptador escolhido), para a sala da rede.</summary>
     public System.Net.IPAddress? LiveAddress => _session is null ? null : _liveAddress;
 
+    /// <summary>(1.6.0) Todos os IPs em que a transmissão atende (o principal primeiro), para quem assiste escolher a rede.</summary>
+    public IReadOnlyList<System.Net.IPAddress> LiveAddresses => _session?.ListeningAddresses ?? [];
+
+    /// <summary>(1.6.0) A transmissão no ar é só para quem está neste servidor (null: aberta, como antes).</summary>
+    public Guid? LiveScope => _session is null ? null : _liveScope;
+
+    private Guid? _liveScope;
+    private bool _loadingAudience;
+
+    /// <summary>Uma opção de "Quem pode assistir": null é qualquer pessoa que alcançar o IP.</summary>
+    private sealed record Audience(Guid? Server, string Text);
+
     private AppSettings Settings => AppServices.Settings.Current;
 
     private StreamMode SelectedMode => ModeCamera.IsChecked == true ? StreamMode.Camera : ModeParty.IsChecked == true ? StreamMode.AudioOnly : StreamMode.Screen;
@@ -159,6 +179,7 @@ public partial class TransmitPage : UserControl, IShellPage
         _loadingServer = true;
         ViaServerToggle.IsChecked = Settings.TransmitViaServer;
         _loadingServer = false;
+        RefreshAudience();
         (Settings.Mode switch
         {
             StreamMode.Camera => ModeCamera,
@@ -710,7 +731,25 @@ public partial class TransmitPage : UserControl, IShellPage
             ShowError("Nenhuma rede ativa. Conecte o Radmin VPN ou o Tailscale e tente de novo.");
             return;
         }
-        var publish = ServerToPublish(out var serverProblem);
+        // (1.6.0) Só para quem está num servidor: precisa estar conectado nele e os cargos precisam deixar transmitir.
+        RoomServer? scope = null;
+        if (AudienceCombo.SelectedItem is Audience { Server: { } scopeId })
+        {
+            scope = AppServices.Room.FindServer(scopeId);
+            if (scope?.Space is not { Connected: true, Secret: not null })
+            {
+                ShowError("O servidor escolhido em \"Quem pode assistir\" não está conectado. Conecte ele no chat ou escolha outra opção.");
+                return;
+            }
+            if (!scope.Can(SpacePermission.Stream))
+            {
+                ShowError($"Os cargos de {scope.DisplayName} não deixam você transmitir nele. Peça para o dono ou para quem cuida dos cargos.");
+                return;
+            }
+        }
+        // A cópia pelo servidor ScreenFlow não confere quem é do servidor: com "só para membros", vai só direto.
+        string? serverProblem = null;
+        var publish = scope is null ? ServerToPublish(out serverProblem) : null;
         if (serverProblem is not null)
         {
             ShowError(serverProblem);
@@ -806,7 +845,11 @@ public partial class TransmitPage : UserControl, IShellPage
                 Area: mode == StreamMode.Screen ? Settings.CaptureAreaNow() : null,
                 Server: publish,
                 // O Tailscale não repassa broadcast: o anúncio da transmissão vai direto para quem está na sala.
-                AnnounceTo: AppServices.DemoMode ? null : AnnounceTargets);
+                AnnounceTo: AppServices.DemoMode ? null : AnnounceTargets,
+                // (1.6.0) Atende também nas outras redes deste PC: quem assiste conecta pela que tiver.
+                ExtraBindAddresses: AppServices.DemoMode ? null : ExtraAddresses(adapter, membersOnly: scope is not null),
+                ServerAccess: scope?.StreamAccessFor(scope.SelfId),
+                MemberGate: scope is null ? null : scope.CheckViewer);
 
             var session = new HostSession(options) { ApprovalHandler = RequestApprovalAsync };
             session.StatusChanged += message => Dispatcher.BeginInvoke(() => StateText.Text = message);
@@ -817,9 +860,12 @@ public partial class TransmitPage : UserControl, IShellPage
             session.ServerChanged += () => Dispatcher.BeginInvoke(OnSessionServerChanged);
             await Task.Run(session.Start);
             _liveAddress = adapter.Address;
+            _liveScope = scope?.Space?.Id;
             _liveServerLabel = publish is null ? null : AppServices.Server.Target?.Label ?? publish.Host;
             _liveWindowExe = target.Kind == CaptureKind.Window ? WindowDiscovery.ProcessExe(target.Handle) : null;
             _session = session;
+            AppServices.RemoteControl.Authority = scope is null ? new HostOnlyAuthority() : new SpaceRemoteControlAuthority(scope);
+            AppServices.RemoteControl.Attach(session);
             PublishRemoteState();
             _ = PublishAudioAppsAsync();
             _remoteAppsTimer.Start();
@@ -882,6 +928,7 @@ public partial class TransmitPage : UserControl, IShellPage
     {
         var session = _session;
         _session = null;
+        AppServices.StopRemoteControl();
         foreach (var pending in _approvals.ToList()) pending.Completion.TrySetResult(false);
         if (session is not null)
         {
@@ -1310,6 +1357,9 @@ public partial class TransmitPage : UserControl, IShellPage
         UpdateMutedApps();
         Telemetry.Record(stats, _session.Viewers.Where(v => v.State == ViewerState.Streaming).ToList());
     }
+
+    /// <summary>(1.6.0) Abre a janela do controle remoto: quem transmite escolhe quem pode mexer no PC.</summary>
+    private void RemoteControl_Click(object sender, RoutedEventArgs e) => Windows.RemoteControlDialog.Show(Window.GetWindow(this));
 
     private void Kick_Click(object sender, RoutedEventArgs e)
     {
@@ -1938,6 +1988,62 @@ public partial class TransmitPage : UserControl, IShellPage
     /// Windows ligados na rede do Tailscale, pela lista do próprio Tailscale. Assim a transmissão aparece em "Assistir"
     /// mesmo antes de a sala ter achado a pessoa.
     /// </summary>
+    // ───────────────────────── (1.6.0) Quem pode assistir ─────────────────────────
+
+    /// <summary>Monta "Quem pode assistir": qualquer pessoa, ou só quem está em cada servidor conectado.</summary>
+    private void RefreshAudience()
+    {
+        var choices = new List<Audience> { new(null, "Qualquer pessoa que alcançar o seu IP") };
+        foreach (var server in AppServices.Room.AllServers)
+            if (server.Space is { Secret: not null } space) choices.Add(new Audience(space.Id, $"Só quem está em {server.DisplayName}"));
+        var wanted = AudienceCombo.SelectedItem is Audience current ? current.Server : Settings.TransmitServer;
+        _loadingAudience = true;
+        AudienceCombo.ItemsSource = choices;
+        AudienceCombo.SelectedItem = choices.FirstOrDefault(c => c.Server == wanted) ?? choices[0];
+        _loadingAudience = false;
+        UpdateAudienceHint();
+    }
+
+    private void Audience_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingAudience || AudienceCombo.SelectedItem is not Audience audience) return;
+        Settings.TransmitServer = audience.Server;
+        AppServices.Settings.Save();
+        UpdateAudienceHint();
+    }
+
+    private void UpdateAudienceHint()
+    {
+        if (AudienceCombo.SelectedItem is not Audience { Server: { } id } || AppServices.Room.FindServer(id) is not { } server)
+        {
+            AudienceHint.Text = "Aparece em Assistir para quem está na mesma rede (Radmin VPN, Tailscale) ou nos seus servidores.";
+            return;
+        }
+        AudienceHint.Text = server.Can(SpacePermission.Stream)
+            ? $"Só quem está em {server.DisplayName} vê e consegue assistir (o ScreenFlow confere a chave do servidor e quem é a pessoa). Vai só direto, sem a cópia pelo servidor ScreenFlow."
+            : $"Os cargos de {server.DisplayName} não deixam você transmitir nele.";
+    }
+
+    /// <summary>
+    /// Os outros IPs deste PC em que a transmissão também atende: o Radmin e o Tailscale sempre (são redes só de quem
+    /// você chamou); a rede local só quando a transmissão é só para membros (aí ninguém de fora entra).
+    /// </summary>
+    private static IReadOnlyList<System.Net.IPAddress> ExtraAddresses(NetworkAdapterInfo main, bool membersOnly)
+    {
+        try
+        {
+            return RadminNetwork.GetIPv4Adapters()
+                .Where(a => a.IsUp && !a.Address.Equals(main.Address) && !System.Net.IPAddress.IsLoopback(a.Address))
+                .Where(a => a.Kind is NetworkKind.Radmin or NetworkKind.Tailscale || (membersOnly && a.Kind == NetworkKind.Local))
+                .Select(a => a.Address).Distinct().Take(RoomPacket.MaxLiveAddresses - 1).ToList();
+        }
+        catch (Exception exception)
+        {
+            Log.Debug($"Outras redes para a transmissão: {exception.Message}");
+            return [];
+        }
+    }
+
     private static IReadOnlyList<System.Net.IPAddress> AnnounceTargets()
     {
         var targets = AppServices.Room.PeerAddresses.ToList();

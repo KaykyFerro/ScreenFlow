@@ -25,9 +25,9 @@ namespace ScreenFlow.App.Services;
 /// app, a festa publicada nele e um viewer assistindo por ele, e duas salas conversando pelo servidor. Depois (1.5.0)
 /// confere os servidores por rede do Radmin (isolamento entre redes na mesma porta), as mensagens de voz e as figurinhas.
 /// Por fim, se o PC tiver saída de som, confere a separação do som do PC por app. Usa portas próprias (47900 a 47905 e
-/// 47910 a 47924).
+/// 47910 a 47929).
 /// </summary>
-public static class SelfTest
+public static partial class SelfTest
 {
     private const int MediaPort = 47900, ControlPort = 47901, DiscoveryPort = 47902;
     private const int RoomPortA = 47910, RoomPortB = 47911, RoomPortC = 47912;
@@ -110,9 +110,10 @@ public static class SelfTest
         var spacesOk = await SpacesTestAsync(Line);
         var voiceNoteOk = await VoiceNoteTestAsync(Line);
         var stickerOk = await StickerTestAsync(Line);
+        var governanceOk = await GovernanceTestAsync(Line);
         var soundOk = await PcSoundTestAsync(Line);
         var cropOk = CaptureCropTest(Line);
-        var all = ok && followOk && roomOk && serverOk && spacesOk && voiceNoteOk && stickerOk && soundOk && cropOk;
+        var all = ok && followOk && roomOk && serverOk && spacesOk && voiceNoteOk && stickerOk && governanceOk && soundOk && cropOk;
         Line(all ? "PASSOU: tudo certo." : "FALHOU: veja as linhas acima.");
         return (all, report.ToString());
     }

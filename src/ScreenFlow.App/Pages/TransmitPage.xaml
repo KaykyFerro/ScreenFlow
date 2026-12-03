@@ -208,6 +208,11 @@
                                 </StackPanel>
                             </Border>
 
+                            <!-- (1.6.0) Transmissão só para quem está num servidor: os outros nem veem que ela existe. -->
+                            <TextBlock Style="{StaticResource Label}" Text="Quem pode assistir" Margin="0,18,0,7"/>
+                            <ComboBox x:Name="AudienceCombo" DisplayMemberPath="Text" SelectionChanged="Audience_SelectionChanged"/>
+                            <TextBlock x:Name="AudienceHint" Style="{StaticResource Caption}" Margin="0,6,0,0" TextWrapping="Wrap"/>
+
                             <CheckBox x:Name="ApproveToggle" Style="{StaticResource Switch}" Content="Aprovar cada pessoa antes de entrar" Margin="0,18,0,16"/>
                             <TextBlock Style="{StaticResource Label}" Text="PIN (opcional)"/>
                             <TextBox x:Name="PinBox" Tag="Sem PIN" MaxLength="32" ToolTip="Deixe vazio para não pedir PIN. Mínimo de 4 caracteres."/>
@@ -429,6 +434,8 @@
                         <StackPanel>
                             <DockPanel>
                                 <TextBlock x:Name="ViewerCount" DockPanel.Dock="Right" Style="{StaticResource Caption}" VerticalAlignment="Center"/>
+                                <Button x:Name="RemoteControlButton" DockPanel.Dock="Right" Content="Controle remoto" MinHeight="32" Padding="12,0" Margin="0,0,12,0" FontSize="12.5"
+                                        ToolTip="Deixe alguém controlar o seu PC (mouse, teclado e controle de jogo). Só você liga e corta." Click="RemoteControl_Click"/>
                                 <TextBlock Style="{StaticResource Heading}" Text="Quem está assistindo"/>
                             </DockPanel>
                             <!-- (1.4.1) Como está a transmissão pelo servidor -->

@@ -347,6 +347,9 @@ public partial class MainWindow : Window
         UpdateVoicePanel();
         AppServices.Room.PendingMember += name => Toast($"{name} tem o convite da sala privada e está pedindo para entrar.", ToastKind.Info,
             "Ver pedido", () => OpenSettings(SettingsTab.Voice));
+        // (1.6.0) Cargos: um aviso pede a janela de cargos; expulso ou banido de um servidor, avisa.
+        RoomServer.RolesRequested += server => ServerRolesWindow.Show(this, server);
+        AppServices.Room.ServerExcluded += (server, message) => Toast(message, ToastKind.Warning);
 
         var settings = AppServices.Settings.Current;
         if (AppServices.Settings.RecoveredCopy is { } copy)
@@ -1110,7 +1113,9 @@ public partial class MainWindow : Window
             LiveAddress: live ? transmit!.LiveAddress : null,
             Watching: IsWatching,
             ControlPort: settings.ControlPort,
-            LiveViaServer: viaServer));
+            LiveViaServer: viaServer,
+            // (1.6.0) Todos os IPs da transmissão (quem assiste escolhe a rede) e, se for só para membros, de qual servidor.
+            LiveAddresses: live ? transmit!.LiveAddresses : null), live ? transmit!.LiveScope : null);
     }
 
     private static MenuItem TrayItem(string text, string glyph, Action action, bool? isChecked = null)
