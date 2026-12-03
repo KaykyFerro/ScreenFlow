@@ -485,7 +485,9 @@ public sealed class ChatFeaturesTests : IDisposable
         Assert.False(poll.Passed);
         Assert.Null(KickPolls.BuildEntry(Tag, a.Signer, poll, Now));
         Assert.Equal(2, KickPolls.Required(0));
-        Assert.Equal(KickPolls.MaxProofVotes, KickPolls.Required(200));
+        Assert.Equal(6, KickPolls.Required(KickPolls.MaxEligibleVoters));
+        Assert.Equal(int.MaxValue, KickPolls.Required(KickPolls.MaxEligibleVoters + 1));
+        Assert.Equal(int.MaxValue, KickPolls.Required(200));
     }
 
     [Fact]
