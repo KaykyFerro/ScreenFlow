@@ -30,8 +30,18 @@ Esta é a parte de arquitetura da 1.6.0. O chat (enquete de expulsão, apagar e 
 
 ## Limites
 
-- Num servidor pela rede do Radmin, quem foi banido ainda sabe a senha da rede e consegue ler o que passa. O banimento
-  corta a pessoa no app de todo mundo e nas transmissões só para membros; para tirar de vez, troque a senha da rede.
+- **Banir não tira a chave do servidor.** Vale para todo servidor: pela rede do Radmin a pessoa sabe a senha da rede, e
+  num servidor por convite ela tem o código do convite (que leva a chave). O banimento corta a pessoa no app de todo
+  mundo e nas transmissões só para membros, mas ela pode voltar com outro id (outro PC ou o app reinstalado) e ler o que
+  passa no chat e na voz. Para tirar de vez: crie um servidor novo e mande o convite só para quem fica (ou troque a senha
+  da rede do Radmin). Trocar a chave do servidor sozinho, como a sala privada da 1.4 faz, fica para uma próxima versão.
+- **A identidade no chat é o id que a pessoa diz ter.** Só o que é assinado (cargos, expulsões e a entrada numa
+  transmissão só para membros) prova quem fez. Mensagens de texto e presença não
+  são assinadas: quem tem a chave do servidor consegue escrever com o nome e o id de outra pessoa.
+- A chave de cada pessoa fica fixada na primeira vez que ela aparece no servidor (neste PC) e os cargos continuam com a
+  chave que já ligaram a ela. Se a chave muda (outro PC, reinstalou, ou alguém se passando por ela), Cargos avisa e só
+  troca quando alguém com poder sobre ela aperta "Aceitar a chave nova".
+- Quem é expulso ou perde "Assistir" sai na hora da transmissão só para membros que estava assistindo.
 - Gerenciar canais ainda não é conferido por assinatura (a tabela de canais é a da 1.5).
 - Se dois PCs reivindicarem o mesmo servidor sem se ver, cada um fica com o seu dono até alguém aceitar o outro em Cargos.
 - Versões antigas que estão no servidor veem a transmissão só para membros, mas não conseguem entrar (aparece o pedido de PIN).

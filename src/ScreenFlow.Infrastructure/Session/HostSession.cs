@@ -526,13 +526,19 @@ public sealed partial class HostSession : IAsyncDisposable
                     : new RejectedMessage(RejectedMessage.WrongPin, "PIN incorreto."), token);
                 return;
             }
+            Guid? verifiedMember = null;
+            byte[]? verifiedMemberKey = null;
             if (membersOnly)
             {
                 // Quem é a pessoa: a assinatura precisa bater com a transcrição desta conexão, e os cargos dizem se ela pode.
                 string? refusal;
                 if (!Core.Room.StreamAccess.VerifyMemberProof(auth.Member, auth.MemberKey, auth.MemberSignature, transcript, out var member, out var memberKey))
                     refusal = "Atualize o ScreenFlow para a versão 1.6.0 ou mais nova para assistir neste servidor.";
-                else refusal = _options.MemberGate?.Invoke(member, memberKey);
+                else
+                {
+                    refusal = _options.MemberGate?.Invoke(member, memberKey);
+                    if (refusal is null) (verifiedMember, verifiedMemberKey) = (member, memberKey);
+                }
                 if (refusal is not null)
                 {
                     Log.Warn($"Viewer {ip} recusado na transmissão só para membros: {refusal}");
@@ -549,6 +555,8 @@ public sealed partial class HostSession : IAsyncDisposable
                 : string.IsNullOrWhiteSpace(hello.ViewerName) ? ip : hello.ViewerName.Trim()[..Math.Min(40, hello.ViewerName.Trim().Length)];
             viewer = new RemoteViewer(Guid.NewGuid(), name, client, stream, new IPEndPoint(remote.Address, hello.UdpPort), key, salt, hello, ip)
             {
+                Member = verifiedMember,
+                MemberKey = verifiedMemberKey,
                 IsServer = isServer,
                 Sender = serverSender,
             };
@@ -659,6 +667,30 @@ public sealed partial class HostSession : IAsyncDisposable
                     return;
             }
         }
+    }
+
+    /// <summary>
+    /// (1.6.0, segurança) Os cargos do servidor mudaram: confere de novo quem está assistindo a uma transmissão só para
+    /// membros e tira quem foi expulso, banido ou perdeu a permissão de assistir (sem isso, a pessoa continuava vendo até
+    /// sair sozinha). Devolve quantas pessoas saíram. Pode ser chamado de qualquer thread.
+    /// </summary>
+    public int RecheckMembers()
+    {
+        if (_options.MemberGate is not { } gate) return 0;
+        var removed = 0;
+        foreach (var viewer in _viewers.Values)
+        {
+            if (viewer.Member is not { } member || viewer.MemberKey is not { } key) continue;
+            string? refusal;
+            try { refusal = gate(member, key); }
+            catch (Exception exception) { refusal = null; Log.Warn($"Conferir quem assiste: {exception.Message}"); }
+            if (refusal is null) continue;
+            Log.Warn($"{viewer.Name} saiu da transmissão só para membros: {refusal}");
+            _ = viewer.SendAsync(new ByeMessage(refusal, ByeMessage.Removed), CancellationToken.None);
+            viewer.Kicked.Cancel();
+            removed++;
+        }
+        return removed;
     }
 
     public void Kick(Guid id)
@@ -1330,6 +1362,12 @@ public sealed partial class HostSession : IAsyncDisposable
 
         /// <summary>É o servidor ScreenFlow (1.4.1).</summary>
         public bool IsServer { get; init; }
+
+        /// <summary>(1.6.0) Quem é a pessoa no servidor, quando a transmissão é só para membros (assinatura já conferida).</summary>
+        public Guid? Member { get; init; }
+
+        /// <summary>(1.6.0) A chave de assinatura com que a pessoa provou quem é (para conferir de novo quando os cargos mudam).</summary>
+        public byte[]? MemberKey { get; init; }
 
         /// <summary>O socket do servidor (null: o socket de mídia da transmissão).</summary>
         public MediaSender? Sender { get; init; }

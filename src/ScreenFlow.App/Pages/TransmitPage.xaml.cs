@@ -58,6 +58,8 @@ public partial class TransmitPage : UserControl, IShellPage
     private bool _fillingMediaSessions;
     private string? _mediaArtKey;
     private string? _liveWindowExe;
+    /// <summary>(1.6.0) Tira da transmissão só para membros quem é expulso ou perde "Assistir" enquanto assiste.</summary>
+    private (RoomServer Server, Action Handler)? _memberRecheck;
     private readonly DispatcherTimer _remoteAppsTimer = new() { Interval = TimeSpan.FromSeconds(6) };
     private MediaStateMessage? _publishedMedia;
     private long _publishedMediaAt;
@@ -863,6 +865,13 @@ public partial class TransmitPage : UserControl, IShellPage
             _liveServerLabel = publish is null ? null : AppServices.Server.Target?.Label ?? publish.Host;
             _liveWindowExe = target.Kind == CaptureKind.Window ? WindowDiscovery.ProcessExe(target.Handle) : null;
             _session = session;
+            if (scope is not null)
+            {
+                // Os cargos mudam na thread da interface; a conferência só lê o estado e manda o "tchau".
+                Action recheck = () => session.RecheckMembers();
+                scope.GovernanceChanged += recheck;
+                _memberRecheck = (scope, recheck);
+            }
             PublishRemoteState();
             _ = PublishAudioAppsAsync();
             _remoteAppsTimer.Start();
@@ -925,6 +934,11 @@ public partial class TransmitPage : UserControl, IShellPage
     {
         var session = _session;
         _session = null;
+        if (_memberRecheck is { } recheck)
+        {
+            recheck.Server.GovernanceChanged -= recheck.Handler;
+            _memberRecheck = null;
+        }
         foreach (var pending in _approvals.ToList()) pending.Completion.TrySetResult(false);
         if (session is not null)
         {

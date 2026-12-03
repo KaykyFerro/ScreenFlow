@@ -414,6 +414,62 @@ public class SpaceGovernanceTests
     }
 
     [Fact]
+    public void ARoleChangeKeepsTheKeyTheRolesAlreadyBound()
+    {
+        // Segurança: a presença não prova quem é quem. Quem anuncia o id de um moderador com a própria chave não pode
+        // ficar com o poder dele na próxima vez que alguém mexer nos cargos dessa pessoa.
+        using var owner = new Person();
+        using var moderator = new Person();
+        using var impostor = new Person();
+        var governance = Owned(owner, out _);
+        var role = Must(governance.SaveRole(owner.Signer, owner.Id, null, new RoleDefinition("Mod", 0, SpacePermission.Kick, 10), Now, out var problem), problem);
+        var other = Must(governance.SaveRole(owner.Signer, owner.Id, null, new RoleDefinition("VIP", 0, SpacePermission.None, 5), Now.AddSeconds(1), out problem), problem);
+        Must(governance.SetMemberRoles(owner.Signer, owner.Id, moderator.Id, moderator.Signer.PublicKey, [role.Key], Now.AddSeconds(2), out problem), problem);
+
+        // A tela passa a chave que viu na presença (a do impostor): a chave ligada continua.
+        Must(governance.SetMemberRoles(owner.Signer, owner.Id, moderator.Id, impostor.Signer.PublicKey, [role.Key, other.Key], Now.AddSeconds(3), out problem), problem);
+        Assert.Equal(moderator.Signer.PublicKey, governance.State.KeyOf(moderator.Id));
+        Assert.Null(governance.Sanction(impostor.Signer, moderator.Id, owner.Id, TimeSpan.FromHours(1), "x", Now.AddSeconds(4), out _));
+
+        // Só trocando de propósito (alguém conferiu com a pessoa) a chave nova passa a valer.
+        Must(governance.SetMemberRoles(owner.Signer, owner.Id, moderator.Id, impostor.Signer.PublicKey, [role.Key], Now.AddSeconds(5), out problem, replaceKey: true), problem);
+        Assert.Equal(impostor.Signer.PublicKey, governance.State.KeyOf(moderator.Id));
+    }
+
+    [Fact]
+    public void AKickPollNeverShortensABanFromSomeoneWithPower()
+    {
+        using var owner = new Person();
+        using var voter = new Person();
+        using var banned = new Person();
+        var governance = Owned(owner, out _);
+        governance.PollProofValidator = (e, sanction, state) => e.VerifyWith(Tag, voter.Signer.PublicKey);
+        Must(governance.Sanction(owner.Signer, owner.Id, banned.Id, null, "banido", Now, out var problem), problem);
+
+        // Um cúmplice abre uma enquete contra quem foi banido, para o "para sempre" virar 1 hora.
+        var poll = GovernanceEntry.Create(Tag, voter.Signer, GovernanceKind.Sanction, banned.Id.ToString("N"), Now.AddMinutes(1).ToUnixTimeMilliseconds(), voter.Id,
+            GovernancePayload.Sanction(new SpaceSanction(Now.AddMinutes(61).ToUnixTimeMilliseconds(), "enquete", [9])));
+        governance.Merge([poll], Now.AddMinutes(1));
+        Assert.True(governance.State.ActiveSanction(banned.Id, Now.AddDays(30))?.IsPermanent);
+
+        // Uma expulsão curta de quem tem o poder também não é encurtada; uma mais longa da enquete vale.
+        using var kicked = new Person();
+        Must(governance.Sanction(owner.Signer, owner.Id, kicked.Id, TimeSpan.FromHours(2), "2 h", Now, out problem), problem);
+        var shorter = GovernanceEntry.Create(Tag, voter.Signer, GovernanceKind.Sanction, kicked.Id.ToString("N"), Now.AddMinutes(1).ToUnixTimeMilliseconds(), voter.Id,
+            GovernancePayload.Sanction(new SpaceSanction(Now.AddMinutes(61).ToUnixTimeMilliseconds(), "enquete", [9])));
+        governance.Merge([shorter], Now.AddMinutes(1));
+        Assert.Equal(Now.AddHours(2).ToUnixTimeMilliseconds(), governance.State.ActiveSanction(kicked.Id, Now.AddMinutes(90))?.Until);
+
+        // Depois que o dono desfaz, a enquete pode valer de novo.
+        using var free = new Person();
+        Must(governance.Sanction(owner.Signer, owner.Id, free.Id, TimeSpan.Zero, null, Now, out problem), problem);
+        var after = GovernanceEntry.Create(Tag, voter.Signer, GovernanceKind.Sanction, free.Id.ToString("N"), Now.AddMinutes(1).ToUnixTimeMilliseconds(), voter.Id,
+            GovernancePayload.Sanction(new SpaceSanction(Now.AddMinutes(61).ToUnixTimeMilliseconds(), "enquete", [9])));
+        governance.Merge([after], Now.AddMinutes(1));
+        Assert.True(governance.State.IsExcluded(free.Id, Now.AddMinutes(30)));
+    }
+
+    [Fact]
     public void PayloadsRejectGarbage()
     {
         Assert.Null(GovernancePayload.ReadRole([5, 1, 2]));

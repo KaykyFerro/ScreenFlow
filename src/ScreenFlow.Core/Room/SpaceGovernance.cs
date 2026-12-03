@@ -1051,15 +1051,22 @@ public sealed class SpaceGovernance
     }
 
     /// <summary>
-    /// Troca os cargos de uma pessoa. <paramref name="memberKey"/> é a chave de assinatura dela (da presença): sem ela a
-    /// pessoa tem o cargo, mas não consegue usar o poder dele.
+    /// Troca os cargos de uma pessoa. <paramref name="memberKey"/> é a chave de assinatura dela (a fixada ou a da
+    /// presença): sem ela a pessoa tem o cargo, mas não consegue usar o poder dele.
     /// </summary>
-    public GovernanceEntry? SetMemberRoles(SpaceSigner signer, Guid self, Guid member, byte[]? memberKey, IReadOnlyList<string> roles, DateTimeOffset now, out string? problem)
+    /// <remarks>
+    /// (Segurança) A chave que os cargos já ligaram à pessoa continua valendo: a presença não prova quem é quem (qualquer
+    /// um com a chave do servidor pode anunciar o id de outra pessoa), então uma chave diferente só entra com
+    /// <paramref name="replaceKey"/>, quando alguém conferiu com a pessoa e aceitou a chave nova.
+    /// </remarks>
+    public GovernanceEntry? SetMemberRoles(SpaceSigner signer, Guid self, Guid member, byte[]? memberKey, IReadOnlyList<string> roles, DateTimeOffset now, out string? problem, bool replaceKey = false)
     {
         problem = null;
         if (member == Guid.Empty) { problem = "Pessoa inválida."; return null; }
         if (roles.Count > MaxRolesPerMember) { problem = $"Cada pessoa pode ter até {MaxRolesPerMember} cargos."; return null; }
-        var key = memberKey is { } given && SpaceSigner.IsValidPublicKey(given) ? given : State.Members.GetValueOrDefault(member)?.Key ?? [];
+        var bound = State.Members.GetValueOrDefault(member)?.Key is { Length: SpaceSigner.PublicKeyBytes } existing ? existing : null;
+        var given = memberKey is { } candidate && SpaceSigner.IsValidPublicKey(candidate) ? candidate : null;
+        var key = (replaceKey ? given ?? bound : bound ?? given) ?? [];
         return Sign(signer, self, GovernanceKind.Member, member.ToString("N"), GovernancePayload.Member(new MemberGrant(key, roles)), now, out problem);
     }
 
@@ -1160,15 +1167,32 @@ public sealed class SpaceGovernance
             state = Build(charter, chosen);
         }
 
-        // 3) Expulsões por enquete, conferidas por quem implementa a enquete.
+        // 3) Expulsões por enquete, conferidas por quem implementa a enquete. (Segurança) Uma enquete nunca encurta nem
+        // troca uma expulsão ou banimento de quem tem o poder: sem isso, um cúmplice abriria uma enquete contra quem foi
+        // banido para trocar o "para sempre" por 1 hora. Só vale se a pessoa não estava fora na hora da enquete.
         if (polls.Count > 0 && PollProofValidator is { } validator)
         {
             var snapshot = state;
             foreach (var (entry, sanction) in polls)
-                if (entry.Target is { } target && !snapshot.IsOwner(target) && SafeValidate(validator, entry, sanction, snapshot)) Choose(chosen, entry);
+            {
+                if (entry.Target is not { } target || snapshot.IsOwner(target)) continue;
+                if (chosen.TryGetValue((GovernanceKind.Sanction, entry.Key), out var current) && OverridesPoll(current, sanction)) continue;
+                if (SafeValidate(validator, entry, sanction, snapshot)) Choose(chosen, entry);
+            }
             state = Build(charter, chosen);
         }
         return state;
+    }
+
+    /// <summary>
+    /// A expulsão que já vale (assinada por quem tem o poder) fica no lugar da enquete: a não ser que já tenha sido
+    /// desfeita ou acabe antes da expulsão da enquete.
+    /// </summary>
+    internal static bool OverridesPoll(GovernanceEntry current, SpaceSanction poll)
+    {
+        if (GovernancePayload.ReadSanction(current.Payload) is not { } existing || existing.Lifted) return false;
+        if (existing.Proof.Length > 0) return false; // outra enquete: vale a mais nova, como sempre
+        return existing.IsPermanent || existing.Until >= poll.Until;
     }
 
     private static bool SafeValidate(Func<GovernanceEntry, SpaceSanction, SpaceGovernanceState, bool> validator, GovernanceEntry entry, SpaceSanction sanction, SpaceGovernanceState state)

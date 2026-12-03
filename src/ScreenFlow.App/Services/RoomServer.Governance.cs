@@ -233,9 +233,28 @@ public sealed partial class RoomServer
     public string? DeleteRole(string roleId)
         => Publish((SpaceGovernance g, out string? p) => g.DeleteRole(AppServices.Signer, SelfId, roleId, DateTimeOffset.UtcNow, out p));
 
-    /// <summary>Troca os cargos de uma pessoa (a chave dela vem da presença, ou da primeira vez que apareceu).</summary>
+    /// <summary>
+    /// Troca os cargos de uma pessoa. A chave que os cargos já ligaram a ela continua; sem isso, vale a fixada da primeira
+    /// vez que ela apareceu (ou a da presença).
+    /// </summary>
     public string? SetMemberRoles(Guid member, IReadOnlyList<string> roles)
         => Publish((SpaceGovernance g, out string? p) => g.SetMemberRoles(AppServices.Signer, SelfId, member, SigningKeyOf(member), roles, DateTimeOffset.UtcNow, out p));
+
+    /// <summary>
+    /// (Segurança) A pessoa trocou de PC ou reinstalou e quem administra conferiu com ela: a chave que ela anuncia agora
+    /// passa a ser a fixada e, se ela tem cargos, os cargos passam a seguir a chave nova. Devolve o motivo quando não deu.
+    /// </summary>
+    public string? AcceptMemberKey(Guid member)
+    {
+        if (_members is not { } members) return "Este servidor não está aberto.";
+        if (_room?.SigningKeyOf(member) is not { } announced || SpaceSigner.DecodePublicKey(announced) is not { } key)
+            return "A pessoa precisa estar online no servidor com o ScreenFlow 1.6.0.";
+        if (!members.AcceptKey(member, Convert.ToBase64String(key))) return "Essa pessoa ainda não passou por este servidor.";
+        SaveGovernance();
+        var state = Rules;
+        if (!state.Members.ContainsKey(member)) return null;
+        return Publish((SpaceGovernance g, out string? p) => g.SetMemberRoles(AppServices.Signer, SelfId, member, key, state.RoleIdsOf(member), DateTimeOffset.UtcNow, out p, replaceKey: true));
+    }
 
     /// <summary>Expulsa (até 24 h), bane (mais tempo, ou null para sempre) ou desfaz (<see cref="TimeSpan.Zero"/>).</summary>
     public string? Sanction(Guid member, TimeSpan? duration, string? reason, byte[]? proof = null)
