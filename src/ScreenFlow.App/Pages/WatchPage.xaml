@@ -181,6 +181,13 @@
                                             TextElement.Foreground="{DynamicResource TextMuted}">
                                         <TextBlock Text="{Binding ModeLabel}"/>
                                     </Border>
+                                    <Border Style="{StaticResource Pill}" Margin="0,0,6,0" Background="{DynamicResource AccentSoft}" BorderBrush="{DynamicResource AccentSoft}"
+                                            TextElement.Foreground="{DynamicResource Accent}" Visibility="{Binding HasNetwork, Converter={StaticResource BoolToVisibility}}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Style="{StaticResource Icon}" Text="&#xE774;" FontSize="11" Margin="0,0,6,0"/>
+                                            <TextBlock Text="{Binding NetworkLabel}"/>
+                                        </StackPanel>
+                                    </Border>
                                     <Border Style="{StaticResource Pill}" Background="{DynamicResource AmberSoft}" BorderBrush="{DynamicResource AmberSoft}"
                                             TextElement.Foreground="{DynamicResource Amber}" Visibility="{Binding PinRequired, Converter={StaticResource BoolToVisibility}}">
                                         <StackPanel Orientation="Horizontal">

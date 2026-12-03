@@ -311,3 +311,22 @@ public class VoiceGateTests
     [InlineData(StreamMode.AudioOnly, true, false, "só o áudio (festa de música)")]
     public void Summary_SaysWhatIsLive(StreamMode mode, bool audio, bool camera, string expected) => Assert.Equal(expected, StreamModes.Summary(mode, audio, camera));
 }
+
+public class RoomLiveAnnouncementTests
+{
+    [Fact]
+    public void LivePresence_BecomesAnAnnouncementForTheTransmissionList()
+    {
+        var presence = new RoomPresence("PC da Mari", "1.5.1", PresenceFlags.Live | PresenceFlags.PinRequired | PresenceFlags.LiveCamera,
+            StreamMode.Screen, 2, 47801, IPAddress.Parse("100.101.102.103"));
+        var announcement = presence.ToAnnouncement(IPAddress.Parse("100.101.102.103"));
+        Assert.Equal("PC da Mari", announcement.HostName);
+        Assert.Equal("100.101.102.103", announcement.Address);
+        Assert.Equal("100.101.102.103", announcement.Key);
+        Assert.Equal(47801, announcement.ControlPort);
+        Assert.True(announcement.PinRequired);
+        Assert.True(announcement.CameraOverlay);
+        Assert.Equal(2, announcement.Viewers);
+        Assert.Null(announcement.Stream);
+    }
+}

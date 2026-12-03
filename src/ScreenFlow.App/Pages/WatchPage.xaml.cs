@@ -542,8 +542,19 @@ public partial class WatchPage : UserControl, IShellPage
         public string Address { get; } = address;
         public DiscoveryAnnouncement? Announcement { get; private set; }
         /// <summary>(1.4.1) A transmissão está no servidor ScreenFlow.</summary>
-        public bool ViaServer { get => _viaServer; private set => Set(ref _viaServer, value, nameof(ViaServer), nameof(PlaceText), nameof(PinLabel)); }
+        public bool ViaServer { get => _viaServer; private set => Set(ref _viaServer, value, nameof(ViaServer), nameof(PlaceText), nameof(PinLabel), nameof(NetworkLabel), nameof(HasNetwork)); }
         /// <summary>Onde está: o servidor (pelo nome dele) ou o endereço do PC.</summary>
+        /// <summary>(1.5.1) Por qual rede a transmissão está: Tailscale, Radmin VPN ou rede local (vazio pelo servidor ou em outra rede).</summary>
+        public string NetworkLabel
+        {
+            get
+            {
+                if (_viaServer || !System.Net.IPAddress.TryParse(Address, out var ip)) return string.Empty;
+                var kind = LocalNetworks.Classify(null, null, ip);
+                return kind == NetworkKind.Other ? string.Empty : LocalNetworks.Label(kind);
+            }
+        }
+        public bool HasNetwork => NetworkLabel.Length > 0;
         public string PlaceText => _viaServer ? $"pelo servidor {Announcement?.Via ?? Address}" : Address;
         /// <summary>O que protege a transmissão: a senha do servidor ou o PIN de quem transmite.</summary>
         public string PinLabel => _viaServer ? "Senha" : "PIN";

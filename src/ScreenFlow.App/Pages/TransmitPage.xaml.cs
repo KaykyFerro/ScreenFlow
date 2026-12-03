@@ -806,7 +806,7 @@ public partial class TransmitPage : UserControl, IShellPage
                 Area: mode == StreamMode.Screen ? Settings.CaptureAreaNow() : null,
                 Server: publish,
                 // O Tailscale não repassa broadcast: o anúncio da transmissão vai direto para quem está na sala.
-                AnnounceTo: AppServices.DemoMode ? null : () => AppServices.Room.PeerAddresses);
+                AnnounceTo: AppServices.DemoMode ? null : AnnounceTargets);
 
             var session = new HostSession(options) { ApprovalHandler = RequestApprovalAsync };
             session.StatusChanged += message => Dispatcher.BeginInvoke(() => StateText.Text = message);
@@ -1931,5 +1931,18 @@ public partial class TransmitPage : UserControl, IShellPage
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
             return true;
         }
+    }
+
+    /// <summary>
+    /// (1.5.1) Quem recebe o anúncio direto (o Tailscale não repassa broadcast): quem já está na sala e todos os PCs com
+    /// Windows ligados na rede do Tailscale, pela lista do próprio Tailscale. Assim a transmissão aparece em "Assistir"
+    /// mesmo antes de a sala ter achado a pessoa.
+    /// </summary>
+    private static IReadOnlyList<System.Net.IPAddress> AnnounceTargets()
+    {
+        var targets = AppServices.Room.PeerAddresses.ToList();
+        if (AppServices.Tailscale.Current is { Running: true } status)
+            targets.AddRange(status.Peers.Where(p => p.Online && (p.Os.Length == 0 || p.Os.Equals("windows", StringComparison.OrdinalIgnoreCase))).Select(p => p.Address));
+        return targets;
     }
 }
