@@ -561,7 +561,7 @@ public sealed class RoomService
     public event Action? HostsChanged;
 
     /// <summary>Transmissões anunciadas na rede nos últimos segundos (de qualquer versão).</summary>
-    public IReadOnlyList<DiscoveredHost> Hosts => Open.Hosts;
+    public IReadOnlyList<DiscoveredHost> Hosts => AllServers.Count == 1 ? Open.Hosts : AllServers.SelectMany(s => s.Hosts).DistinctBy(h => h.Announcement.Key).OrderBy(h => h.Announcement.HostName).ToArray();
 
     /// <summary>Os endereços de quem está nos servidores (para anunciar a transmissão direto). Pode ser lido de qualquer thread.</summary>
     public IReadOnlyList<IPAddress> PeerAddresses

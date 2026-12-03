@@ -288,7 +288,22 @@ public sealed partial class NetworkRoom : IAsyncDisposable
         {
             var cutoff = DateTimeOffset.UtcNow.AddSeconds(-5);
             foreach (var stale in _hosts.Where(h => h.Value.LastSeen < cutoff).Select(h => h.Key).ToArray()) _hosts.TryRemove(stale, out _);
-            return _hosts.Values.OrderBy(h => h.Announcement.HostName).ToArray();
+            var found = _hosts.Values.ToList();
+            // (1.5.1) Quem está ao vivo na sala direta também aparece pela presença: o broadcast não passa pelo Tailscale e o
+            // anúncio pode não chegar, mas a presença (que já leva o chat) leva o endereço, a porta, o PIN e o modo.
+            if (_server is null)
+            {
+                var now = DateTimeOffset.UtcNow;
+                foreach (var peer in _peers.All())
+                {
+                    var presence = peer.Presence;
+                    if (!presence.Live || presence.LiveViaServer || presence.IsServer) continue;
+                    var announcement = presence.ToAnnouncement(peer.WatchAddress);
+                    if (found.Any(h => h.Announcement.Key == announcement.Key)) continue;
+                    found.Add(new DiscoveredHost(announcement, peer.EndPoint.Address, now));
+                }
+            }
+            return found.OrderBy(h => h.Announcement.HostName).ToArray();
         }
     }
 

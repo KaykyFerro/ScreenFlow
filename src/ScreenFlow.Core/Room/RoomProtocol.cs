@@ -127,6 +127,14 @@ public sealed record RoomPresence(
     /// <summary>Ao vivo pelo servidor (1.4.1): assistir é pedir ao servidor a transmissão com o id desta pessoa.</summary>
     public bool LiveViaServer => Live && Flags.HasFlag(PresenceFlags.ViaServer);
 
+    /// <summary>
+    /// (1.5.1) O anúncio de transmissão que esta presença equivale (só para quem está ao vivo direto): a sala mostra em
+    /// "Assistir" quem transmite mesmo quando o broadcast não chega (no Tailscale, por exemplo).
+    /// </summary>
+    public ScreenFlow.Core.Protocol.DiscoveryAnnouncement ToAnnouncement(IPAddress address)
+        => new(AppInfo.Name, AppInfo.ProtocolVersion, Name, address.ToString(), ControlPort, Version, Flags.HasFlag(PresenceFlags.PinRequired),
+            Viewers, LiveMode, Flags.HasFlag(PresenceFlags.LiveCamera));
+
     /// <summary>O que está ao vivo, em palavras ("tela, câmera e áudio"). Vazio se não está transmitindo.</summary>
     public string LiveSummary => Live ? StreamModes.Summary(LiveMode, Flags.HasFlag(PresenceFlags.LiveAudio), Flags.HasFlag(PresenceFlags.LiveCamera)) : string.Empty;
 }
