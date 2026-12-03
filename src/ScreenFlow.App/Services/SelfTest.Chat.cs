@@ -35,7 +35,13 @@ public static partial class SelfTest
                     SpaceChannels = new SpaceChannelTable(),
                     Governance = governances[i],
                     SigningKey = signers[i].PublicKeyText,
+                    ControlSigner = signers[i],
                     PollSigner = signers[i],
+                    KnownMemberKey = member =>
+                    {
+                        var index = Array.IndexOf(ids, member);
+                        return index >= 0 ? signers[index].PublicKey : null;
+                    },
                 };
                 rooms[i].UseSpaceKey(secret);
             }
@@ -63,6 +69,28 @@ public static partial class SelfTest
             if (!ownerOk)
             {
                 line($"FALHOU: a certidão do dono não chegou em todos ({problem}).");
+                return false;
+            }
+
+            // Chaves de identidade registradas pelo dono: os PCs não aceitam IDs inventados como membros ou eleitores.
+            var membersRegistered = true;
+            for (var i = 1; i < rooms.Length; i++)
+            {
+                var grant = governances[0].SetMemberRoles(signers[0], ids[0], ids[i], signers[i].PublicKey, [],
+                    DateTimeOffset.UtcNow.AddMilliseconds(i), out var memberProblem);
+                if (grant is null)
+                {
+                    membersRegistered = false;
+                    line($"FALHOU: o dono não conseguiu cadastrar a chave de {names[i]} ({memberProblem}).");
+                    continue;
+                }
+                rooms[0].PublishGovernance([grant]);
+            }
+            var memberKeysOk = membersRegistered && await WaitAsync(() =>
+                governances.Skip(1).All(g => ids.Skip(1).All(id => g.State.KeyOf(id) is not null)), 6);
+            if (!memberKeysOk)
+            {
+                line("FALHOU: as chaves assinadas dos membros não chegaram em todos os PCs.");
                 return false;
             }
 
