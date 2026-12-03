@@ -92,9 +92,16 @@ public sealed record PublishAcceptedMessage(string ServerName, string ServerVers
 /// </summary>
 public sealed record AudienceMessage(int Viewers, string[] Names, VideoCodec[] Decoders, int MaxWidth, int MaxHeight, int MaxFps) : ControlMessage;
 
-public sealed record ChallengeMessage(string HostName, string PublicKey, string Nonce, bool PinRequired) : ControlMessage;
+/// <param name="MembersOnly">
+/// (1.6.0) A transmissão é só para quem está no servidor de quem transmite: a prova do <see cref="AuthMessage"/> leva o
+/// acesso do servidor (<see cref="ScreenFlow.Core.Room.StreamAccess"/>) e a assinatura de quem assiste. Hosts antigos não mandam.
+/// </param>
+public sealed record ChallengeMessage(string HostName, string PublicKey, string Nonce, bool PinRequired, bool MembersOnly = false) : ControlMessage;
 
-public sealed record AuthMessage(string Proof) : ControlMessage;
+/// <param name="Member">(1.6.0) Só nas transmissões só para membros: o id de quem assiste na sala ("N").</param>
+/// <param name="MemberKey">(1.6.0) A chave de assinatura dos servidores de quem assiste (base64).</param>
+/// <param name="MemberSignature">(1.6.0) A assinatura da transcrição (<see cref="ScreenFlow.Core.Room.StreamAccess.MemberStatement"/>).</param>
+public sealed record AuthMessage(string Proof, string? Member = null, string? MemberKey = null, string? MemberSignature = null) : ControlMessage;
 
 public sealed record PendingApprovalMessage(string Message) : ControlMessage;
 

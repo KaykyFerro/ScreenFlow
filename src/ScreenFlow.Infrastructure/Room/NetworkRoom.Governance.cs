@@ -1,0 +1,93 @@
+using System.Net;
+using ScreenFlow.Core.Diagnostics;
+using ScreenFlow.Core.Room;
+
+namespace ScreenFlow.Infrastructure.Room;
+
+/// <summary>
+/// (1.6.0) Cargos e dono do servidor na sala: cada PC manda a certidão do dono e os registros assinados para quem chega
+/// e de minuto em minuto, junta o que recebe (<see cref="SpaceGovernance"/> confere tudo) e deixa de ouvir quem está
+/// expulso ou banido (presença, chat, voz e arquivos dele são ignorados).
+/// </summary>
+public sealed partial class NetworkRoom
+{
+    private readonly RateLimiter<Guid> _governanceLimit = new(burst: 24, perSecond: 4);
+
+    /// <summary>Os cargos e o dono do servidor (null: não é um servidor por rede).</summary>
+    public SpaceGovernance? Governance { get; init; }
+
+    /// <summary>A chave de assinatura dos servidores deste PC (vai na presença, para receber cargos). Null: nenhuma.</summary>
+    public string? SigningKey { get; init; }
+
+    /// <summary>A chave de assinatura que a pessoa anuncia nesta sala (null: não está aqui ou está numa versão antiga).</summary>
+    public string? SigningKeyOf(Guid peer) => _peers.Find(peer)?.Presence.SigningKey;
+
+    /// <summary>Manda a certidão do dono para todo mundo do servidor, na hora (ao criar, reivindicar ou transferir).</summary>
+    public void PublishCharters()
+    {
+        if (Governance is not { } governance || governance.Charters is not { Count: > 0 } chain) return;
+        SendToMany(RoomPacket.GovernanceCharterChain(SelfId, chain), _peers.All().ToList());
+    }
+
+    /// <summary>Manda registros novos (feitos aqui) para todo mundo do servidor, na hora.</summary>
+    public void PublishGovernance(IReadOnlyList<GovernanceEntry> entries)
+    {
+        if (Governance is null || entries.Count == 0) return;
+        var peers = _peers.All().ToList();
+        foreach (var packet in RoomPacket.GovernanceEntryBatch(SelfId, entries)) SendToMany(packet, peers);
+    }
+
+    /// <summary>Tudo dos cargos para uma pessoa (quem acabou de chegar) ou para todos (a cada minuto).</summary>
+    private void SendGovernance(RoomPeer? only)
+    {
+        if (Governance is not { } governance) return;
+        var chain = governance.Charters;
+        if (chain.Count == 0) return; // sem dono não há o que mandar: registros sem certidão não valem
+        var packets = new List<byte[]> { RoomPacket.GovernanceCharterChain(SelfId, chain) };
+        packets.AddRange(RoomPacket.GovernanceEntryBatch(SelfId, governance.Entries));
+        if (only is not null)
+        {
+            foreach (var packet in packets) SendTo(packet, only);
+            return;
+        }
+        var peers = _peers.All().ToList();
+        foreach (var packet in packets) SendToMany(packet, peers);
+    }
+
+    private void OnGovernance(Guid sender, ReadOnlySpan<byte> body, DateTimeOffset now)
+    {
+        if (Governance is not { } governance || _peers.Find(sender) is null || !_governanceLimit.TryTake(sender, now)) return;
+        if (!RoomPacket.TryReadGovernance(body, out var charters, out var entries)) return;
+        if (charters.Count > 0 && governance.MergeCharters(charters)) Log.Info("Servidor por rede: certidão do dono recebida.");
+        if (entries.Count > 0)
+        {
+            var accepted = governance.Merge(entries, now);
+            if (accepted > 0) Log.Debug($"Servidor por rede: {accepted} registro(s) de cargos recebidos.");
+        }
+    }
+
+    /// <summary>A pessoa está expulsa ou banida deste servidor agora (o que ela manda é ignorado).</summary>
+    public bool IsExcluded(Guid peer) => Governance is { } governance && governance.State.IsExcluded(peer, DateTimeOffset.UtcNow);
+
+    /// <summary>
+    /// Os cargos mudaram: quem acabou de ser expulso sai da lista na hora (sem esperar a presença dele parar de chegar).
+    /// Chamado pelo app depois de <see cref="SpaceGovernance.Changed"/>.
+    /// </summary>
+    public void ApplyExclusions()
+    {
+        if (Governance is not { } governance) return;
+        var state = governance.State;
+        var now = DateTimeOffset.UtcNow;
+        var removed = false;
+        foreach (var peer in _peers.All())
+        {
+            if (!state.IsExcluded(peer.Id, now) || !_peers.Remove(peer.Id, out var gone) || gone is null) continue;
+            OnPeerGone(gone, "foi tirado do servidor");
+            removed = true;
+        }
+        if (removed) PeersChanged?.Invoke();
+    }
+
+    /// <summary>Quem está ao vivo neste servidor pode transmitir nele (o "Transmitir" dos cargos).</summary>
+    private bool MayStream(Guid peer) => Governance is not { } governance || governance.State.Can(peer, SpacePermission.Stream);
+}

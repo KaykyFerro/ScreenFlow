@@ -566,6 +566,10 @@ public sealed class ServerRailRow(RoomServer server) : RoomRowBase
     }
 
     public AvatarColors Colors => SpaceColors[Math.Abs(Server.Space?.Color ?? 0) % SpaceColors.Length];
+
+    /// <summary>(1.6.0) A foto do servidor (a mesma para todos), ou null para mostrar as iniciais.</summary>
+    public System.Windows.Media.ImageSource? Photo => Server.Icon;
+    public bool HasPhoto => Server.Icon is not null;
     public int Unread { get => _unread; private set => Set(ref _unread, value, nameof(Unread), nameof(HasUnread), nameof(UnreadText), nameof(Hint)); }
     public bool HasUnread => _unread > 0;
     public string UnreadText => _unread > 99 ? "99+" : _unread.ToString(CultureInfo.InvariantCulture);
@@ -615,5 +619,7 @@ public sealed class ServerRailRow(RoomServer server) : RoomRowBase
         Connection = Server.Connection;
         Online = Server.OnlineCount;
         Notify(nameof(Colors));
+        Notify(nameof(Photo));
+        Notify(nameof(HasPhoto));
     }
 }

@@ -273,6 +273,8 @@ public partial class ChatPage : UserControl, IShellPage
         menu.Items.Add(MenuItemFor("Mudar o nome…", "", () => RenameServer(server)));
         menu.Items.Add(MenuItemFor("Editar a rede e a conexão…", "", () => EditServer(server)));
         if (space.Secret is not null) menu.Items.Add(MenuItemFor("Copiar o convite…", "", () => ServerDialogs.ShowInvite(Window.GetWindow(this), server)));
+        // (1.6.0) Dono, cargos, pessoas e a foto do servidor.
+        if (space.Secret is not null) menu.Items.Add(MenuItemFor(server.IsOwner || server.Can(SpacePermission.ManageRoles) ? "Cargos e servidor…" : "Cargos e pessoas…", "", () => ServerRolesWindow.Show(Window.GetWindow(this), server)));
         menu.Items.Add(space.Connected
             ? MenuItemFor("Desconectar", "", () => _ = SetConnectedAsync(server, false))
             : MenuItemFor("Conectar", "", () => _ = SetConnectedAsync(server, true)));
@@ -303,6 +305,10 @@ public partial class ChatPage : UserControl, IShellPage
     {
         if (ServerDialogs.Add(Window.GetWindow(this), mode, out var chosen) is not { } server) return;
         if (chosen == ServerDialogs.AddMode.Create) ServerDialogs.ShowInvite(Window.GetWindow(this), server, created: true);
+        else if (chosen == ServerDialogs.AddMode.Network)
+            // (1.6.0) Pela rede do Radmin, ninguém vira dono sozinho: quem criou a rede reivindica em Cargos.
+            _shell.Toast($"Servidor {server.DisplayName} adicionado. Quem estiver nele aparece em alguns segundos. Se foi você que criou essa rede, abra Cargos para virar o dono.",
+                ToastKind.Success, "Cargos", () => ServerRolesWindow.Show(Window.GetWindow(this), server));
         else _shell.Toast($"Servidor {server.DisplayName} adicionado. Quem estiver nele aparece em alguns segundos.", ToastKind.Success);
     }
 

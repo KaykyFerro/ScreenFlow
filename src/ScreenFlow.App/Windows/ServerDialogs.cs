@@ -81,7 +81,7 @@ public static class ServerDialogs
         networkPanel.Children.Add(Caption("Quem digitar o mesmo nome e a mesma senha cai no mesmo servidor, e só quem tem os dois vê e ouve o que acontece nele. A senha não fica guardada: vira a chave do servidor, protegida pelo Windows."));
 
         // Pelo convite.
-        var inviteBox = new TextBox { MaxLength = 160, Tag = "SF2-…" };
+        var inviteBox = new TextBox { MaxLength = 260, Tag = "SF3-… ou SF2-…" };
         inviteBox.SetResourceReference(Control.FontFamilyProperty, "FontMono");
         var invitePanel = new StackPanel();
         invitePanel.Children.Add(Label("Convite"));
@@ -236,7 +236,7 @@ public static class ServerDialogs
         }
         else if (needsKey)
         {
-            inviteBox = new TextBox { MaxLength = 160, Tag = "SF2-…" };
+            inviteBox = new TextBox { MaxLength = 260, Tag = "SF3-… ou SF2-…" };
             inviteBox.SetResourceReference(Control.FontFamilyProperty, "FontMono");
             extra.Children.Add(Label("Convite", 16));
             extra.Children.Add(inviteBox);
@@ -290,7 +290,7 @@ public static class ServerDialogs
                 {
                     if (!SpaceInvite.TryParse(inviteBox.Text, out var invite))
                     {
-                        ShowError(error, "Esse convite não é válido. Confira se copiou o código inteiro (começa com SF2-).");
+                        ShowError(error, "Esse convite não é válido. Confira se copiou o código inteiro (começa com SF3- ou SF2-).");
                         return;
                     }
                     secret = invite.Secret;
@@ -365,7 +365,7 @@ public static class ServerDialogs
     /// <summary>Monta a janela do convite sem abrir (as capturas de tela do CI usam direto). Null sem a chave.</summary>
     internal static Window? BuildInvite(Window? owner, RoomServer server, bool created, out string code)
     {
-        code = server.Space?.InviteCode() ?? string.Empty;
+        code = server.InviteCode() ?? string.Empty;
         if (code.Length == 0) return null;
         var box = new TextBox { Text = code, IsReadOnly = true, TextWrapping = TextWrapping.Wrap };
         box.SetResourceReference(Control.FontFamilyProperty, "FontMono");
