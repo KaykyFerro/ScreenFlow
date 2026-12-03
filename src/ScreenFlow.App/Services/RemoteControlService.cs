@@ -1,0 +1,114 @@
+using System.Windows.Threading;
+using ScreenFlow.Core.Control;
+using ScreenFlow.Core.Diagnostics;
+using ScreenFlow.Infrastructure.Control;
+using ScreenFlow.Infrastructure.Session;
+
+namespace ScreenFlow.App.Services;
+
+/// <summary>
+/// (1.6.0) O controle remoto do PC no lado de quem transmite: liga o <see cref="RemoteControlHost"/> à transmissão em
+/// andamento, guarda os pedidos de quem quer controlar e registra a tecla de pânico enquanto há transmissão. Nada é
+/// liberado sozinho: só os botões da janela "Controle remoto" (ações de quem transmite) chamam <see cref="Grant"/>.
+/// </summary>
+public sealed class RemoteControlService(Dispatcher dispatcher)
+{
+    private readonly ViGEmGamepadFactory _pads = new();
+    private RemoteControlHost? _host;
+    private HostSession? _session;
+    private PanicHotkey? _panic;
+    private readonly Dictionary<Guid, (string Name, bool Gamepad)> _requests = [];
+
+    /// <summary>Ponto de integração com os cargos do servidor: a permissão "liberar controle remoto". O padrão deixa o host decidir.</summary>
+    public IRemoteControlAuthority Authority { get; set; } = new HostOnlyAuthority();
+
+    /// <summary>Mudou quem está liberado, quem pediu ou a transmissão. Na thread da interface.</summary>
+    public event Action? Changed;
+
+    /// <summary>O host apertou a tecla de pânico: tudo foi cortado. Na thread da interface.</summary>
+    public event Action? PanicPressed;
+
+    public bool Active => _session is not null;
+    public bool PanicRegistered => _panic?.Registered == true;
+    public bool DriverInstalled => GamepadDriverInstaller.IsInstalled();
+    public IReadOnlyList<ControlGrantInfo> Grants => _host?.Grants ?? [];
+    public IReadOnlyDictionary<Guid, (string Name, bool Gamepad)> Requests => _requests;
+    public IReadOnlyList<ViewerInfo> Viewers => _session?.Viewers.Where(v => !v.IsServer && v.State == ViewerState.Streaming).ToArray() ?? [];
+
+    public RemoteControlScope ScopeOf(Guid id) => _host?.ScopeOf(id) ?? RemoteControlScope.None;
+
+    /// <summary>A transmissão começou: o controle remoto passa a existir (tudo desligado) e a tecla de pânico vale.</summary>
+    public void Attach(HostSession session)
+    {
+        Detach();
+        _host = new RemoteControlHost(new SendInputInjector(), _pads, Authority);
+        _host.Changed += () => dispatcher.BeginInvoke(() => Changed?.Invoke());
+        _session = session;
+        session.RemoteInput = _host;
+        session.ControlRequested += OnRequested;
+        session.ViewersChanged += OnViewersChanged;
+        try { _panic = new PanicHotkey(Panic); }
+        catch (Exception exception) { Log.Warn($"Tecla de pânico indisponível: {exception.Message}"); }
+        Changed?.Invoke();
+    }
+
+    /// <summary>A transmissão acabou (ou o app vai fechar): corta tudo e solta a tecla de pânico.</summary>
+    public void Detach()
+    {
+        if (_session is { } session)
+        {
+            session.ControlRequested -= OnRequested;
+            session.ViewersChanged -= OnViewersChanged;
+            session.RevokeAllControl();
+            session.RemoteInput = null;
+        }
+        _session = null;
+        _panic?.Dispose();
+        _panic = null;
+        _host?.Dispose();
+        _host = null;
+        _requests.Clear();
+        Changed?.Invoke();
+    }
+
+    private void OnRequested(Guid id, string name, bool gamepad) => dispatcher.BeginInvoke(() =>
+    {
+        _requests[id] = (name, gamepad);
+        Changed?.Invoke();
+    });
+
+    private void OnViewersChanged() => dispatcher.BeginInvoke(() =>
+    {
+        var present = Viewers.Select(v => v.Id).ToHashSet();
+        foreach (var id in _requests.Keys.Where(id => !present.Contains(id)).ToList()) _requests.Remove(id);
+        Changed?.Invoke();
+    });
+
+    /// <summary>Quem transmite libera (ou muda) o controle de uma pessoa.</summary>
+    public GrantOutcome? Grant(Guid viewerId, RemoteControlScope scope)
+    {
+        var outcome = _session?.GrantControl(viewerId, scope);
+        _requests.Remove(viewerId);
+        Changed?.Invoke();
+        return outcome;
+    }
+
+    public void Revoke(Guid viewerId)
+    {
+        _session?.RevokeControl(viewerId);
+        Changed?.Invoke();
+    }
+
+    /// <summary>Corta todo o controle na hora (botão da janela ou tecla de pânico).</summary>
+    public void RevokeAll()
+    {
+        _session?.RevokeAllControl();
+        Changed?.Invoke();
+    }
+
+    private void Panic() => dispatcher.BeginInvoke(() =>
+    {
+        RevokeAll();
+        PanicPressed?.Invoke();
+    }, DispatcherPriority.Send);
+}

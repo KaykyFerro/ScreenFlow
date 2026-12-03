@@ -45,6 +45,9 @@ namespace ScreenFlow.Core.Protocol;
 [JsonDerivedType(typeof(PublishMessage), "publish")]
 [JsonDerivedType(typeof(PublishAcceptedMessage), "published")]
 [JsonDerivedType(typeof(AudienceMessage), "audience")]
+[JsonDerivedType(typeof(ControlGrantMessage), "ctlgrant")]
+[JsonDerivedType(typeof(ControlRequestMessage), "ctlask")]
+[JsonDerivedType(typeof(ControlInputMessage), "ctlinput")]
 public abstract record ControlMessage;
 
 /// <summary>Uma mensagem de um tipo que esta versão não conhece (de uma versão mais nova). Não é enviada: só lida e ignorada.</summary>
@@ -289,6 +292,20 @@ public sealed record MediaCommandResultMessage(long RequestId, string Command, s
 /// <summary>Quem assiste escolhe os apps (da lista que o host mandou) que ficam fora do som da transmissão.</summary>
 /// <param name="From">(1.4.1) Quem pediu, quando o pedido passa pelo servidor.</param>
 public sealed record AudioAppsRequestMessage(string[] Excluded, string? From = null) : ControlMessage;
+
+// ───────────────────────── Controle remoto do PC (1.6.0) ─────────────────────────
+
+/// <summary>
+/// Do host para uma pessoa: o que ela pode controlar agora (<c>Scope</c> é um <c>RemoteControlScope</c>; 0 = nada, o controle
+/// foi desligado). Só quem transmite manda isto; quem assiste nunca liga o controle em si mesma.
+/// </summary>
+public sealed record ControlGrantMessage(int Scope, string? Note = null) : ControlMessage;
+
+/// <summary>De quem assiste para o host: pede para controlar. É só um pedido; o host escolhe se libera e o que libera.</summary>
+public sealed record ControlRequestMessage(bool WantsGamepad = false) : ControlMessage;
+
+/// <summary>De quem assiste para o host: eventos de entrada selados com a chave da sessão (<c>InputSealer</c>).</summary>
+public sealed record ControlInputMessage(long Sequence, string Data) : ControlMessage;
 
 public static class ControlFraming
 {

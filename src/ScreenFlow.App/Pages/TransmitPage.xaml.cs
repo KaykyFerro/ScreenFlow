@@ -820,6 +820,7 @@ public partial class TransmitPage : UserControl, IShellPage
             _liveServerLabel = publish is null ? null : AppServices.Server.Target?.Label ?? publish.Host;
             _liveWindowExe = target.Kind == CaptureKind.Window ? WindowDiscovery.ProcessExe(target.Handle) : null;
             _session = session;
+            AppServices.RemoteControl.Attach(session);
             PublishRemoteState();
             _ = PublishAudioAppsAsync();
             _remoteAppsTimer.Start();
@@ -882,6 +883,7 @@ public partial class TransmitPage : UserControl, IShellPage
     {
         var session = _session;
         _session = null;
+        AppServices.StopRemoteControl();
         foreach (var pending in _approvals.ToList()) pending.Completion.TrySetResult(false);
         if (session is not null)
         {
@@ -1310,6 +1312,9 @@ public partial class TransmitPage : UserControl, IShellPage
         UpdateMutedApps();
         Telemetry.Record(stats, _session.Viewers.Where(v => v.State == ViewerState.Streaming).ToList());
     }
+
+    /// <summary>(1.6.0) Abre a janela do controle remoto: quem transmite escolhe quem pode mexer no PC.</summary>
+    private void RemoteControl_Click(object sender, RoutedEventArgs e) => Windows.RemoteControlDialog.Show(Window.GetWindow(this));
 
     private void Kick_Click(object sender, RoutedEventArgs e)
     {

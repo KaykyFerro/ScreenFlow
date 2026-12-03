@@ -4,7 +4,9 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using ScreenFlow.Core;
+using ScreenFlow.Core.Control;
 using ScreenFlow.Core.Diagnostics;
+using ScreenFlow.Infrastructure.Control;
 using ScreenFlow.Core.Media;
 using ScreenFlow.Core.Protocol;
 using ScreenFlow.Core.Security;
@@ -248,6 +250,50 @@ public sealed partial class HostSession : IAsyncDisposable
 
     /// <summary>Alguém assistindo tem os controles de quem assiste (1.2.0 ou mais nova).</summary>
     public bool HasRemoteViewers => _viewers.Values.Any(v => v.State == ViewerState.Streaming && v.Remote);
+
+    // ───────────────────────── Controle remoto do PC (1.6.0) ─────────────────────────
+
+    /// <summary>O controle remoto de quem transmite (null: o app não liga o recurso). Só ele executa entrada no PC.</summary>
+    public RemoteControlHost? RemoteInput { get; set; }
+
+    /// <summary>Uma pessoa pediu para controlar o PC. É só um pedido: nada é liberado até o host aceitar. Chamado fora da thread da interface.</summary>
+    public event Action<Guid, string, bool>? ControlRequested;
+
+    /// <summary>
+    /// O host libera (ou muda) o controle de uma pessoa. Só vale para quem está assistindo de verdade, direto (não pelo
+    /// servidor, onde a chave da sessão é outra) e com um app que entende o recurso.
+    /// </summary>
+    public GrantOutcome? GrantControl(Guid viewerId, RemoteControlScope scope)
+    {
+        if (RemoteInput is not { } control || !_viewers.TryGetValue(viewerId, out var viewer)
+            || viewer.State != ViewerState.Streaming || viewer.IsServer || !viewer.RemoteInput) return null;
+        var outcome = control.Grant(viewerId, viewer.Name, scope);
+        if (outcome != GrantOutcome.NotAllowed)
+            SendQuietly(viewer, new ControlGrantMessage((int)control.ScopeOf(viewerId), outcome == GrantOutcome.GrantedWithoutGamepad ? "no-gamepad-driver" : null));
+        return outcome;
+    }
+
+    public void RevokeControl(Guid viewerId)
+    {
+        RemoteInput?.Revoke(viewerId);
+        if (_viewers.TryGetValue(viewerId, out var viewer) && viewer.RemoteInput) SendQuietly(viewer, new ControlGrantMessage(0));
+    }
+
+    /// <summary>Corta o controle de todo mundo (tecla de pânico).</summary>
+    public void RevokeAllControl()
+    {
+        RemoteInput?.RevokeAll();
+        foreach (var viewer in _viewers.Values)
+            if (viewer.RemoteInput) SendQuietly(viewer, new ControlGrantMessage(0));
+    }
+
+    private void HandleControlInput(RemoteViewer viewer, ControlInputMessage message)
+    {
+        // Sem liberação, o pacote nem é aberto. A chave da sessão garante que veio de quem passou pela senha.
+        if (RemoteInput is not { } control || control.ScopeOf(viewer.Id) == RemoteControlScope.None) return;
+        if (!viewer.TryOpenInput(message, out var events)) { Log.Debug($"Entrada de {viewer.Name} recusada (selo ou ordem)."); return; }
+        control.Apply(viewer.Id, events, Environment.TickCount64);
+    }
 
     // ───────────────────────── Controles de quem assiste (1.2.0) ─────────────────────────
 
@@ -552,6 +598,7 @@ public sealed partial class HostSession : IAsyncDisposable
         {
             if (viewer is not null && _viewers.TryRemove(viewer.Id, out _))
             {
+                RemoteInput?.Revoke(viewer.Id);
                 viewer.Dispose();
                 ViewersChanged?.Invoke();
                 if (viewer.State == ViewerState.Streaming && !isServer) StatusChanged?.Invoke($"{viewer.Name} saiu.");
@@ -592,6 +639,12 @@ public sealed partial class HostSession : IAsyncDisposable
                     break;
                 case QualityRequestMessage or MediaCommandMessage or AudioAppsRequestMessage:
                     HandleRemoteRequest(viewer, message);
+                    break;
+                case ControlInputMessage input when viewer.RemoteInput && !viewer.IsServer:
+                    HandleControlInput(viewer, input);
+                    break;
+                case ControlRequestMessage ask when viewer.RemoteInput && !viewer.IsServer && viewer.State == ViewerState.Streaming:
+                    if (viewer.Limiter.TryTake(Environment.TickCount64)) ControlRequested?.Invoke(viewer.Id, viewer.Name, ask.WantsGamepad);
                     break;
                 case AudienceMessage audience when viewer.IsServer:
                     OnServerAudience(viewer, audience);
@@ -1213,6 +1266,7 @@ public sealed partial class HostSession : IAsyncDisposable
         {
             try { await viewer.SendAsync(farewell, CancellationToken.None).WaitAsync(TimeSpan.FromMilliseconds(300)); } catch { }
         }
+        RemoteInput?.RevokeAll();
         _cancellation.Cancel();
         _wake.Set();
         _cameraWake.Set();
@@ -1250,6 +1304,8 @@ public sealed partial class HostSession : IAsyncDisposable
             _hello = hello;
             SpreadFec = hello.Supports(StreamModes.FeatureSpreadFec);
             Remote = hello.Supports(StreamModes.FeatureRemoteControl);
+            RemoteInput = hello.Supports(StreamModes.FeatureRemoteInput);
+            _input = new InputSealer(key);
             SupportsMediaSeek = Remote && hello.Supports(StreamModes.FeatureMediaSeek);
         }
 
@@ -1290,6 +1346,20 @@ public sealed partial class HostSession : IAsyncDisposable
         /// <summary>Entende a minutagem da 1.4.0: recebe a resposta de cada comando de mídia.</summary>
         public bool SupportsMediaSeek { get; }
 
+        /// <summary>Entende o controle remoto do PC (1.6.0).</summary>
+        public bool RemoteInput { get; }
+
+        private readonly InputSealer _input;
+
+        public bool TryOpenInput(ControlInputMessage message, out List<RemoteInputEvent> events)
+        {
+            events = [];
+            byte[] sealedData;
+            try { sealedData = Convert.FromBase64String(message.Data ?? string.Empty); }
+            catch (FormatException) { return false; }
+            return message.Sequence > 0 && _input.TryOpen((ulong)message.Sequence, sealedData, out var plain) && RemoteInputCodec.TryRead(plain, out events);
+        }
+
         public RequestLimiter Limiter { get; } = new();
         public RequestDeduper Requests { get; } = new();
         public ulong PacketCounter;
@@ -1312,6 +1382,7 @@ public sealed partial class HostSession : IAsyncDisposable
         public void Dispose()
         {
             Kicked.Cancel();
+            _input.Dispose();
             Cipher.Dispose();
             Client.Dispose();
         }

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using ScreenFlow.Core;
+using ScreenFlow.Core.Control;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Media;
 using ScreenFlow.Core.Network;
@@ -389,14 +390,57 @@ public sealed class ViewerSession : IAsyncDisposable
         SetConfig(welcome.Stream);
         _connection = connection;
         _hostMediaSeek = welcome.Supports(StreamModes.HostFeatureMediaSeek);
+        _inputSealer = welcome.Supports(StreamModes.HostFeatureRemoteInput) ? new InputSealer(key) : null;
+        SetControlGrant(new ControlGrantMessage(0));
         ResetRemote(welcome.Supports(StreamModes.HostFeatureRemoteControl));
         SetState(ConnectionState.Connected, welcome.Stream.Mode == StreamMode.AudioOnly ? $"Na festa de música de {welcome.HostName}." : $"Conectado a {welcome.HostName}.");
         try { await connection.RunAsync(token); }
         finally
         {
             _connection = null;
+            _inputSealer?.Dispose();
+            _inputSealer = null;
+            SetControlGrant(new ControlGrantMessage(0));
             ResetRemote(false);
         }
+    }
+
+    // ───────────────────────── Controle remoto do PC (1.6.0) ─────────────────────────
+
+    private volatile InputSealer? _inputSealer;
+    private volatile int _controlScope;
+
+    /// <summary>O host deixa (ou não) controlar o PC dele. Só o host liga; aqui só se lê o que ele liberou.</summary>
+    public RemoteControlScope ControlScope => (RemoteControlScope)_controlScope;
+
+    /// <summary>O host liberou algo agora, ou cortou. O texto é uma observação do host (ex.: "no-gamepad-driver"). Fora da thread da interface.</summary>
+    public event Action<RemoteControlScope, string?>? ControlChanged;
+
+    /// <summary>Conectado a um host que entende o controle remoto do PC.</summary>
+    public bool ControlAvailable => _inputSealer is not null && _connection is not null;
+
+    private void SetControlGrant(ControlGrantMessage grant)
+    {
+        var scope = (RemoteControlScope)(grant.Scope & (int)RemoteControlScope.All);
+        if (_inputSealer is null) scope = RemoteControlScope.None;
+        var changed = Interlocked.Exchange(ref _controlScope, (int)scope) != (int)scope;
+        if (changed || grant.Note is not null) ControlChanged?.Invoke(scope, grant.Note is { Length: <= 64 } note ? note : null);
+    }
+
+    /// <summary>Pede ao host para controlar o PC dele. É só um pedido: o host escolhe se libera.</summary>
+    public Task<bool> RequestControlAsync(bool wantsGamepad)
+        => ControlAvailable && _connection is { } connection ? connection.TrySendAsync(new ControlRequestMessage(wantsGamepad)) : Task.FromResult(false);
+
+    /// <summary>
+    /// Manda entrada (mouse, teclado, controle) para o host. Sem liberação do host não manda nada (e o host também não
+    /// executaria). Os eventos vão selados com a chave da sessão.
+    /// </summary>
+    public Task<bool> SendControlInputAsync(IReadOnlyList<RemoteInputEvent> events)
+    {
+        if (ControlScope == RemoteControlScope.None || _inputSealer is not { } sealer || _connection is not { } connection || events.Count == 0) return Task.FromResult(false);
+        var plain = RemoteInputCodec.Write(events.Count > RemoteInputCodec.MaxEventsPerPacket ? [.. events.Take(RemoteInputCodec.MaxEventsPerPacket)] : events);
+        var (sequence, data) = sealer.Seal(plain);
+        return connection.TrySendAsync(new ControlInputMessage((long)sequence, Convert.ToBase64String(data)));
     }
 
     public async ValueTask DisposeAsync()
@@ -548,6 +592,9 @@ public sealed class ViewerSession : IAsyncDisposable
                         break;
                     case MediaCommandResultMessage result:
                         _owner.MediaResult?.Invoke(result);
+                        break;
+                    case ControlGrantMessage grant:
+                        _owner.SetControlGrant(grant);
                         break;
                     case UnknownControlMessage unknown:
                         Log.Debug($"Mensagem do host que esta versão não conhece: {unknown.Type}");

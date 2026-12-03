@@ -24,6 +24,14 @@ public static class AppServices
     /// <summary>Instalar o Radmin VPN pelo app (o andamento aparece na Visão geral e na Transmissão).</summary>
     public static RadminSetup RadminSetup { get; } = new();
 
+    private static RemoteControlService? _remoteControl;
+
+    /// <summary>(1.6.0) O controle remoto do PC de quem transmite. Criado na thread da interface.</summary>
+    public static RemoteControlService RemoteControl => _remoteControl ??= new RemoteControlService(System.Windows.Threading.Dispatcher.CurrentDispatcher);
+
+    /// <summary>(1.6.0) Para o controle remoto se ele chegou a ser usado (o ScreenFlow fechando).</summary>
+    internal static void StopRemoteControl() => _remoteControl?.Detach();
+
     private static RoomService? _room;
     private static ServerService? _server;
 
