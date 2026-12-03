@@ -74,8 +74,10 @@ public enum ViewerState { Authenticating, WaitingApproval, Streaming }
 
 /// <param name="IsServer">É o servidor ScreenFlow (1.4.1): <paramref name="Audience"/> pessoas assistem por ele.</param>
 public sealed record ViewerInfo(Guid Id, string Name, string Address, ViewerState State, double RoundTripMs, double LossRate, double ReceivedMbps, double LatencyMs,
-    bool IsServer = false, int Audience = 0, IReadOnlyList<string>? AudienceNames = null)
+    bool IsServer = false, int Audience = 0, IReadOnlyList<string>? AudienceNames = null, Guid? Member = null)
 {
+    // Member (1.6.0): quem é a pessoa no servidor, com a assinatura conferida (só nas transmissões só para membros).
+
     /// <summary>Quantas pessoas esta linha representa (o servidor conta quem assiste por ele).</summary>
     public int People => IsServer ? Audience : 1;
 }
@@ -302,7 +304,23 @@ public sealed partial class HostSession : IAsyncDisposable
         // Sem liberação, o pacote nem é aberto. A chave da sessão garante que veio de quem passou pela senha.
         if (RemoteInput is not { } control || control.ScopeOf(viewer.Id) == RemoteControlScope.None) return;
         if (!viewer.TryOpenInput(message, out var events)) { Log.Debug($"Entrada de {viewer.Name} recusada (selo ou ordem)."); return; }
-        control.Apply(viewer.Id, events, Environment.TickCount64);
+        control.Apply(viewer.Id, events, Environment.TickCount64, viewer.Member);
+        // (Segurança) A pessoa perdeu a permissão do cargo no meio do controle: o host cortou, e ela fica sabendo.
+        if (control.ScopeOf(viewer.Id) == RemoteControlScope.None) SendQuietly(viewer, new ControlGrantMessage(0));
+    }
+
+    /// <summary>
+    /// (1.6.0, segurança) Onde o mouse do controle remoto pode andar agora: a área transmitida (monitor, janela e
+    /// recorte). Null fora da transmissão de tela ou com a janela minimizada (o mouse não anda).
+    /// </summary>
+    public RemoteInputArea? InputArea
+    {
+        get
+        {
+            if (_options.Mode != StreamMode.Screen) return null;
+            try { return ScreenAreas.For(_options.Target, _options.Monitor, _captureArea); }
+            catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException) { return null; }
+        }
     }
 
     // ───────────────────────── Controles de quem assiste (1.2.0) ─────────────────────────
@@ -1459,7 +1477,7 @@ public sealed partial class HostSession : IAsyncDisposable
 
         public ViewerInfo Info => new(Id, Name, Address, State,
             LastStats?.RoundTripMs ?? 0, LastStats?.LossRate ?? 0, (LastStats?.ReceivedKbps ?? 0) / 1000, LastStats?.LatencyMs ?? 0,
-            IsServer, Audience, AudienceNames);
+            IsServer, Audience, AudienceNames, Member);
 
         public async Task SendAsync(ControlMessage message, CancellationToken token)
         {

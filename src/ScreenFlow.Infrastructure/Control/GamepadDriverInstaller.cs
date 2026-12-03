@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.Win32;
 using ScreenFlow.Core;
@@ -15,7 +16,14 @@ namespace ScreenFlow.Infrastructure.Control;
 public static class GamepadDriverInstaller
 {
     public const string Version = "1.22.0";
-    public const string Publisher = "Nefarius Software Solutions";
+    /// <summary>Quem assina o instalador oficial (o nome exato do certificado; "começa com" deixaria passar outro nome).</summary>
+    public const string Publisher = "Nefarius Software Solutions e.U.";
+    /// <summary>
+    /// (Segurança) O SHA-256 do instalador oficial da versão <see cref="Version"/>: o arquivo baixado precisa ser
+    /// exatamente este, além de ter a assinatura do autor. Ao trocar de versão, troque também o hash e o tamanho.
+    /// </summary>
+    public const string Sha256 = "89220a7865076b342892f98865f3499fb7c4cfd673159e89d352c360fd014c6a";
+    public const long ExpectedBytes = 6_278_576;
     public const string SilentArguments = "/quiet /norestart";
     public const long MinBytes = 500_000, MaxBytes = 30_000_000;
 
@@ -99,7 +107,7 @@ public static class GamepadDriverInstaller
             TryDelete(path);
             throw new InvalidDataException("Não deu para ler quem assinou o instalador do driver. Ele foi apagado por segurança.", exception);
         }
-        if (!signer.StartsWith(Publisher, StringComparison.OrdinalIgnoreCase))
+        if (!signer.Equals(Publisher, StringComparison.Ordinal))
         {
             TryDelete(path);
             throw new InvalidDataException($"O instalador do driver foi assinado por \"{signer}\", não pelo autor. Ele foi apagado por segurança.");
@@ -107,9 +115,41 @@ public static class GamepadDriverInstaller
         return signer;
     }
 
-    /// <summary>Roda como administrador. <see cref="OperationCanceledException"/> se a pessoa recusar a permissão do Windows.</summary>
+    /// <summary>O conteúdo é exatamente o do instalador oficial (tamanho e SHA-256 fixos).</summary>
+    public static bool MatchesPinned(Stream content)
+    {
+        if (content.CanSeek && content.Length != ExpectedBytes) return false;
+        var hash = SHA256.HashData(content);
+        return CryptographicOperations.FixedTimeEquals(hash, Convert.FromHexString(Sha256));
+    }
+
+    /// <summary>
+    /// Confere e roda como administrador. <see cref="OperationCanceledException"/> se a pessoa recusar a permissão do
+    /// Windows. (Segurança) O arquivo fica aberto sem deixar ninguém escrever nem apagar desde a conferência (hash fixo e
+    /// assinatura do autor) até o instalador terminar: outro programa não consegue trocá-lo no meio do caminho e ganhar
+    /// a permissão de administrador no lugar dele.
+    /// </summary>
     public static async Task<int> InstallAsync(string path, CancellationToken token = default)
     {
+        FileStream? guard = null;
+        try
+        {
+            guard = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            if (!MatchesPinned(guard))
+            {
+                guard.Dispose();
+                guard = null;
+                TryDelete(path);
+                throw new InvalidDataException("O instalador do driver não é o arquivo oficial esperado. Ele foi apagado por segurança.");
+            }
+            VerifySignature(path);
+        }
+        catch
+        {
+            guard?.Dispose();
+            TryDelete(path);
+            throw;
+        }
         var start = new ProcessStartInfo(path, SilentArguments) { UseShellExecute = true, Verb = "runas", WorkingDirectory = Path.GetDirectoryName(path)! };
         try
         {
@@ -122,7 +162,11 @@ public static class GamepadDriverInstaller
         {
             throw new OperationCanceledException("A permissão de administrador foi recusada.", exception);
         }
-        finally { TryDelete(path); }
+        finally
+        {
+            guard.Dispose();
+            TryDelete(path);
+        }
     }
 
     private static void TryDelete(string path) { try { File.Delete(path); } catch { } }
