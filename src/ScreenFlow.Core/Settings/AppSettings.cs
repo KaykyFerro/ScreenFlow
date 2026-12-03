@@ -293,6 +293,16 @@ public sealed class AppSettings
     /// <summary>A pasta do chat guardado. Null: a pasta do Google Drive achada no PC.</summary>
     public string? ChatArchiveFolder { get; set; }
 
+    /// <summary>(1.6.0) Mostra "AO VIVO" e as fotos de quem assiste por cima da tela que você transmite (fica fora da captura).</summary>
+    public bool LiveOverlay { get; set; } = true;
+    /// <summary>(1.6.0) Modo janela única: o player (e as grades) abrem dentro da janela do ScreenFlow, sem outras janelas.</summary>
+    public bool SingleWindow { get; set; }
+    /// <summary>
+    /// (1.6.0) A rede preferida para a sua transmissão e para a call: "auto" (Radmin, depois Tailscale, depois a rede
+    /// local), "radmin", "tailscale" ou "local". Se a escolhida não estiver ligada, volta para o automático.
+    /// </summary>
+    public string PreferredNetwork { get; set; } = "auto";
+
     /// <summary>(1.5.0) A última pasta onde você salvou um arquivo do chat (a janela de salvar começa nela).</summary>
     public string? FileSaveFolder { get; set; }
 

@@ -74,6 +74,8 @@ public partial class SettingsPage : UserControl, IShellPage
         CameraQualityCombo.Fill(OverviewPage.CameraQualities);
         ThemeCombo.Fill([new Choice<AppTheme>(AppTheme.Dark, "Escuro"), new Choice<AppTheme>(AppTheme.Light, "Claro")]);
         ThemeCombo.SelectionChanged += (_, _) => ThemeMode_Changed();
+        NetworkPrefCombo.Fill(Core.Network.NetworkPreference.Values.Select(v => new Choice<string>(v, Core.Network.NetworkPreference.Label(v))));
+        NetworkPrefCombo.SelectionChanged += (_, _) => UpdateNetworkPreferenceNote();
         BuildColorSwatches();
         AddressList.ItemsSource = _addresses;
         AppServices.Server.Changed += UpdateServerStatus;
@@ -129,6 +131,30 @@ public partial class SettingsPage : UserControl, IShellPage
         PageScroller.ScrollToTop();
     }
 
+    /// <summary>(1.6.0) Mostra quais redes estão ligadas neste PC e qual vai ser usada com a escolha atual.</summary>
+    private void UpdateNetworkPreferenceNote()
+    {
+        var preference = NetworkPrefCombo.Value<string>() ?? Core.Network.NetworkPreference.Auto;
+        IReadOnlyList<Core.Network.LocalNetworkAddress> up;
+        try { up = AppServices.DemoMode ? [] : Core.Network.LocalNetworks.List().Where(a => a.IsUp).ToList(); }
+        catch (Exception exception)
+        {
+            Log.Warn($"Não deu para listar as redes: {exception.Message}");
+            up = [];
+        }
+        if (up.Count == 0)
+        {
+            NetworkPrefNote.Text = "Nenhuma rede ligada foi encontrada agora. Ligue o Radmin VPN ou o Tailscale (ou conecte na rede local).";
+            return;
+        }
+        var chosen = Core.Network.NetworkPreference.Pick(preference, up, a => a.Kind)!;
+        var wanted = Core.Network.NetworkPreference.KindOf(preference);
+        var found = string.Join(", ", up.Select(a => $"{a.Label} ({a.Address})").Take(4));
+        NetworkPrefNote.Text = wanted is { } kind && chosen.Kind != kind
+            ? $"{Core.Network.NetworkPreference.Label(preference)} não está ligada agora, então vale a automática: {chosen.Label} ({chosen.Address}). Ligadas: {found}."
+            : $"Em uso: {chosen.Label} ({chosen.Address}). Ligadas neste PC: {found}. Quem assiste tenta todas as suas redes e fica com a primeira que conectar.";
+    }
+
     private void ApplyTab()
     {
         GeneralColumns.Visibility = _tab == SettingsTab.General ? Visibility.Visible : Visibility.Collapsed;
@@ -181,6 +207,10 @@ public partial class SettingsPage : UserControl, IShellPage
         ApproveToggle.IsChecked = s.ApproveEachViewer;
         TrayToggle.IsChecked = s.MinimizeToTray;
         ReopenToggle.IsChecked = s.ShowWindowWhenSessionEnds;
+        SingleWindowToggle.IsChecked = s.SingleWindow;
+        LiveOverlayToggle.IsChecked = s.LiveOverlay;
+        NetworkPrefCombo.SelectValue(Core.Network.NetworkPreference.Clean(s.PreferredNetwork));
+        UpdateNetworkPreferenceNote();
         ThemeCombo.SelectValue(ThemeManager.Current);
         UpdateColorSwatches();
         LoadServer(s);
@@ -285,6 +315,9 @@ public partial class SettingsPage : UserControl, IShellPage
         s.ApproveEachViewer = ApproveToggle.IsChecked == true;
         s.MinimizeToTray = TrayToggle.IsChecked == true;
         s.ShowWindowWhenSessionEnds = ReopenToggle.IsChecked == true;
+        s.SingleWindow = SingleWindowToggle.IsChecked == true;
+        s.LiveOverlay = LiveOverlayToggle.IsChecked == true;
+        s.PreferredNetwork = Core.Network.NetworkPreference.Clean(NetworkPrefCombo.Value<string>());
         s.MicrophoneId = MicrophoneCombo.Value<string?>();
         s.SpeakerId = SpeakerCombo.Value<string?>();
         s.PushToTalk = PushToTalkToggle.IsChecked == true;
