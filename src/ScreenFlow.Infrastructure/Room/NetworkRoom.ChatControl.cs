@@ -116,6 +116,8 @@ public sealed partial class NetworkRoom
         if (!KickPolls.CanStart(state, SelfId, target)) return "Você não pode abrir uma enquete contra esta pessoa.";
         var eligible = PollEligible(target);
         if (eligible < KickPolls.MinEligible) return $"Precisa de pelo menos {KickPolls.MinEligible} pessoas que possam votar (sem contar quem seria expulso).";
+        if (eligible > KickPolls.MaxEligibleVoters)
+            return $"A enquete exige maioria comprovável e suporta até {KickPolls.MaxEligibleVoters} eleitores. Neste servidor, use a permissão Expulsar.";
         if (state.KeyOf(SelfId) is not { } registered || !registered.AsSpan().SequenceEqual(signer.PublicKey))
             return "Sua chave ainda não está cadastrada nos cargos do servidor.";
         var id = Guid.NewGuid();
