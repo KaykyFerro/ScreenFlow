@@ -232,7 +232,9 @@ public sealed partial class RoomServer
             IdentityKey = AppServices.Direct.PublicKey,
             // (1.6.0) Cargos: a certidão e os registros do servidor, e a chave de assinatura deste PC na presença.
             Governance = IsSpace ? _governance : null,
-            SigningKey = IsSpace ? AppServices.Signer.PublicKeyText : null,
+            SigningKey = AppServices.Signer.PublicKeyText,
+            // (1.6.0) Toda ação administrativa do chat leva assinatura da identidade deste PC.
+            ControlSigner = AppServices.Signer,
             // (1.6.0) As enquetes de expulsão do chat: os votos são assinados com a mesma chave dos cargos.
             PollSigner = IsSpace ? AppServices.Signer : null,
             SpaceTag = Space?.Tag,
