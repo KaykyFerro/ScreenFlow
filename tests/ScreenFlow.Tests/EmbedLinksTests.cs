@@ -44,15 +44,14 @@ public sealed class EmbedLinksTests
     }
 
     [Fact]
-    public void PlayerOnlyNavigatesToItsOwnSites()
+    public void HostPageOnlyFramesTheProviderSitesAndEncodesTheAddress()
     {
-        var info = Resolve("https://youtu.be/dQw4w9WgXcQ");
-        Assert.True(EmbedLinks.IsAllowedNavigation(info, "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"));
-        Assert.False(EmbedLinks.IsAllowedNavigation(info, "https://evil.example/"));
-        Assert.False(EmbedLinks.IsAllowedNavigation(info, "http://www.youtube.com/"));
-        Assert.False(EmbedLinks.IsAllowedNavigation(info, "file:///C:/Windows/win.ini"));
-        Assert.False(EmbedLinks.IsAllowedNavigation(info, "javascript:alert(1)"));
-        Assert.False(EmbedLinks.IsAllowedNavigation(info, "https://www.youtube.com.evil.example/"));
+        var page = EmbedLinks.BuildHostPage(Resolve("https://youtu.be/dQw4w9WgXcQ?t=5"));
+        Assert.Contains("src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0&amp;playsinline=1&amp;start=5\"", page);
+        Assert.Contains("frame-src https://www.youtube-nocookie.com ", page);
+        Assert.Contains("default-src 'none'", page);
+        Assert.DoesNotContain("<script", page);
+        Assert.DoesNotContain("evil", page);
     }
 
     [Theory]

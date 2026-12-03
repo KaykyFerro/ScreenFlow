@@ -194,10 +194,29 @@ public partial class ChatPage
 
     // ───────────────────────── Convite ─────────────────────────
 
-    /// <summary>(1.6.3) Abre o player embutido do link (só carrega agora, depois do clique).</summary>
+    private ChatRow? _playingRow;
+
+    /// <summary>(1.6.4) Toca o link dentro da própria mensagem (um player por vez; o anterior volta a ser cartão).</summary>
     private void WatchEmbed_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.Tag is not ChatRow { Embed: { } embed }) return;
+        if ((sender as FrameworkElement)?.Tag is not ChatRow { Embed: not null } row) return;
+        if (!ReferenceEquals(_playingRow, row)) _playingRow?.StopEmbed();
+        _playingRow = row;
+        row.PlayEmbed();
+    }
+
+    private void CloseEmbed_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not ChatRow row) return;
+        row.StopEmbed();
+        if (ReferenceEquals(_playingRow, row)) _playingRow = null;
+    }
+
+    /// <summary>Passa o player para uma janela maior (e fecha o da mensagem, para não tocar duas vezes).</summary>
+    private void PopOutEmbed_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not ChatRow { PlayingEmbed: { } embed } row) return;
+        CloseEmbed_Click(sender, e);
         EmbedPlayerWindow.Show(Window.GetWindow(this), embed);
     }
 
