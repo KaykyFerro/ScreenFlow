@@ -12,18 +12,19 @@ public enum RemoteControlScope
 }
 
 /// <summary>
-/// Ponto de integração com cargos e permissões do servidor (a thread de arquitetura liga isto): diz se esta pessoa
-/// tem a permissão "liberar controle remoto". O padrão deixa só quem está transmitindo decidir (<see cref="HostOnly"/>).
-/// Nunca dá para uma pessoa que assiste ligar o controle em si mesma: quem decide é sempre o host.
+/// Ponto de integração com os cargos do servidor: diz se esta pessoa tem a permissão de pedir controle remoto
+/// (<c>SpacePermission.RequestRemoteControl</c>). Fora de transmissões só para membros o padrão é <see cref="HostOnlyAuthority"/>
+/// (qualquer um pode pedir). Ter a permissão nunca liga nada: quem libera é sempre quem transmite.
 /// </summary>
 public interface IRemoteControlAuthority
 {
-    bool MayGrantRemoteControl();
+    /// <param name="member">O id da pessoa no servidor (null quando a transmissão não é só para membros).</param>
+    bool MayRequestRemoteControl(Guid? member);
 }
 
 public sealed class HostOnlyAuthority : IRemoteControlAuthority
 {
-    public bool MayGrantRemoteControl() => true;
+    public bool MayRequestRemoteControl(Guid? member) => true;
 }
 
 /// <summary>

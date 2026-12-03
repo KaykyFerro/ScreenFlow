@@ -277,7 +277,7 @@ public sealed partial class HostSession : IAsyncDisposable
     {
         if (RemoteInput is not { } control || !_viewers.TryGetValue(viewerId, out var viewer)
             || viewer.State != ViewerState.Streaming || viewer.IsServer || !viewer.RemoteInput) return null;
-        var outcome = control.Grant(viewerId, viewer.Name, scope);
+        var outcome = control.Grant(viewerId, viewer.Name, scope, viewer.Member);
         if (outcome != GrantOutcome.NotAllowed)
             SendQuietly(viewer, new ControlGrantMessage((int)control.ScopeOf(viewerId), outcome == GrantOutcome.GrantedWithoutGamepad ? "no-gamepad-driver" : null));
         return outcome;
@@ -572,13 +572,18 @@ public sealed partial class HostSession : IAsyncDisposable
                     : new RejectedMessage(RejectedMessage.WrongPin, "PIN incorreto."), token);
                 return;
             }
+            Guid? verifiedMember = null;
             if (membersOnly)
             {
                 // Quem é a pessoa: a assinatura precisa bater com a transcrição desta conexão, e os cargos dizem se ela pode.
                 string? refusal;
                 if (!Core.Room.StreamAccess.VerifyMemberProof(auth.Member, auth.MemberKey, auth.MemberSignature, transcript, out var member, out var memberKey))
                     refusal = "Atualize o ScreenFlow para a versão 1.6.0 ou mais nova para assistir neste servidor.";
-                else refusal = _options.MemberGate?.Invoke(member, memberKey);
+                else
+                {
+                    refusal = _options.MemberGate?.Invoke(member, memberKey);
+                    if (refusal is null) verifiedMember = member;
+                }
                 if (refusal is not null)
                 {
                     Log.Warn($"Viewer {ip} recusado na transmissão só para membros: {refusal}");
@@ -595,6 +600,7 @@ public sealed partial class HostSession : IAsyncDisposable
                 : string.IsNullOrWhiteSpace(hello.ViewerName) ? ip : hello.ViewerName.Trim()[..Math.Min(40, hello.ViewerName.Trim().Length)];
             viewer = new RemoteViewer(Guid.NewGuid(), name, client, stream, new IPEndPoint(remote.Address, hello.UdpPort), key, salt, hello, ip)
             {
+                Member = verifiedMember,
                 IsServer = isServer,
                 Sender = serverSender,
             };
@@ -699,7 +705,7 @@ public sealed partial class HostSession : IAsyncDisposable
                     HandleControlInput(viewer, input);
                     break;
                 case ControlRequestMessage ask when viewer.RemoteInput && !viewer.IsServer && viewer.State == ViewerState.Streaming:
-                    if (viewer.Limiter.TryTake(Environment.TickCount64)) ControlRequested?.Invoke(viewer.Id, viewer.Name, ask.WantsGamepad);
+                    if (RemoteInput?.MayRequest(viewer.Member) == true && viewer.Limiter.TryTake(Environment.TickCount64)) ControlRequested?.Invoke(viewer.Id, viewer.Name, ask.WantsGamepad);
                     break;
                 case AudienceMessage audience when viewer.IsServer:
                     OnServerAudience(viewer, audience);
@@ -1386,6 +1392,9 @@ public sealed partial class HostSession : IAsyncDisposable
 
         /// <summary>É o servidor ScreenFlow (1.4.1).</summary>
         public bool IsServer { get; init; }
+
+        /// <summary>(1.6.0) Quem é a pessoa no servidor, quando a transmissão é só para membros (assinatura já conferida).</summary>
+        public Guid? Member { get; init; }
 
         /// <summary>O socket do servidor (null: o socket de mídia da transmissão).</summary>
         public MediaSender? Sender { get; init; }

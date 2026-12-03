@@ -35,16 +35,19 @@ public sealed class RemoteControlHost(IInputInjector injector, IVirtualPadFactor
         get { lock (_gate) return [.. _entries.Select(p => new ControlGrantInfo(p.Key, p.Value.Name, p.Value.Gate.Scope))]; }
     }
 
+    /// <summary>Os cargos deixam esta pessoa pedir controle remoto (quem transmite ainda decide se libera).</summary>
+    public bool MayRequest(Guid? member) => _authority.MayRequestRemoteControl(member);
+
     public RemoteControlScope ScopeOf(Guid viewerId)
     {
         lock (_gate) return _entries.TryGetValue(viewerId, out var entry) ? entry.Gate.Scope : RemoteControlScope.None;
     }
 
     /// <summary>Quem transmite libera (ou muda o que está liberado para) uma pessoa. <paramref name="scope"/> vazio é o mesmo que revogar.</summary>
-    public GrantOutcome Grant(Guid viewerId, string name, RemoteControlScope scope)
+    public GrantOutcome Grant(Guid viewerId, string name, RemoteControlScope scope, Guid? member = null)
     {
         if (scope == RemoteControlScope.None) { Revoke(viewerId); return GrantOutcome.Granted; }
-        if (!_authority.MayGrantRemoteControl()) return GrantOutcome.NotAllowed;
+        if (!_authority.MayRequestRemoteControl(member)) return GrantOutcome.NotAllowed;
         var outcome = GrantOutcome.Granted;
         lock (_gate)
         {

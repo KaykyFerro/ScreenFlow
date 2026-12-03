@@ -38,7 +38,27 @@ public sealed class RemoteInputTests
 
     private sealed class Denied : IRemoteControlAuthority
     {
-        public bool MayGrantRemoteControl() => false;
+        public bool MayRequestRemoteControl(Guid? member) => false;
+    }
+
+    private sealed class OnlyMembers(Guid allowed) : IRemoteControlAuthority
+    {
+        public bool MayRequestRemoteControl(Guid? member) => member == allowed;
+    }
+
+    [Fact]
+    public void RolePermissionIsPerPersonAndHostStillGrants()
+    {
+        var allowed = Guid.NewGuid();
+        using var host = new RemoteControlHost(new FakeInjector(), new FakePads(), new OnlyMembers(allowed));
+        Assert.True(host.MayRequest(allowed));
+        Assert.False(host.MayRequest(Guid.NewGuid()));
+        Assert.False(host.MayRequest(null));
+        Assert.Equal(GrantOutcome.NotAllowed, host.Grant(Alice, "Alice", RemoteControlScope.Mouse, Guid.NewGuid()));
+        Assert.Empty(host.Grants);
+        // Ter a permissão não liga nada: só o Grant do host.
+        Assert.Equal(RemoteControlScope.None, host.ScopeOf(Alice));
+        Assert.Equal(GrantOutcome.Granted, host.Grant(Alice, "Alice", RemoteControlScope.Mouse, allowed));
     }
 
     private static readonly Guid Alice = Guid.NewGuid();

@@ -10,6 +10,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using ScreenFlow.App.Services;
+using ScreenFlow.Core.Control;
 using ScreenFlow.App.Windows;
 using ScreenFlow.Core;
 using ScreenFlow.Core.Diagnostics;
@@ -863,6 +864,7 @@ public partial class TransmitPage : UserControl, IShellPage
             _liveServerLabel = publish is null ? null : AppServices.Server.Target?.Label ?? publish.Host;
             _liveWindowExe = target.Kind == CaptureKind.Window ? WindowDiscovery.ProcessExe(target.Handle) : null;
             _session = session;
+            AppServices.RemoteControl.Authority = scope is null ? new HostOnlyAuthority() : new SpaceRemoteControlAuthority(scope);
             AppServices.RemoteControl.Attach(session);
             PublishRemoteState();
             _ = PublishAudioAppsAsync();

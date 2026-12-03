@@ -27,8 +27,9 @@ teclado e controle). Sai com **Ctrl+Alt+Home**, ao tirar o player da frente ou q
 o teclado e os cliques sobre o vídeo não chegam ao PC de quem assiste.
 
 ## Integração com cargos
-`IRemoteControlAuthority` (`ScreenFlow.Core.Control`) é o ponto onde a permissão "liberar controle remoto" do servidor
-entra: `AppServices.RemoteControl.Authority`. O padrão (`HostOnlyAuthority`) deixa quem transmite decidir.
+Em transmissões só para membros de um servidor, só quem tem a permissão `RequestRemoteControl` ("Pedir controle remoto")
+consegue pedir ou ser liberado (`SpaceRemoteControlAuthority`, ligado a `IRemoteControlAuthority`). Ter a permissão não liga
+nada: quem transmite continua sendo quem libera. Fora de servidores, qualquer um pode pedir e o host decide.
 
 ## Não testado sem dois PCs
 Injeção real (SendInput), ViGEm, instalação do driver, ganchos de teclado/mouse, XInput, tecla de pânico, jogos reais.
