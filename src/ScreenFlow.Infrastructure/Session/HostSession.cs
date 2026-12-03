@@ -281,7 +281,7 @@ public sealed partial class HostSession : IAsyncDisposable
             || viewer.State != ViewerState.Streaming || viewer.IsServer || !viewer.RemoteInput) return null;
         var outcome = control.Grant(viewerId, viewer.Name, scope, viewer.Member);
         if (outcome != GrantOutcome.NotAllowed)
-            SendQuietly(viewer, new ControlGrantMessage((int)control.ScopeOf(viewerId), outcome == GrantOutcome.GrantedWithoutGamepad ? "no-gamepad-driver" : null));
+            SendQuietly(viewer, new ControlGrantMessage((int)control.ScopeOf(viewerId), outcome == GrantOutcome.GrantedWithoutGamepad ? ControlGrantMessage.NoteNoGamepadDriver : null));
         return outcome;
     }
 
@@ -725,7 +725,10 @@ public sealed partial class HostSession : IAsyncDisposable
                     HandleControlInput(viewer, input);
                     break;
                 case ControlRequestMessage ask when viewer.RemoteInput && !viewer.IsServer && viewer.State == ViewerState.Streaming:
-                    if (RemoteInput?.MayRequest(viewer.Member) == true && viewer.Limiter.TryTake(Environment.TickCount64)) ControlRequested?.Invoke(viewer.Id, viewer.Name, ask.WantsGamepad);
+                    if (RemoteInput is not { } remote || !viewer.Limiter.TryTake(Environment.TickCount64)) break;
+                    if (remote.MayRequest(viewer.Member)) ControlRequested?.Invoke(viewer.Id, viewer.Name, ask.WantsGamepad);
+                    // (1.6.3) Antes o pedido sumia em silêncio e quem pediu ficava esperando para sempre.
+                    else SendQuietly(viewer, new ControlGrantMessage(0, ControlGrantMessage.NoteNotAllowed));
                     break;
                 case AudienceMessage audience when viewer.IsServer:
                     OnServerAudience(viewer, audience);

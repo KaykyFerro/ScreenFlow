@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using ScreenFlow.Core.Control;
+using ScreenFlow.Core.Diagnostics;
 
 namespace ScreenFlow.Infrastructure.Control;
 
@@ -46,22 +47,32 @@ public sealed class SendInputInjector : IInputInjector
 
     private static void SendKey(RemoteInputEvent e)
     {
-        var scan = MapVirtualKey(e.VirtualKey, MapVkToVscEx);
-        var flags = e.Down ? 0u : KeyUp;
-        ushort code = (ushort)(scan & 0xFF);
-        if (scan != 0)
-        {
-            flags |= KeyScan;
-            if ((scan & 0xFF00) == 0xE000 || e.Extended) flags |= KeyExtended;
-        }
-        var input = new INPUT { Type = InputKeyboard, U = new InputUnion { Keyboard = new KEYBDINPUT { VirtualKey = scan != 0 ? (ushort)0 : e.VirtualKey, ScanCode = code, Flags = flags } } };
-        Send(input);
+        var (useScan, code, extended) = RemoteInputMapping.KeyPlan(e.VirtualKey, MapVirtualKey(e.VirtualKey, MapVkToVscEx), e.Extended);
+        var flags = (e.Down ? 0u : KeyUp) | (useScan ? KeyScan : 0u) | (extended ? KeyExtended : 0u);
+        Send(new INPUT { Type = InputKeyboard, U = new InputUnion { Keyboard = new KEYBDINPUT { VirtualKey = useScan ? (ushort)0 : code, ScanCode = useScan ? code : (ushort)0, Flags = flags } } });
     }
 
     private static INPUT Mouse(uint flags, uint data = 0, int x = 0, int y = 0)
         => new() { Type = InputMouse, U = new InputUnion { Mouse = new MOUSEINPUT { Dx = x, Dy = y, MouseData = data, Flags = flags } } };
 
-    private static void Send(INPUT input) => SendInput(1, [input], Marshal.SizeOf<INPUT>());
+    private static long _lastFailureLog;
+
+    /// <summary>O último SendInput foi aceito pelo Windows (o autoteste usa para saber se a área de trabalho aceita entrada).</summary>
+    public static bool LastSendSucceeded { get; private set; }
+
+    /// <summary>
+    /// O Windows recusa entrada para janelas de administrador (UIPI) e na tela de bloqueio ou do UAC: o SendInput devolve 0.
+    /// Fica no log (no máximo a cada 10 s) para explicar "o controle não faz nada" nesses casos.
+    /// </summary>
+    private static void Send(INPUT input)
+    {
+        LastSendSucceeded = SendInput(1, [input], Marshal.SizeOf<INPUT>()) != 0;
+        if (LastSendSucceeded) return;
+        var now = Environment.TickCount64;
+        if (now - Interlocked.Read(ref _lastFailureLog) < 10_000) return;
+        Interlocked.Exchange(ref _lastFailureLog, now);
+        Log.Warn($"Controle remoto: o Windows recusou a entrada (erro {Marshal.GetLastWin32Error()}). A janela em foco pode estar rodando como administrador, ou a tela está bloqueada.");
+    }
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint count, INPUT[] inputs, int size);

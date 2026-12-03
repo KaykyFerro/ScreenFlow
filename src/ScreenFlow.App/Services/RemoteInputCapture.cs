@@ -1,46 +1,62 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using System.Windows.Threading;
 using ScreenFlow.Core.Control;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Infrastructure.Session;
 
 namespace ScreenFlow.App.Services;
 
+/// <summary>Onde está o player agora (atualizado pela interface): o que os ganchos do mouse e do teclado consultam.</summary>
+/// <param name="Window">A janela de cima que mostra o player (a própria ou a do ScreenFlow, no modo janela única).</param>
+/// <param name="View">A área do player na tela, em pixels físicos.</param>
+/// <param name="PassThrough">Partes da tela onde o clique fica com quem assiste (a barra de controles do player, quando aparece).</param>
+internal sealed record CaptureGeometry(nint Window, ScreenRect View, int VideoWidth, int VideoHeight, ScreenRect[] PassThrough);
+
 /// <summary>
 /// (1.6.0) Lado de quem assiste do controle remoto: enquanto o host deixa e a pessoa ligou "Controlar", pega o mouse sobre o
 /// vídeo, o teclado e o controle de jogo (XInput) e manda tudo selado para o host. Só funciona com o player na frente; ao
-/// sair da frente, soltar a tecla de saída (Ctrl+Alt+Home) ou o host cortar, para e manda soltar tudo.
+/// sair da frente, apertar a tecla de saída (Ctrl+Alt+Home) ou o host cortar, para e manda soltar tudo.
 /// O teclado e os cliques sobre o vídeo não chegam ao PC de quem assiste enquanto está controlando.
 /// </summary>
+/// <remarks>
+/// (1.6.3) Os ganchos rodam numa thread própria, sem tocar na interface: na thread da interface (ocupada desenhando o
+/// vídeo) o mouse do PC inteiro ficava travando, e o Windows desliga sem aviso um gancho que demora para responder.
+/// A posição do player chega pronta em <see cref="CaptureGeometry"/>. Só pega o que o host liberou: com só o controle de
+/// jogo liberado, o teclado e o mouse continuam do PC de quem assiste.
+/// </remarks>
 internal sealed class RemoteInputCapture : IDisposable
 {
-    private const int WhKeyboardLl = 13, WhMouseLl = 14;
+    private const int WhKeyboardLl = 13, WhMouseLl = 14, WmQuit = 0x12;
     private const int WmMouseMove = 0x200, WmLButtonDown = 0x201, WmLButtonUp = 0x202, WmRButtonDown = 0x204, WmRButtonUp = 0x205,
         WmMButtonDown = 0x207, WmMButtonUp = 0x208, WmMouseWheel = 0x20A, WmXButtonDown = 0x20B, WmXButtonUp = 0x20C, WmMouseHWheel = 0x20E,
         WmKeyDown = 0x100, WmKeyUp = 0x101, WmSysKeyDown = 0x104, WmSysKeyUp = 0x105;
-    private const uint KeyInjected = 0x10, KeyExtended = 0x1;
+    private const uint KeyInjected = 0x10, KeyExtended = 0x1, MouseInjected = 0x1;
     private const int VkControl = 0x11, VkMenu = 0x12, VkHome = 0x24;
 
+    /// <summary>Só um player controla por vez (com vários abertos em grade, o teclado iria para todos).</summary>
+    private static RemoteInputCapture? _active;
+
     private readonly ViewerSession _session;
-    private readonly Func<(int X, int Y, int Width, int Height)?> _videoArea;
-    private readonly Func<nint> _windowHandle;
+    private readonly Dispatcher _dispatcher;
     private readonly Action _stopped;
     private readonly ConcurrentQueue<RemoteInputEvent> _queue = new();
     private readonly HookProc _keyboardProc, _mouseProc;
-    private readonly bool[] _keysDown = new bool[256];
     private readonly bool[] _buttonsDown = new bool[5];
-    private nint _keyboardHook, _mouseHook;
+    private readonly GamepadSampler _pad = new();
+    private volatile CaptureGeometry? _geometry;
     private CancellationTokenSource? _cancel;
     private Task? _sender;
+    private Thread? _hookThread;
+    private volatile uint _hookThreadId;
     private long _pendingMove = -1;
     private volatile bool _wasForeground;
-    private GamepadState _lastPad;
+    private int _padIndex = -1;
 
-    public RemoteInputCapture(ViewerSession session, Func<(int X, int Y, int Width, int Height)?> videoArea, Func<nint> windowHandle, Action stopped)
+    public RemoteInputCapture(ViewerSession session, Dispatcher dispatcher, Action stopped)
     {
         _session = session;
-        _videoArea = videoArea;
-        _windowHandle = windowHandle;
+        _dispatcher = dispatcher;
         _stopped = stopped;
         _keyboardProc = KeyboardHook;
         _mouseProc = MouseHook;
@@ -48,15 +64,25 @@ internal sealed class RemoteInputCapture : IDisposable
 
     public bool Running => _cancel is not null;
 
-    /// <summary>Precisa rodar na thread da interface (os ganchos do Windows usam o laço de mensagens dela).</summary>
-    public void Start()
+    /// <summary>A pessoa apertou Ctrl+Alt+Home (na thread da interface, antes de parar).</summary>
+    public event Action? ExitPressed;
+
+    /// <summary>Atualiza onde está o player (na thread da interface, sempre que ele muda de lugar ou de tamanho).</summary>
+    public void Update(CaptureGeometry? geometry) => _geometry = geometry;
+
+    /// <summary>Começa a capturar. Na thread da interface.</summary>
+    public void Start(CaptureGeometry? geometry)
     {
         if (Running) return;
+        if (_active is { } other && !ReferenceEquals(other, this)) other.Stop();
+        _active = this;
+        _geometry = geometry;
         _cancel = new CancellationTokenSource();
-        var module = GetModuleHandle(null);
-        _keyboardHook = SetWindowsHookEx(WhKeyboardLl, _keyboardProc, module, 0);
-        _mouseHook = SetWindowsHookEx(WhMouseLl, _mouseProc, module, 0);
-        if (_keyboardHook == 0 || _mouseHook == 0) Log.Warn("Controle remoto: o Windows não deixou capturar o teclado ou o mouse.");
+        _pad.Reset();
+        var ready = new ManualResetEventSlim();
+        _hookThread = new Thread(() => HookLoop(ready)) { IsBackground = true, Name = "ScreenFlow-controle-remoto", Priority = ThreadPriority.AboveNormal };
+        _hookThread.Start();
+        ready.Wait(TimeSpan.FromSeconds(2));
         var token = _cancel.Token;
         _sender = Task.Run(() => SendLoopAsync(token));
     }
@@ -65,51 +91,68 @@ internal sealed class RemoteInputCapture : IDisposable
     {
         if (_cancel is null) return;
         _cancel.Cancel();
-        Unhook();
+        if (_hookThreadId != 0) PostThreadMessage(_hookThreadId, WmQuit, 0, 0);
+        _hookThread?.Join(TimeSpan.FromSeconds(1));
         try { _sender?.Wait(TimeSpan.FromMilliseconds(500)); } catch { }
-        // Solta tudo no PC do host.
+        // Solta tudo no PC do host (os envios são em ordem: este vai depois de tudo que já saiu).
         _queue.Clear();
         _ = _session.SendControlInputAsync([RemoteInputEvent.ReleaseAll]);
-        Array.Clear(_keysDown);
         Array.Clear(_buttonsDown);
-        _lastPad = default;
+        _pad.Reset();
         _cancel.Dispose();
         _cancel = null;
         _sender = null;
+        _hookThread = null;
+        _hookThreadId = 0;
+        if (ReferenceEquals(_active, this)) _active = null;
         _stopped();
     }
 
     public void Dispose() => Stop();
 
-    private void Unhook()
+    private void HookLoop(ManualResetEventSlim ready)
     {
-        if (_keyboardHook != 0) UnhookWindowsHookEx(_keyboardHook);
-        if (_mouseHook != 0) UnhookWindowsHookEx(_mouseHook);
-        _keyboardHook = _mouseHook = 0;
+        _hookThreadId = GetCurrentThreadId();
+        var module = GetModuleHandle(null);
+        var keyboard = SetWindowsHookEx(WhKeyboardLl, _keyboardProc, module, 0);
+        var mouse = SetWindowsHookEx(WhMouseLl, _mouseProc, module, 0);
+        if (keyboard == 0 || mouse == 0) Log.Warn($"Controle remoto: o Windows não deixou capturar o teclado ou o mouse (erro {Marshal.GetLastWin32Error()}).");
+        ready.Set();
+        while (GetMessage(out _, 0, 0, 0) > 0) { }
+        if (keyboard != 0) UnhookWindowsHookEx(keyboard);
+        if (mouse != 0) UnhookWindowsHookEx(mouse);
     }
 
-    private bool InForeground => GetForegroundWindow() == _windowHandle();
+    private RemoteControlScope Scope => _session.ControlScope;
+
+    private bool InForeground(CaptureGeometry? geometry) => geometry is not null && GetForegroundWindow() == geometry.Window;
 
     // ───────────────────────── Teclado ─────────────────────────
 
     private nint KeyboardHook(int code, nint wParam, nint lParam)
     {
-        if (code < 0 || !Running || !InForeground) return CallNextHookEx(0, code, wParam, lParam);
+        var geometry = _geometry;
+        if (code < 0 || !Running || !InForeground(geometry)) return CallNextHookEx(0, code, wParam, lParam);
         var data = Marshal.PtrToStructure<KbdLlHook>(lParam);
         if ((data.Flags & KeyInjected) != 0) return CallNextHookEx(0, code, wParam, lParam);
         var message = (int)wParam;
         var down = message is WmKeyDown or WmSysKeyDown;
         if (!down && message is not (WmKeyUp or WmSysKeyUp)) return CallNextHookEx(0, code, wParam, lParam);
         var vk = (int)data.VirtualKey;
-        // Ctrl+Alt+Home: a saída. Nunca vai para o host.
+        // Ctrl+Alt+Home: a saída. Nunca vai para o host (e vale mesmo com só o controle de jogo liberado).
         if (down && vk == VkHome && (GetAsyncKeyState(VkControl) & 0x8000) != 0 && (GetAsyncKeyState(VkMenu) & 0x8000) != 0)
         {
-            _ = Task.Run(() => System.Windows.Application.Current?.Dispatcher.BeginInvoke(Stop));
+            _dispatcher.BeginInvoke(() =>
+            {
+                ExitPressed?.Invoke();
+                Stop();
+            });
             return 1;
         }
+        // Sem o teclado liberado, a tecla fica no PC de quem assiste.
+        if (!Scope.HasFlag(RemoteControlScope.Keyboard)) return CallNextHookEx(0, code, wParam, lParam);
         if (vk is > 0 and < 256)
         {
-            _keysDown[vk] = down;
             _queue.Enqueue(RemoteInputEvent.KeyEvent((ushort)vk, (ushort)data.ScanCode, down, (data.Flags & KeyExtended) != 0));
         }
         return 1;
@@ -119,15 +162,19 @@ internal sealed class RemoteInputCapture : IDisposable
 
     private nint MouseHook(int code, nint wParam, nint lParam)
     {
-        if (code < 0 || !Running) return CallNextHookEx(0, code, wParam, lParam);
+        if (code < 0 || !Running || !Scope.HasFlag(RemoteControlScope.Mouse)) return CallNextHookEx(0, code, wParam, lParam);
         var data = Marshal.PtrToStructure<MsLlHook>(lParam);
-        if ((data.Flags & 1) != 0) return CallNextHookEx(0, code, wParam, lParam);
+        if ((data.Flags & MouseInjected) != 0) return CallNextHookEx(0, code, wParam, lParam);
+        var geometry = _geometry;
         var message = (int)wParam;
-        var inside = InForeground && Normalize(data.X, data.Y) is not null;
+        var point = InForeground(geometry) && !Over(geometry!.PassThrough, data.X, data.Y)
+            ? RemoteInputMapping.VideoPoint(data.X, data.Y, geometry.View, geometry.VideoWidth, geometry.VideoHeight)
+            : null;
 
         if (message == WmMouseMove)
         {
-            if (inside && Normalize(data.X, data.Y) is { } point) Interlocked.Exchange(ref _pendingMove, ((long)point.X << 16) | point.Y);
+            // O ponteiro de quem assiste anda normalmente; o do host segue a posição sobre o vídeo.
+            if (point is { } p) Interlocked.Exchange(ref _pendingMove, ((long)p.X << 16) | p.Y);
             return CallNextHookEx(0, code, wParam, lParam);
         }
         var (button, down) = message switch
@@ -142,13 +189,15 @@ internal sealed class RemoteInputCapture : IDisposable
         if (button >= 0)
         {
             // O botão que desceu no vídeo sobe no vídeo mesmo que o mouse tenha saído.
-            if (down && !inside) return CallNextHookEx(0, code, wParam, lParam);
+            if (down && point is null) return CallNextHookEx(0, code, wParam, lParam);
             if (!down && !_buttonsDown[button]) return CallNextHookEx(0, code, wParam, lParam);
             _buttonsDown[button] = down;
+            // O clique vai no lugar certo: a posição vai antes do botão.
+            if (point is { } at) _queue.Enqueue(RemoteInputEvent.Move(at.X, at.Y));
             _queue.Enqueue(RemoteInputEvent.MouseButtonEvent(button, down));
             return 1;
         }
-        if (message is WmMouseWheel or WmMouseHWheel && inside)
+        if (message is WmMouseWheel or WmMouseHWheel && point is not null)
         {
             var delta = (short)((data.MouseData >> 16) & 0xFFFF);
             if (delta != 0) _queue.Enqueue(RemoteInputEvent.WheelEvent(delta, message == WmMouseHWheel));
@@ -157,23 +206,11 @@ internal sealed class RemoteInputCapture : IDisposable
         return CallNextHookEx(0, code, wParam, lParam);
     }
 
-    /// <summary>A posição na tela do PC (pixels) vira 0..65535 sobre o vídeo (descontando as faixas pretas). Null: fora do vídeo.</summary>
-    private (ushort X, ushort Y)? Normalize(int screenX, int screenY)
+    private static bool Over(ScreenRect[] areas, int x, int y)
     {
-        if (_videoArea() is not { Width: > 0, Height: > 0 } area) return null;
-        var (x, y, w, h) = (area.X, area.Y, area.Width, area.Height);
-        if (_session.Config is { Width: > 0, Height: > 0 } config)
-        {
-            var scale = Math.Min(w / (double)config.Width, h / (double)config.Height);
-            var vw = config.Width * scale;
-            var vh = config.Height * scale;
-            x += (int)((w - vw) / 2);
-            y += (int)((h - vh) / 2);
-            (w, h) = ((int)vw, (int)vh);
-            if (w <= 0 || h <= 0) return null;
-        }
-        if (screenX < x || screenY < y || screenX >= x + w || screenY >= y + h) return null;
-        return ((ushort)((screenX - x) * 65535L / Math.Max(1, w - 1)), (ushort)((screenY - y) * 65535L / Math.Max(1, h - 1)));
+        foreach (var r in areas)
+            if (!r.IsEmpty && x >= r.X && y >= r.Y && x < r.Right && y < r.Bottom) return true;
+        return false;
     }
 
     // ───────────────────────── Envio e controle de jogo ─────────────────────────
@@ -184,26 +221,23 @@ internal sealed class RemoteInputCapture : IDisposable
         while (!token.IsCancellationRequested)
         {
             try { await Task.Delay(8, token); } catch (OperationCanceledException) { return; }
-            var foreground = InForeground;
+            var foreground = InForeground(_geometry);
             if (_wasForeground && !foreground)
             {
                 // O player saiu da frente: solta tudo no host e esquece o que estava pressionado.
                 _queue.Clear();
-                Array.Clear(_keysDown);
+                Interlocked.Exchange(ref _pendingMove, -1);
                 Array.Clear(_buttonsDown);
-                _lastPad = default;
+                _pad.Reset();
                 await _session.SendControlInputAsync([RemoteInputEvent.ReleaseAll]);
             }
             _wasForeground = foreground;
             if (!foreground) { _queue.Clear(); continue; }
 
-            if (_session.ControlScope.HasFlag(RemoteControlScope.Gamepad) && ReadPad() is { } pad && pad != _lastPad)
-            {
-                _lastPad = pad;
-                _queue.Enqueue(RemoteInputEvent.PadEvent(pad));
-            }
+            if (Scope.HasFlag(RemoteControlScope.Gamepad) && _pad.Next(ReadPad()) is { } pad) _queue.Enqueue(RemoteInputEvent.PadEvent(pad));
             var move = Interlocked.Exchange(ref _pendingMove, -1);
-            if (move >= 0) _queue.Enqueue(RemoteInputEvent.Move((ushort)(move >> 16), (ushort)(move & 0xFFFF)));
+            // O movimento vai antes do que chegou depois dele (o clique já leva a própria posição).
+            if (move >= 0) batch.Add(RemoteInputEvent.Move((ushort)(move >> 16), (ushort)(move & 0xFFFF)));
             while (_queue.TryDequeue(out var e))
             {
                 batch.Add(e);
@@ -213,8 +247,7 @@ internal sealed class RemoteInputCapture : IDisposable
         }
     }
 
-    private int _padIndex = -1;
-
+    /// <summary>O primeiro controle de jogo ligado no PC de quem assiste (XInput: Xbox e os compatíveis). Null: nenhum.</summary>
     private GamepadState? ReadPad()
     {
         try
@@ -228,6 +261,18 @@ internal sealed class RemoteInputCapture : IDisposable
         catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException) { return null; }
     }
 
+    /// <summary>Tem um controle de jogo ligado agora (para o pedido já dizer ao host se é para liberar o controle virtual).</summary>
+    public static bool GamepadConnected()
+    {
+        try
+        {
+            for (var i = 0; i < 4; i++)
+                if (XInputGetState(i, out _) == 0) return true;
+        }
+        catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException) { }
+        return false;
+    }
+
     private static GamepadState ToState(XInputState s)
         => new(s.Gamepad.Buttons, s.Gamepad.LeftTrigger, s.Gamepad.RightTrigger, s.Gamepad.ThumbLX, s.Gamepad.ThumbLY, s.Gamepad.ThumbRX, s.Gamepad.ThumbRY);
 
@@ -237,12 +282,16 @@ internal sealed class RemoteInputCapture : IDisposable
     [StructLayout(LayoutKind.Sequential)] private struct MsLlHook { public int X, Y; public uint MouseData, Flags, Time; public nint Extra; }
     [StructLayout(LayoutKind.Sequential)] private struct XInputGamepad { public ushort Buttons; public byte LeftTrigger, RightTrigger; public short ThumbLX, ThumbLY, ThumbRX, ThumbRY; }
     [StructLayout(LayoutKind.Sequential)] private struct XInputState { public uint PacketNumber; public XInputGamepad Gamepad; }
+    [StructLayout(LayoutKind.Sequential)] private struct Msg { public nint Hwnd; public uint Message; public nint WParam, LParam; public uint Time; public int X, Y; }
 
     [DllImport("user32.dll", SetLastError = true)] private static extern nint SetWindowsHookEx(int id, HookProc proc, nint module, uint thread);
     [DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(nint hook);
     [DllImport("user32.dll")] private static extern nint CallNextHookEx(nint hook, int code, nint wParam, nint lParam);
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vk);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern int GetMessage(out Msg msg, nint hwnd, uint min, uint max);
+    [DllImport("user32.dll")] private static extern bool PostThreadMessage(uint thread, uint message, nint wParam, nint lParam);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern nint GetModuleHandle(string? name);
     [DllImport("xinput1_4.dll")] private static extern int XInputGetState(int index, out XInputState state);
 }

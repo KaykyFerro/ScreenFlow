@@ -306,7 +306,14 @@ public sealed record AudioAppsRequestMessage(string[] Excluded, string? From = n
 /// Do host para uma pessoa: o que ela pode controlar agora (<c>Scope</c> é um <c>RemoteControlScope</c>; 0 = nada, o controle
 /// foi desligado). Só quem transmite manda isto; quem assiste nunca liga o controle em si mesma.
 /// </summary>
-public sealed record ControlGrantMessage(int Scope, string? Note = null) : ControlMessage;
+public sealed record ControlGrantMessage(int Scope, string? Note = null) : ControlMessage
+{
+    /// <summary>Liberou mouse e teclado, mas o PC de quem transmite não tem o driver do controle de jogo.</summary>
+    public const string NoteNoGamepadDriver = "no-gamepad-driver";
+
+    /// <summary>(1.6.3) O cargo da pessoa no servidor não deixa pedir controle remoto (resposta ao pedido).</summary>
+    public const string NoteNotAllowed = "not-allowed";
+}
 
 /// <summary>De quem assiste para o host: pede para controlar. É só um pedido; o host escolhe se libera e o que libera.</summary>
 public sealed record ControlRequestMessage(bool WantsGamepad = false) : ControlMessage;

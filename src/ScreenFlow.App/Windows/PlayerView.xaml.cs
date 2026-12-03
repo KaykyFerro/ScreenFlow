@@ -9,6 +9,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using ScreenFlow.App.Controls;
 using ScreenFlow.App.Services;
+using ScreenFlow.Core.Control;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Media;
 using ScreenFlow.Core.Protocol;
@@ -108,6 +109,7 @@ public partial class PlayerView : UserControl
             UpdateLayers();
         });
         session.RemoteChanged += () => Dispatcher.BeginInvoke(OnRemoteChanged);
+        session.ControlChanged += (_, note) => Dispatcher.BeginInvoke(() => OnControlChanged(note));
         session.MediaResult += result => Dispatcher.BeginInvoke(() =>
         {
             if (_seek.Resolve(result, Environment.TickCount64)) UpdateMediaPosition();
@@ -132,7 +134,13 @@ public partial class PlayerView : UserControl
         _cameraWatch.Tick += (_, _) => UpdateCameraPip();
         Loaded += (_, _) => OnLoaded();
         Unloaded += (_, _) => DetachFromWindow();
-        IsVisibleChanged += (_, _) => UpdateOverlayVisibility();
+        IsVisibleChanged += (_, _) =>
+        {
+            UpdateOverlayVisibility();
+            // (1.6.3) Escondido (outra tela do ScreenFlow, painel fechado), o player não pode continuar pegando o teclado.
+            if (!IsVisible) StopControl();
+        };
+        _controlGeometry.Tick += (_, _) => UpdateControlGeometry();
         SizeChanged += (_, _) =>
         {
             ResizeCameraPip();
@@ -271,7 +279,7 @@ public partial class PlayerView : UserControl
             var surface = new VideoSurface();
             surface.HandleCreated += () => CreatePresenter(surface);
             surface.PixelSizeChanged += (width, height) => _presenter?.Resize(width, height);
-            surface.MouseMoved += () => Dispatcher.BeginInvoke(ShowControls);
+            surface.MouseMoved += () => Dispatcher.BeginInvoke(OnPointerMoved);
             surface.DoubleClicked += () => Dispatcher.BeginInvoke(ToggleFullscreen);
             _surface = surface;
             SurfaceHost.Child = surface;
@@ -355,6 +363,7 @@ public partial class PlayerView : UserControl
     {
         _mode = config.VideoEnabled ? config.Mode : StreamMode.AudioOnly;
         _cameraExpected = config.VideoEnabled && config.CameraOverlay;
+        RefreshControl();
         if (Session.HostName.Length > 0)
         {
             SetTitle($"{Session.HostName} · ScreenFlow");
@@ -629,6 +638,8 @@ public partial class PlayerView : UserControl
         if (state == ConnectionState.Connected) _hideControls.Start();
         else ShowControls();
         UpdateSystemMedia();
+        if (state != ConnectionState.Connected) _controlAsked = false;
+        RefreshControl();
     }
 
     private void ShowStatistics(ViewerStatistics s)
@@ -756,7 +767,17 @@ public partial class PlayerView : UserControl
         e.Handled = true;
     }
 
-    private void Window_MouseMove(object sender, MouseEventArgs e) => ShowControls();
+    private void Window_MouseMove(object sender, MouseEventArgs e) => OnPointerMoved();
+
+    /// <summary>
+    /// O mouse andou sobre o player: mostra a barra. (1.6.3) Controlando o PC do host, a barra só aparece com o mouse
+    /// perto da borda de baixo; antes ela pulava a cada movimento por cima do jogo e tomava os cliques daquela faixa.
+    /// </summary>
+    private void OnPointerMoved()
+    {
+        if (_capture is { Running: true } && Session.ControlScope.HasFlag(RemoteControlScope.Mouse) && !PointerNearBottom()) return;
+        ShowControls();
+    }
 
     private void ShowControls()
     {
@@ -787,11 +808,151 @@ public partial class PlayerView : UserControl
         if (_surface is not null) _surface.HideCursor = hidden;
     }
 
+    // ───────────────────────── Controle remoto do PC (1.6.0) ─────────────────────────
+
+    private RemoteInputCapture? _capture;
+    private bool _controlAsked;
+    private string? _controlNote;
+    private bool _controlCut;
+    private RemoteControlScope _lastControlScope;
+    private readonly DispatcherTimer _controlGeometry = new() { Interval = TimeSpan.FromMilliseconds(100) };
+
+    /// <summary>
+    /// Onde está o player agora, em pixels físicos (o mesmo sistema do mouse que os ganchos recebem), e a barra de
+    /// controles, onde o clique fica com quem assiste. Null: o player não está na tela.
+    /// </summary>
+    private CaptureGeometry? ControlGeometry()
+    {
+        if (!Root.IsVisible || Root.ActualWidth <= 0 || PresentationSource.FromVisual(Root) is null || HostWindow is not { } window) return null;
+        var handle = new WindowInteropHelper(window).Handle;
+        if (handle == 0) return null;
+        var view = ScreenRectOf(Root);
+        if (view is not { } area) return null;
+        var passThrough = new List<ScreenRect>(3);
+        if (_controlsShown && ScreenRectOf(ControlBar) is { } bar) passThrough.Add(bar);
+        foreach (var popup in new[] { RemoteQualityPopup, RemoteAppsPopup })
+            if (popup.IsOpen && popup.Child is FrameworkElement child && ScreenRectOf(child) is { } open) passThrough.Add(open);
+        var config = Session.Config;
+        return new CaptureGeometry(handle, area, config?.Width ?? 0, config?.Height ?? 0, [.. passThrough]);
+    }
+
+    private static ScreenRect? ScreenRectOf(FrameworkElement element)
+    {
+        if (!element.IsVisible || element.ActualWidth <= 0 || PresentationSource.FromVisual(element) is not { } source) return null;
+        var scale = source.CompositionTarget.TransformToDevice;
+        var origin = element.PointToScreen(new Point(0, 0));
+        return new ScreenRect((int)Math.Round(origin.X), (int)Math.Round(origin.Y),
+            (int)Math.Round(element.ActualWidth * scale.M11), (int)Math.Round(element.ActualHeight * scale.M22));
+    }
+
+    private bool PointerNearBottom()
+    {
+        if (ScreenRectOf(Root) is not { } view || !GetCursorPos(out var cursor) || PresentationSource.FromVisual(Root) is not { } source) return true;
+        return cursor.Y >= view.Bottom - 140 * source.CompositionTarget.TransformToDevice.M22;
+    }
+
+    private void UpdateControlGeometry()
+    {
+        if (_capture is not { Running: true } capture) { _controlGeometry.Stop(); return; }
+        capture.Update(ControlGeometry());
+    }
+
+    /// <summary>
+    /// O botão aparece só quando o host entende o controle remoto e a transmissão é de tela. Mostra o que o host liberou,
+    /// o pedido em andamento e a resposta dele.
+    /// </summary>
+    private void RefreshControl()
+    {
+        if (_demo || _shuttingDown) return;
+        var available = Session.ControlAvailable && _mode == StreamMode.Screen && Session.State == ConnectionState.Connected;
+        var scope = available ? Session.ControlScope : RemoteControlScope.None;
+        if (scope == RemoteControlScope.None) StopControl();
+        var running = _capture is { Running: true };
+        ControlButton.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+        var text = running ? $"Controlando ({Describe(scope)}) · Ctrl+Alt+Home para sair"
+            : scope != RemoteControlScope.None ? $"Liberado: {Describe(scope)}. Clique no botão para controlar"
+            : _controlNote == ControlGrantMessage.NoteNotAllowed ? "Seu cargo neste servidor não deixa pedir controle remoto"
+            : _controlAsked ? "Pedido enviado: quem transmite decide"
+            : _controlCut ? "Quem transmite cortou o controle"
+            : string.Empty;
+        if (scope != RemoteControlScope.None && _controlNote == ControlGrantMessage.NoteNoGamepadDriver && !running)
+            text += " (o controle de jogo não: falta o driver no PC de quem transmite)";
+        ControlLabel.Text = text;
+        ControlLabel.Visibility = available && text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ControlButton.ToolTip = running ? "Parar de controlar (Ctrl+Alt+Home)"
+            : scope != RemoteControlScope.None ? "Controlar o PC de quem transmite"
+            : _controlAsked ? "Pedir de novo para controlar o PC de quem transmite"
+            : "Pedir para controlar o PC de quem transmite (só ele pode liberar)";
+        if (running || scope != RemoteControlScope.None) ControlButton.SetResourceReference(ForegroundProperty, running ? "Danger" : "AccentText");
+        else ControlButton.ClearValue(ForegroundProperty);
+        FitControlBar();
+    }
+
+    private static string Describe(RemoteControlScope scope)
+        => string.Join(", ", new[] { scope.HasFlag(RemoteControlScope.Mouse) ? "mouse" : null, scope.HasFlag(RemoteControlScope.Keyboard) ? "teclado" : null,
+            scope.HasFlag(RemoteControlScope.Gamepad) ? "controle de jogo" : null }.OfType<string>());
+
+    private void OnControlChanged(string? note)
+    {
+        var scope = Session.ControlScope;
+        // Quem transmite cortou (botão, tecla de pânico): fica escrito, para não parecer que travou.
+        _controlCut = scope == RemoteControlScope.None && _lastControlScope != RemoteControlScope.None;
+        _lastControlScope = scope;
+        if (Session.ControlScope != RemoteControlScope.None) _controlAsked = false;
+        // Só a resposta mais nova vale (um "não pode" antigo some quando o host libera).
+        _controlNote = note ?? (Session.ControlScope == RemoteControlScope.None ? null : _controlNote);
+        if (note == ControlGrantMessage.NoteNotAllowed) _controlAsked = false;
+        RefreshControl();
+    }
+
+    private async void Control_Click(object sender, RoutedEventArgs e)
+    {
+        if (_capture is { Running: true }) { StopControl(); return; }
+        if (Session.ControlScope == RemoteControlScope.None)
+        {
+            _controlNote = null;
+            _controlCut = false;
+            // O host já vê se a pessoa tem um controle de jogo ligado (aí ele já vem marcado na janela dele).
+            _controlAsked = await Session.RequestControlAsync(wantsGamepad: RemoteInputCapture.GamepadConnected());
+            if (!_controlAsked) ControlLabel.Text = "Não deu para mandar o pedido. Tente de novo.";
+            RefreshControl();
+            return;
+        }
+        _capture ??= CreateCapture();
+        _capture.Start(ControlGeometry());
+        _controlGeometry.Start();
+        // O teclado só vai para o host com o player na frente.
+        HostWindow?.Activate();
+        Focus();
+        RefreshControl();
+    }
+
+    private RemoteInputCapture CreateCapture()
+    {
+        var capture = new RemoteInputCapture(Session, Dispatcher, () => Dispatcher.BeginInvoke(RefreshControl));
+        capture.ExitPressed += ShowControls;
+        return capture;
+    }
+
+    /// <summary>Para de controlar (o host recebe o "soltar tudo"). O que o host liberou continua liberado.</summary>
+    private void StopControl()
+    {
+        _controlGeometry.Stop();
+        if (_capture is { Running: true } capture) capture.Stop();
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out CursorPoint point);
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct CursorPoint { public int X, Y; }
+
     // ───────────────────────── Controles de quem assiste (1.2.0) ─────────────────────────
 
     private void OnRemoteChanged()
     {
         if (_demo || _shuttingDown) return;
+        RefreshControl();
         _remoteOn = Session.RemoteAvailable;
         _remote = Session.RemoteState;
         _media = Session.Media;
@@ -1194,6 +1355,8 @@ public partial class PlayerView : UserControl
 
     private async Task CleanupAsync()
     {
+        StopControl();
+        _capture = null;
         _shuttingDown = true;
         ShuttingDown?.Invoke();
         CompositionTarget.Rendering -= OnRendering;
@@ -1272,6 +1435,11 @@ public partial class PlayerView : UserControl
             new RemoteAudioApp("discord.exe", "Discord", true, false),
         ]);
         ShowRemote();
+        // (1.6.3) O botão do controle remoto, com o host já tendo liberado (aparece nas capturas do CI).
+        ControlButton.Visibility = ControlLabel.Visibility = Visibility.Visible;
+        ControlButton.SetResourceReference(ForegroundProperty, "AccentText");
+        ControlLabel.Text = "Liberado: mouse, teclado. Clique no botão para controlar";
+        FitControlBar();
     }
 
     internal void ShowQualityDemo()
