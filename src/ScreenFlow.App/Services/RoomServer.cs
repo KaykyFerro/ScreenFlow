@@ -1372,53 +1372,53 @@ public sealed partial class RoomServer
         {
             var clean = RoomPacket.CleanText(text);
             if (clean.Length == 0 && attached is null && file is null) return false;
-            AddMessage(new RoomChatMessage(SelfId, SelfName, (ulong)Random.Shared.NextInt64(), DateTimeOffset.Now,
                 clean.Length == 0 ? file?.Placeholder ?? RoomPacket.ImagePlaceholder : clean, Image: attached, Channel: channel, File: file, Reply: reply));
-            return true;
-        }
+                clean.Length == 0 ? file?.Placeholder ?? RoomPacket.ImagePlaceholder : clean, Image: attached, Channel: channel, File: file));
         return _room is { IsRunning: true } room && room.SendChat(text, attached, channel, file, reply: reply) is not null;
+        }
+        return _room is { IsRunning: true } room && room.SendChat(text, attached, channel, file) is not null;
     }
 
     /// <summary>
-    /// (1.5.0) Manda uma mensagem de voz no canal de texto aberto. O arquivo fica neste PC e quem recebe baixa daqui (ou
+    public bool SendVoice(RecordedVoiceNote note, ChatReply? reply = null)
     /// de quem já baixou), conferido pelo SHA-256 como as imagens. false quando a sala está desligada.
     /// </summary>
-    public bool SendVoice(RecordedVoiceNote note, ChatReply? reply = null)
+    public bool SendVoice(RecordedVoiceNote note)
     {
         var voice = new ChatVoice(AppServices.Blobs.Put(note.Data), note.Data.Length, note.DurationMs, note.Waveform);
-        if (!voice.IsValid) return false;
-        var channel = _currentText.IsDefaultText ? null : _currentText.Name;
-        if (_demo)
-        {
             AddMessage(new RoomChatMessage(SelfId, SelfName, (ulong)Random.Shared.NextInt64(), DateTimeOffset.Now, voice.Placeholder, Channel: channel, Voice: voice, Reply: reply));
+        var channel = _currentText.IsDefaultText ? null : _currentText.Name;
+        return _room is { IsRunning: true } room && room.SendChat(string.Empty, null, channel, null, voice, reply: reply) is not null;
+        {
+            AddMessage(new RoomChatMessage(SelfId, SelfName, (ulong)Random.Shared.NextInt64(), DateTimeOffset.Now, voice.Placeholder, Channel: channel, Voice: voice));
             return true;
         }
-        return _room is { IsRunning: true } room && room.SendChat(string.Empty, null, channel, null, voice, reply: reply) is not null;
+        return _room is { IsRunning: true } room && room.SendChat(string.Empty, null, channel, null, voice) is not null;
     }
 
     /// <summary>
     /// (1.5.0) Pede o arquivo de uma mensagem de voz a quem mandou e a todo mundo da sala (quem já ouviu também tem).
     /// false quando a sala está desligada.
     /// </summary>
-    internal bool FetchVoice(ChatVoice voice, Guid author) => FetchFromRoom(voice.Blob, author);
+    public string? SendSticker(byte[] data, string name, ChatReply? reply = null)
 
     /// <summary>
     /// (1.5.0) Manda uma figurinha (o arquivo já conferido) no canal de texto aberto. O arquivo fica neste PC e quem recebe
     /// baixa daqui (ou de quem já baixou), conferido pelo SHA-256. Retorna o motivo quando não deu.
     /// </summary>
-    public string? SendSticker(byte[] data, string name, ChatReply? reply = null)
-    {
+    public string? SendSticker(byte[] data, string name)
+            AddMessage(new RoomChatMessage(SelfId, SelfName, (ulong)Random.Shared.NextInt64(), DateTimeOffset.Now, sticker.Placeholder, Channel: channel, Sticker: sticker, Reply: reply));
         if (data.Length > Sticker.MaxBytes || Sticker.TryRead(data) is not { } parsed) return "A figurinha não abriu.";
         var sticker = ChatStickers.Describe(AppServices.Blobs.Put(data), data.Length, parsed, name);
-        if (!sticker.IsValid) return "A figurinha não ficou pronta para mandar.";
+        return room.SendChat(string.Empty, null, channel, null, null, sticker, reply) is null ? "A figurinha não foi enviada." : null;
         var channel = _currentText.IsDefaultText ? null : _currentText.Name;
         if (_demo)
         {
-            AddMessage(new RoomChatMessage(SelfId, SelfName, (ulong)Random.Shared.NextInt64(), DateTimeOffset.Now, sticker.Placeholder, Channel: channel, Sticker: sticker, Reply: reply));
+            AddMessage(new RoomChatMessage(SelfId, SelfName, (ulong)Random.Shared.NextInt64(), DateTimeOffset.Now, sticker.Placeholder, Channel: channel, Sticker: sticker));
             return null;
         }
         if (_room is not { IsRunning: true } room) return Error ?? "A sala está desligada.";
-        return room.SendChat(string.Empty, null, channel, null, null, sticker, reply) is null ? "A figurinha não foi enviada." : null;
+        return room.SendChat(string.Empty, null, channel, null, null, sticker) is null ? "A figurinha não foi enviada." : null;
     }
 
     /// <summary>
