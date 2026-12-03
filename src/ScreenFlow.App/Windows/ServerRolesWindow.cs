@@ -402,8 +402,10 @@ public static class ServerRolesWindow
                 status.Add(sanction.IsPermanent ? "banido" : $"expulso até {DateTimeOffset.FromUnixTimeMilliseconds(sanction.Until).ToLocalTime():dd/MM HH:mm}");
             body.Children.Add(Caption(string.Join(" · ", status), 2));
             if (person.KeyChanged)
+            {
                 var changed = Caption("A chave desta pessoa mudou desde a primeira vez (outro PC, reinstalou, ou alguém se passando por ela). Os cargos continuam com a chave antiga. Confira com a pessoa antes de aceitar a nova.", 4);
-                var changed = Caption("A chave desta pessoa mudou desde a primeira vez (outro PC ou reinstalou). Os cargos seguem a chave antiga até alguém dar de novo.", 4);
+                changed.SetResourceReference(TextBlock.ForegroundProperty, "Amber");
+                body.Children.Add(changed);
                 if (person.Online && server.CanActOn(person.Id, SpacePermission.ManageRoles))
                 {
                     var accept = new Button { Content = "Aceitar a chave nova", MinHeight = 30, Padding = new Thickness(12, 0, 12, 0), Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
@@ -414,8 +416,6 @@ public static class ServerRolesWindow
                     };
                     body.Children.Add(accept);
                 }
-                changed.SetResourceReference(TextBlock.ForegroundProperty, "Amber");
-                body.Children.Add(changed);
             }
             if (state.IsOwner(person.Id)) { panel.Children.Add(card); continue; }
 

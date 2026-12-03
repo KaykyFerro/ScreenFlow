@@ -312,9 +312,9 @@ public sealed class RoomService
             space.Channels = [];
             space.LastTextChannel = null;
             space.LastVoiceChannel = null;
-            space.Governance = new SpaceGovernanceData();
+            space.HistoryKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
             // (1.6.0) Cargos e dono eram do servidor antigo.
-            space.Governance = new SpaceGovernanceData { AutoClaim = space.KeySource == SpaceKeySource.Network };
+            space.Governance = new SpaceGovernanceData();
             space.Members = [];
         }
         space.Secret = secret;
@@ -456,13 +456,13 @@ public sealed class RoomService
     public string? CreateChannel(RoomChannelKind kind, string name) => _active.CreateChannel(kind, name);
 
     public string? DeleteChannel(RoomChannel channel) => _active.DeleteChannel(channel);
-    public bool Send(string text, PreparedImage? image = null, ChatFile? file = null, ChatReply? reply = null) => _active.Send(text, image, file, reply);
+
     public string? RenameChannel(RoomChannel channel, string newName) => _active.RenameChannel(channel, newName);
-    public bool SendVoice(RecordedVoiceNote note, ChatReply? reply = null) => _active.SendVoice(note, reply);
-    public bool Send(string text, PreparedImage? image = null, ChatFile? file = null) => _active.Send(text, image, file);
+
+    public bool Send(string text, PreparedImage? image = null, ChatFile? file = null, ChatReply? reply = null) => _active.Send(text, image, file, reply);
 
     /// <summary>(1.5.0) Manda uma mensagem de voz no canal de texto aberto do servidor aberto.</summary>
-    public bool SendVoice(RecordedVoiceNote note) => _active.SendVoice(note);
+    public bool SendVoice(RecordedVoiceNote note, ChatReply? reply = null) => _active.SendVoice(note, reply);
 
     /// <summary>(1.5.0) Pede o arquivo de uma mensagem de voz pelo servidor da mensagem (null: a sala da rede).</summary>
     internal bool FetchVoice(ChatVoice voice, Guid author, Guid? serverId) => (serverId is { } id ? FindServer(id) ?? Open : Open).FetchVoice(voice, author);
