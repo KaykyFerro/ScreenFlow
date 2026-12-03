@@ -284,27 +284,27 @@ public partial class WatchPage : UserControl, IShellPage
                 AlternateHosts: live?.Addresses.Select(a => a.ToString()).Where(a => a != host).ToList(),
                 ServerAccess: live?.ServerAccess,
                 MemberProof: live?.ServerAccess is null ? null : transcript => StreamAccess.CreateMemberProof(AppServices.Signer, selfId, transcript));
+            var session = new ViewerSession(options);
             var player = new PlayerView(session, request.Label, expectedMode);
             // (1.6.0) Janela única: o player mora dentro da janela do ScreenFlow; senão, numa janela própria.
             var singleWindow = Settings.SingleWindow;
             var window = singleWindow ? null : new PlayerWindow(player);
-            var player = new PlayerWindow(session, request.Label, expectedMode);
+            session.PinProvider = request.ViaServer
+                ? wrong => Dispatcher.InvokeAsync(() => AskServerPassword(player, wrong)).Task
                 : wrong => Dispatcher.InvokeAsync(() => PinDialog.Ask(Window.GetWindow(player) is { IsVisible: true } owner ? owner : Window.GetWindow(this), host, wrong)).Task;
             var watched = new Watched(player, window, request);
-                : wrong => Dispatcher.InvokeAsync(() => PinDialog.Ask(player.IsVisible ? player : Window.GetWindow(this), host, wrong)).Task;
-            var watched = new Watched(player, request);
             session.StateChanged += (state, message) => Dispatcher.BeginInvoke(() => OnStateChanged(watched, state, message));
             session.StatisticsUpdated += stats => Dispatcher.BeginInvoke(() =>
-            player.Closed += () => Dispatcher.BeginInvoke(() => OnPlayerClosed(watched));
+            {
                 if (_active == watched) Telemetry.Record(stats, session.HostName.Length > 0 ? session.HostName : host);
             });
-            if (window is null) _shell.AddPlayer(player);
-            else window.Show();
-            player.Closed += (_, _) => OnPlayerClosed(watched);
+            player.AudioFocusRequested += _ => SetActive(watched);
+            player.Closed += () => Dispatcher.BeginInvoke(() => OnPlayerClosed(watched));
 
             _watched.Add(watched);
             SetActive(watched);
-            player.Show();
+            if (window is null) _shell.AddPlayer(player);
+            else window.Show();
             if (_watched.Count > 1) ArrangeGrid();
             session.Start();
             UpdateNowCard();
@@ -347,16 +347,16 @@ public partial class WatchPage : UserControl, IShellPage
                 break;
             default:
                 ShowState(message, "Warning", canCancel: true);
-    private string? AskServerPassword(PlayerView player, bool wrong)
+                break;
         }
-        var password = PinDialog.Ask(Window.GetWindow(player) is { IsVisible: true } owner ? owner : Window.GetWindow(this), target?.Label ?? "ScreenFlow", wrong, server: true);
+        UpdateNowCard();
     }
 
     /// <summary>A senha do servidor (pedida quando faltou ou estava errada). Fica salva para as próximas vezes.</summary>
-    private string? AskServerPassword(PlayerWindow player, bool wrong)
+    private string? AskServerPassword(PlayerView player, bool wrong)
     {
         var target = AppServices.Server.Target;
-        var password = PinDialog.Ask(player.IsVisible ? player : Window.GetWindow(this), target?.Label ?? "ScreenFlow", wrong, server: true);
+        var password = PinDialog.Ask(Window.GetWindow(player) is { IsVisible: true } owner ? owner : Window.GetWindow(this), target?.Label ?? "ScreenFlow", wrong, server: true);
         if (password is not null && target is { ThisPc: false } && Settings.ServerRole == ServerRole.Join && Settings.ServerPassword != password)
         {
             Settings.ServerPassword = password;
@@ -403,8 +403,7 @@ public partial class WatchPage : UserControl, IShellPage
         UpdateNowCard();
         RefreshSessions();
     }
-        // (1.6.0) Na janela única a grade já é montada dentro do ScreenFlow (PlayerPane); só as janelas próprias precisam de lugar.
-        var players = _watched.Where(w => w.Window is not null).Select(w => w.Window!).ToList();
+
     /// <summary>
     /// Organiza as transmissões abertas em grade, lado a lado, na área útil do monitor onde estão (o do ScreenFlow, se
     /// as janelas ainda não tinham lugar). Cada uma recebe uma célula do mesmo tamanho.
@@ -412,7 +411,8 @@ public partial class WatchPage : UserControl, IShellPage
     private void ArrangeGrid()
     {
         ApplyGridDisplayLimit();
-        var players = _watched.Select(w => w.Player).ToList();
+        // (1.6.0) Na janela única a grade já é montada dentro do ScreenFlow (PlayerPane); só as janelas próprias precisam de lugar.
+        var players = _watched.Where(w => w.Window is not null).Select(w => w.Window!).ToList();
         if (players.Count == 0) return;
         var anchor = Window.GetWindow(this);
         var area = ScreenArea.WorkAreaOf(anchor);
@@ -446,7 +446,7 @@ public partial class WatchPage : UserControl, IShellPage
         StatePanel.Visibility = Visibility.Visible;
         StateText.Text = message;
         StateDot.SetResourceReference(Shape.FillProperty, brush);
-    private void OpenPlayer_Click(object sender, RoutedEventArgs e) => _active?.BringToFront(_shell);
+        CancelButton.Visibility = canCancel && _active is not null ? Visibility.Visible : Visibility.Collapsed;
         CancelButton.Content = _active?.Player.Session.State == ConnectionState.Connected ? "Sair" : "Cancelar";
     }
 
@@ -455,7 +455,7 @@ public partial class WatchPage : UserControl, IShellPage
         if (_active is { } active) await active.Player.ShutdownAsync();
     }
 
-    private void OpenPlayer_Click(object sender, RoutedEventArgs e) => _active?.Player.BringToFront();
+    private void OpenPlayer_Click(object sender, RoutedEventArgs e) => _active?.BringToFront(_shell);
 
     public async Task ShutdownAsync()
     {
@@ -524,16 +524,8 @@ public partial class WatchPage : UserControl, IShellPage
             NowStat2.Text = stats is null ? "—" : $"{stats.AudioKbps:0}k";
         }
         else
-    private sealed class Watched(PlayerView player, PlayerWindow? window, WatchRequest request)
-        public PlayerView Player { get; } = player;
-        /// <summary>A janela própria do player (null no modo janela única: ele está dentro do ScreenFlow).</summary>
-        public PlayerWindow? Window { get; } = window;
-
-        public void BringToFront(MainWindow shell)
         {
-            if (Window is not null) Window.BringToFront();
-            else shell.ShowPlayers();
-        }
+            NowStat1Label.Text = "FPS";
             NowStat1.Text = stats is null ? "—" : $"{stats.Fps:0}";
             NowStat2Label.Text = "Mbps";
             NowStat2.Text = stats is null ? "—" : $"{stats.BitrateMbps:0.#}";
@@ -542,10 +534,18 @@ public partial class WatchPage : UserControl, IShellPage
     }
 
     /// <summary>Uma transmissão aberta: a janela do player e o pedido que a abriu.</summary>
-    private sealed class Watched(PlayerWindow player, WatchRequest request)
+    private sealed class Watched(PlayerView player, PlayerWindow? window, WatchRequest request)
     {
-        public PlayerWindow Player { get; } = player;
+        public PlayerView Player { get; } = player;
+        /// <summary>A janela própria do player (null no modo janela única: ele está dentro do ScreenFlow).</summary>
+        public PlayerWindow? Window { get; } = window;
         public WatchRequest Request { get; } = request;
+
+        public void BringToFront(MainWindow shell)
+        {
+            if (Window is not null) Window.BringToFront();
+            else shell.ShowPlayers();
+        }
     }
 
     /// <summary>Cartão de uma transmissão encontrada na rede (ou no servidor).</summary>
