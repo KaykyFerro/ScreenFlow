@@ -36,6 +36,8 @@ public partial class ChatImageViewerWindow : Window
         if (selectedIndex < 0 || selectedIndex >= images.Count) throw new ArgumentOutOfRangeException(nameof(selectedIndex));
 
         InitializeComponent();
+        // (1.6.0) Modo janela única: o visualizador é parte do ScreenFlow, sem botão próprio na barra de tarefas.
+        if (AppServices.Settings.Current.SingleWindow) ShowInTaskbar = false;
         _images = images.ToArray();
         _index = selectedIndex;
         ImagePreview.RenderTransform = _imageTransform;
