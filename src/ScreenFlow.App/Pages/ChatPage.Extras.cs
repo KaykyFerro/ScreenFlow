@@ -15,8 +15,6 @@ namespace ScreenFlow.App.Pages;
 /// </summary>
 public partial class ChatPage
 {
-    private List<ChatRow> _mentionPeople = [];
-
     // ───────────────────────── Reações ─────────────────────────
 
     /// <summary>A mensagem da linha onde o elemento está.</summary>
@@ -253,7 +251,12 @@ public partial class ChatPage
         Composer.CaretIndex = at + inserted.Length;
     }
 
-    private void Composer_LostFocus(object sender, KeyboardFocusChangedEventArgs e) => MentionPopup.IsOpen = false;
+    private void Composer_LostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        // O clique na lista de menções leva o foco para ela: a lista fica aberta para o clique escolher o nome.
+        if (e.NewFocus is DependencyObject target && (MentionList == target || MentionList.IsAncestorOf(target))) return;
+        MentionPopup.IsOpen = false;
+    }
 
     private void MentionList_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {

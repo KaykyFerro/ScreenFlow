@@ -4,7 +4,6 @@ using ScreenFlow.Core.Security;
 
 namespace ScreenFlow.Core.Room;
 
-/// <summary>Uma pessoa com quem você tem (ou teve) conversa privada, como fica guardada neste PC.</summary>
 /// <summary>(1.7.0) Onde a pessoa está na sua lista de amigos.</summary>
 public enum FriendState
 {
@@ -20,6 +19,7 @@ public enum FriendState
     Blocked = 4,
 }
 
+/// <summary>Uma pessoa com quem você tem (ou teve) conversa privada, como fica guardada neste PC.</summary>
 public sealed class DirectContact
 {
     public Guid Id { get; set; }
