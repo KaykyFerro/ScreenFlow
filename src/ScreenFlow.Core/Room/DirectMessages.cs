@@ -78,7 +78,8 @@ public sealed class DirectIdentity : IDisposable
                 _pairs[(peerPublicKey, self, peer)] = pair;
                 return pair;
             }
-            catch (CryptographicException) { return null; }
+            // No Windows (CNG) um ponto fora da curva dá PlatformNotSupportedException.
+            catch (Exception exception) when (exception is CryptographicException or PlatformNotSupportedException) { return null; }
         }
     }
 

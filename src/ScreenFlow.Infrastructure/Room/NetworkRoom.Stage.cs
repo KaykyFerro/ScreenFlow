@@ -138,6 +138,8 @@ public sealed partial class NetworkRoom
         }
         if (now < _stageNextRepeat) return;
         _stageNextRepeat = now + StageBook.RepeatEvery;
+        // Horas assinadas fora da janela de tempo já seriam recusadas: pode esquecê-las (a memória não enche).
+        Stage.ForgetStampsBefore((now - StageMaxSkew - StageBook.RepeatEvery).ToUnixTimeMilliseconds());
         if (ControlSigner is not { } signer) return;
         if (_handUp)
         {

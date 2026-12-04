@@ -216,20 +216,24 @@ public sealed class PublicServerService : IDisposable
     private void OpenInvite(byte[] packet, DateTimeOffset now)
     {
         if (!RoomPacket.TryReadHeader(packet, out _, out var owner)) return;
+        // Pode haver mais de um pedido nosso para servidores do mesmo dono: tenta cada um (a resposta só abre no certo).
+        List<(string Key, Pending Pending)> candidates;
+        lock (_gate) candidates = [.. _pending.Where(p => p.Value.Ad.Owner == owner).Select(p => (p.Key, p.Value))];
         Pending? match = null;
         string? matchKey = null;
-        lock (_gate)
+        string code = "";
+        foreach (var (key, pending) in candidates)
         {
-            foreach (var (key, pending) in _pending)
+            try
             {
-                if (pending.Ad.Owner != owner) continue;
-                match = pending;
-                matchKey = key;
-                break;
+                if (!PublicServerPackets.TryOpenInvite(packet, now, pending.Ad, AppServices.Room.SelfId, pending.Key, pending.PublicKey, out _, out code)) continue;
             }
+            catch (ObjectDisposedException) { continue; } // o pedido venceu enquanto a resposta era conferida
+            match = pending;
+            matchKey = key;
+            break;
         }
         if (match is null || matchKey is null) return;
-        if (!PublicServerPackets.TryOpenInvite(packet, now, match.Ad, AppServices.Room.SelfId, match.Key, match.PublicKey, out _, out var code)) return;
         lock (_gate)
         {
             if (!_pending.Remove(matchKey)) return;

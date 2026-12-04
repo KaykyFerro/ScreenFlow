@@ -139,7 +139,11 @@ public class PublicServerTests
         Assert.True(book.Accept(first, "10.0.0.5", Now));
         Assert.False(book.Accept(first, "10.0.0.5", Now.AddSeconds(2)));            // igual: nada mudou
         Assert.False(book.Accept(ReadAd(a, "Velho", 9, Now.AddSeconds(-30)), "10.0.0.5", Now.AddSeconds(3)));
-        Assert.True(book.Accept(ReadAd(a, "Um", 5, Now.AddSeconds(5)), "10.0.0.5", Now.AddSeconds(5)));
+        var newer = ReadAd(a, "Um", 5, Now.AddSeconds(5));
+        Assert.True(book.Accept(newer, "10.0.0.5", Now.AddSeconds(5)));
+        // O mesmo anúncio reenviado por outra origem não muda para onde vão os pedidos de entrada.
+        Assert.False(book.Accept(newer, "10.0.0.66", Now.AddSeconds(5)));
+        Assert.Equal("10.0.0.5", book.Find(newer.Key, Now.AddSeconds(5))!.Value.Source);
         Assert.Equal(5, book.Current(Now.AddSeconds(6)).Single().Ad.Members);
         Assert.Empty(book.Current(Now.AddSeconds(60)));
 

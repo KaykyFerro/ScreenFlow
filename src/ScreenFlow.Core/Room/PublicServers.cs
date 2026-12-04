@@ -220,7 +220,7 @@ public static class PublicServerPackets
             using (var aes = new AesGcm(key, AeadTagBytes)) aes.Decrypt(nonce, cipher, aeadTag, plain, Associated(tag, self, mineKey, ownerKey));
             code = new UTF8Encoding(false, true).GetString(plain);
         }
-        catch (Exception exception) when (exception is CryptographicException or DecoderFallbackException or ArgumentException) { return false; }
+        catch (Exception exception) when (exception is CryptographicException or PlatformNotSupportedException or DecoderFallbackException or ArgumentException) { return false; }
         if (code.Length > MaxInviteChars || !SpaceInvite.TryParse(code, out var parsed)) return false;
         // Quem responde só vale se o convite for do servidor e do dono que o anúncio disse.
         if (!RoomKeys.Tag(parsed.Secret).AsSpan().SequenceEqual(ad.Tag)) return false;
@@ -260,7 +260,8 @@ public static class PublicServerPackets
             });
             return true;
         }
-        catch (CryptographicException) { return false; }
+        // No Windows (CNG) um ponto fora da curva dá PlatformNotSupportedException, não CryptographicException.
+        catch (Exception exception) when (exception is CryptographicException or PlatformNotSupportedException) { return false; }
     }
 }
 
@@ -287,7 +288,9 @@ public sealed class PublicServerBook
             Prune(now);
             if (_entries.TryGetValue(ad.Key, out var known))
             {
-                if (ad.Time < known.Ad.Time) return false; // repetição de um anúncio velho
+                // Repetição de um anúncio igual ou mais velho (por outra origem, inclusive) não muda nada: assim ninguém
+                // "puxa" para si os pedidos de entrada reenviando o anúncio do dono.
+                if (ad.Time <= known.Ad.Time) return false;
                 _entries[ad.Key] = new Entry(ad, source, now);
                 return known.Ad.Name != ad.Name || known.Ad.Members != ad.Members || known.Source != source;
             }

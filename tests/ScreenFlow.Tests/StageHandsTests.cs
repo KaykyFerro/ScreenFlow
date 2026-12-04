@@ -73,6 +73,27 @@ public sealed class StageHandsTests
     }
 
     [Fact]
+    public void OldStampsAreForgottenSoNewPeopleCanStillRaiseTheirHand()
+    {
+        var book = new StageBook();
+        var oldTime = Now.AddMinutes(-10).ToUnixTimeMilliseconds();
+        for (var i = 0; i < StageBook.MaxEntries; i++)
+        {
+            var member = Guid.NewGuid();
+            book.SetHand(member, "c1", true, oldTime, Now.AddMinutes(-10));
+            book.SetHand(member, "c1", false, oldTime + 1, Now.AddMinutes(-10));
+        }
+        Assert.False(book.SetHand(Ana, "c1", true, Now.ToUnixTimeMilliseconds(), Now)); // teto cheio
+
+        book.ForgetStampsBefore(Now.AddMinutes(-3).ToUnixTimeMilliseconds());
+        Assert.True(book.SetHand(Ana, "c1", true, Now.ToUnixTimeMilliseconds(), Now));
+        // A hora de quem continua com a mão levantada não é esquecida: a repetição velha segue recusada.
+        book.ForgetStampsBefore(Now.AddMinutes(5).ToUnixTimeMilliseconds());
+        Assert.False(book.SetHand(Ana, "c1", false, Now.ToUnixTimeMilliseconds(), Now));
+        Assert.True(book.HasHand(Ana, "c1", Now));
+    }
+
+    [Fact]
     public void PacketsSurviveTheWire()
     {
         var hand = new StageHandNotice("Palco", true, 1_700_000_000_123, Signature());

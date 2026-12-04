@@ -105,6 +105,25 @@ public sealed class StageBook
         }
     }
 
+    /// <summary>
+    /// Esquece as horas assinadas mais velhas que <paramref name="cutoffMs"/>. Um aviso tão velho já seria recusado pela
+    /// janela de hora de quem recebe, então a proteção contra repetição continua, e a memória não fica cheia para sempre
+    /// (com o teto de <see cref="MaxEntries"/> cheio, gente nova não conseguiria mais levantar a mão).
+    /// </summary>
+    public void ForgetStampsBefore(long cutoffMs)
+    {
+        lock (_gate)
+        {
+            Forget(_handStamps, _hands, cutoffMs);
+            Forget(_grantStamps, _grants, cutoffMs);
+        }
+
+        static void Forget(Dictionary<Guid, long> stamps, Dictionary<Guid, Entry> live, long cutoffMs)
+        {
+            foreach (var key in stamps.Where(s => s.Value < cutoffMs && !live.ContainsKey(s.Key)).Select(s => s.Key).ToList()) stamps.Remove(key);
+        }
+    }
+
     /// <summary>Esquece tudo (você saiu da voz ou mudou de canal).</summary>
     public void Clear()
     {

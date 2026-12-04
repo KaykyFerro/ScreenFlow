@@ -198,7 +198,7 @@ public sealed partial class NetworkRoom : IAsyncDisposable
                 var wrapped = _exchange.Wrap(key, next.Secret, next.Epoch, peer.Id);
                 packets.Add((peer.Id, RoomPacket.Rekey(SelfId, peer.Id, next.Epoch, _exchange.PublicKey, wrapped)));
             }
-            catch (Exception exception) when (exception is FormatException or System.Security.Cryptography.CryptographicException)
+            catch (Exception exception) when (exception is FormatException or PlatformNotSupportedException or System.Security.Cryptography.CryptographicException)
             {
                 Log.Debug($"Sala privada: chave de troca inválida de {peer.Presence.Name}: {exception.Message}");
             }
