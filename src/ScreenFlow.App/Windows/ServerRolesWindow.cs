@@ -229,7 +229,38 @@ public static class ServerRolesWindow
                 ? "Só o dono e quem tem um cargo com \"Gerenciar o servidor\" mudam a foto e o nome."
                 : "Depois que o servidor tiver dono, ele muda a foto e o nome para todo mundo.", 10));
         }
+        if (server.IsOwner) AddPublicToggle(panel, server, report);
         return panel;
+    }
+
+    /// <summary>(1.7.0) Só o dono: deixar o servidor público (aparece em "Descobrir servidores" para quem está na mesma rede).</summary>
+    private static void AddPublicToggle(StackPanel panel, RoomServer server, Action<string?> report)
+    {
+        panel.Children.Add(Label("Servidor público", 18));
+        var toggle = new CheckBox
+        {
+            Content = "Mostrar este servidor para quem está na mesma rede",
+            IsChecked = server.IsPublic,
+            Style = (Style)Application.Current.FindResource("Switch"),
+            Margin = new Thickness(0, 6, 0, 0),
+        };
+        toggle.Click += (_, _) =>
+        {
+            var on = toggle.IsChecked == true;
+            if (on && !ConfirmDialog.Ask(Window.GetWindow(toggle), "Deixar o servidor público?",
+                    "Quem estiver na mesma rede que você (Radmin, Tailscale ou rede local) vai ver o nome do servidor em \"Descobrir servidores\" e poderá pedir para entrar. " +
+                    "O ScreenFlow responde sozinho com o convite, enquanto estiver aberto; a chave do servidor nunca vai no anúncio. Quem entrar passa a ler e escrever no servidor, e você pode expulsar ou banir depois.",
+                    "Deixar público"))
+            {
+                toggle.IsChecked = false;
+                return;
+            }
+            var problem = server.SetPublic(on);
+            if (problem is not null) toggle.IsChecked = server.IsPublic;
+            report(problem);
+        };
+        panel.Children.Add(toggle);
+        panel.Children.Add(Caption("Desligado por padrão. Só você, o dono, escolhe. Quem já entrou continua no servidor se você desligar (use Pessoas para expulsar)."));
     }
 
     // ───────────────────────── Cargos ─────────────────────────

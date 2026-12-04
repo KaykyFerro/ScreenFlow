@@ -101,9 +101,26 @@ public sealed class RoomHub : IDisposable
         }
     }
 
+    /// <summary>
+    /// (1.7.0) Chegou um pacote da descoberta de servidores públicos (anúncio, pedido ou resposta). Vem da thread da porta da
+    /// sala, com uma cópia só sua: quem escuta confere tudo e limita o abuso antes de fazer qualquer coisa.
+    /// </summary>
+    public event Action<byte[], IPEndPoint>? PublicPacket;
+
+    /// <summary>(1.7.0) Manda um pacote aberto para todas as redes que a sala da rede usa (broadcast e quem já foi visto).</summary>
+    public void BroadcastOpen(byte[] packet) => _default?.BroadcastOpen(packet);
+
+    /// <summary>(1.7.0) Manda um pacote direto para um endereço (a resposta de um pedido).</summary>
+    public void SendTo(byte[] packet, IPEndPoint target) => Send(packet, target);
+
     /// <summary>Para qual sala vai: lacrado, para a sala com a mesma etiqueta; o resto, para a sala da rede.</summary>
     internal void Dispatch(ReadOnlySpan<byte> data, IPEndPoint from)
     {
+        if (data.Length >= RoomPacket.HeaderSize && data[0] == 0x53 && data[1] == 0x52 && data[3] is >= (byte)RoomPacketType.PublicServerAd and <= (byte)RoomPacketType.PublicServerInvite)
+        {
+            PublicPacket?.Invoke(data.ToArray(), from);
+            return;
+        }
         if (data.Length >= RoomPacket.HeaderSize && data[0] == 0x53 && data[1] == 0x52 && data[3] == (byte)RoomPacketType.Sealed
             && RoomSeal.TryReadPrefix(data, out var tag, out _))
         {

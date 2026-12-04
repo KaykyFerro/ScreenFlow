@@ -275,6 +275,7 @@ public partial class ChatPage : UserControl, IShellPage
         {
             menu.Items.Add(MenuItemFor("Configurações da rede", "", () => _shell.OpenSettings(SettingsTab.Network)));
             menu.Items.Add(MenuItemFor("Adicionar um servidor…", "", () => AddServer()));
+            menu.Items.Add(MenuItemFor("Descobrir servidores na rede…", "", () => DiscoverServersWindow.Show(Window.GetWindow(this))));
             menu.IsOpen = true;
             return;
         }
@@ -308,7 +309,14 @@ public partial class ChatPage : UserControl, IShellPage
         return -1;
     }
 
-    private void AddServer_Click(object sender, RoutedEventArgs e) => AddServer();
+    private void AddServer_Click(object sender, RoutedEventArgs e)
+    {
+        // (1.7.0) O botão "+" oferece adicionar um servidor ou descobrir os públicos da rede.
+        var menu = new ContextMenu { PlacementTarget = sender as UIElement, Placement = System.Windows.Controls.Primitives.PlacementMode.Right };
+        menu.Items.Add(MenuItemFor("Adicionar um servidor…", "", () => AddServer()));
+        menu.Items.Add(MenuItemFor("Descobrir servidores na rede…", "", () => DiscoverServersWindow.Show(Window.GetWindow(this))));
+        menu.IsOpen = true;
+    }
 
     private void AddServer(ServerDialogs.AddMode mode = ServerDialogs.AddMode.Network)
     {

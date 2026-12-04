@@ -67,6 +67,9 @@ public sealed class RoomService
     /// <summary>A sala da rede e os servidores por rede, na ordem da lista.</summary>
     public IReadOnlyList<RoomServer> AllServers => [Open, .. _spaces];
 
+    /// <summary>(1.7.0) A porta da sala dividida entre a sala da rede e os servidores (null com a sala parada).</summary>
+    internal RoomHub? Hub => _hub;
+
     /// <summary>A lista de servidores à esquerda do chat (a sala da rede primeiro).</summary>
     public ObservableCollection<ServerRailRow> Servers { get; } = [];
 

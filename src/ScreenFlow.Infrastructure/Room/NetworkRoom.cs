@@ -741,6 +741,16 @@ public sealed partial class NetworkRoom : IAsyncDisposable
             local.Status == UserStatus.Invisible ? null : local.CustomStatus);
     }
 
+    /// <summary>(1.7.0) Manda um pacote aberto para as mesmas redes e PCs que a presença (usado pelo anúncio de servidor público).</summary>
+    internal void BroadcastOpen(byte[] packet)
+    {
+        List<IPEndPoint> targets;
+        lock (_openGate) targets = PresenceTargets().ToList();
+        foreach (var target in targets) SendRaw(packet, target);
+    }
+
+    private readonly object _openGate = new();
+
     private byte[] PresencePacket(bool wantsReply) => RoomPacket.Presence(SelfId, LocalPresence(wantsReply));
 
     private IEnumerable<IPEndPoint> PresenceTargets()

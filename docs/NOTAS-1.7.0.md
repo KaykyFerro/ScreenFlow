@@ -34,8 +34,22 @@ Novo layout no estilo da prévia "ScreenFlow Layout Social": janela única com s
 - Controle remoto: uma tecla segurada podia ficar presa no PC do host ao passar o foco para o chat da chamada.
 - Clicar num nome da lista de menções (@) não escolhia o nome.
 
+## Status personalizado, emojis, avisos por canal e servidores públicos
+- **Status personalizado**: clique no seu cartão (canto do menu) › "Definir um status personalizado…". Texto de até 40 letras, com emoji, que aparece ao lado do seu nome na lista de pessoas e no cartão de perfil. Vai no pacote de presença (campo novo, versões antigas ignoram) e some com o status Invisível. O texto é limpo (sem quebras de linha, caracteres de controle nem marcas invisíveis).
+- **Emojis do servidor**: aba **Emojis** em "Cargos e servidor". O dono, ou quem tem o novo poder **Gerenciar emojis**, manda imagens (viram PNG de até 96 KB, 96×96) com um nome (`:nome:`, letras minúsculas, números e `_`). São até 50 por servidor. Cada emoji é um registro assinado, como os cargos e a foto do servidor (tipo novo `Emoji`): todo PC confere a assinatura e a permissão, e o resultado é igual em todos. No chat, escreva `:nome:` ou use o botão de emojis ao lado do GIF; o texto vira a imagem. Nas reações, o menu de reagir mostra os emojis do servidor depois dos comuns. Quem ainda está numa versão antiga vê o `:nome:` e não vê as reações novas.
+- **Avisos por canal**: botão direito no canal › "Avisos deste canal": todas as mensagens, só menções (@seu nome ou @todos) ou silenciado (sem bolinha, som nem aviso; a conversa continua chegando). É uma escolha só deste PC, guardada nas configurações.
+- **Servidores públicos na rede**: botão "+" da barra de servidores › "Descobrir servidores na rede…". O **dono** liga "Servidor público" em "Cargos e servidor" (desligado por padrão, com confirmação). O PC do dono anuncia o servidor (nome, quantas pessoas, assinado com a chave dele) a cada 5 segundos no Radmin, no Tailscale (para os PCs que ele já viu) e na rede local. Quem quer entrar pede ao dono; o ScreenFlow dele responde sozinho com o convite cifrado só para quem pediu. Funciona só com o ScreenFlow do dono aberto. A chave do servidor nunca vai no anúncio.
+
+### Protocolo novo (para a revisão de segurança)
+Três pacotes abertos na porta da sala (UDP 47802), tipos 21 a 23, tratados pela `RoomHub` antes de qualquer sala (`PublicServers.cs`):
+- **Anúncio (21)**: assinado (ECDSA P-256) com a chave do dono, que vai no próprio anúncio; a assinatura cobre o id do dono, a etiqueta do servidor, o nome, o número de pessoas e a hora. Quem recebe confere o formato, o tamanho, o nome limpo e a hora (até 2 minutos de diferença, contra repetição antiga) antes de guardar.
+- **Pedido (22)**: a etiqueta do servidor e uma chave ECDH descartável de quem pede. Sem assinatura (qualquer um pode pedir).
+- **Resposta (23)**: o convite (`SF3-…`) cifrado com AES-GCM; a chave nasce de uma chave descartável nova do dono com a de quem pediu (ECDH + HKDF), e a resposta toda é assinada pelo dono. Quem pediu só abre se a assinatura bate com a chave do anúncio, se é para o id e para a chave descartável dele, se a hora é recente, e se o convite é do servidor (mesma etiqueta) e do dono que o anúncio disse.
+- **Limites de abuso**: no máximo 8 anúncios por origem e 300 no total a cada 10 s; 64 servidores na lista, 4 por origem, esquecidos em 20 s sem anúncio; o dono atende no máximo 2 pedidos por minuto por origem e 20 no total, e não responde a quem foi expulso ou banido; no máximo 4 pedidos nossos esperando.
+- Quem estiver na mesma rede e entrar em um servidor público passa a ter a chave dele: o dono pode expulsar ou banir (cargos), mas não "tirar" a chave. Por isso a opção vem desligada e pede confirmação.
+
 ## Ainda não existe (da prévia)
-Status personalizado, emojis do servidor, notificações por canal, pedido para falar no Palco, efeitos e fundo da câmera, descobrir servidores da rede e cancelamento de ruído. Na prévia, "Adicionar amigo" era por nome; no app é pela lista de quem está nas suas salas.
+Pedido para falar no Palco, efeitos e fundo da câmera e cancelamento de ruído (outra frente da 1.7.0). Na prévia, "Adicionar amigo" era por nome; no app é pela lista de quem está nas suas salas.
 
 ## Não testado em PCs reais
-Grade e Palco entre dois PCs, pedidos de amizade entre dois PCs, status Invisível, atividade com um jogo em tela cheia, atalhos globais com outros programas abertos e o visual no Windows fora das capturas do CI.
+Servidor público entre dois PCs (anúncio, pedido e entrada), emojis de servidor entre dois PCs (envio e download da imagem, reações) e avisos por canal com mensagens de verdade. Grade e Palco entre dois PCs, pedidos de amizade entre dois PCs, status Invisível, atividade com um jogo em tela cheia, atalhos globais com outros programas abertos e o visual no Windows fora das capturas do CI.

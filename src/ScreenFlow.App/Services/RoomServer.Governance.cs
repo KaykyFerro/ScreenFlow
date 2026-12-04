@@ -59,6 +59,24 @@ public sealed partial class RoomServer
     /// <summary>A foto do servidor (null enquanto ninguém pôs ou enquanto ela não chegou).</summary>
     public ImageSource? Icon => Rules.Profile?.Icon is { } icon ? _owner.PhotoFor(icon.Id) : null;
 
+    // ───────────────────────── Servidor público (1.7.0) ─────────────────────────
+
+    /// <summary>O servidor aparece em "Descobrir servidores" para quem está na mesma rede (só o dono liga).</summary>
+    public bool IsPublic => Space is { PublicListing: true } && IsOwner;
+
+    /// <summary>Liga ou desliga o servidor público. Só o dono. Devolve o motivo quando não deu.</summary>
+    public string? SetPublic(bool value)
+    {
+        if (Space is not { } space) return "A sala da rede não vira servidor público.";
+        if (!IsOwner) return "Só o dono do servidor escolhe se ele é público.";
+        if (value && space.Secret is null) return "A chave deste servidor não abriu neste PC.";
+        if (space.PublicListing == value) return null;
+        space.PublicListing = value;
+        _owner.SaveSpacesSoon();
+        GovernanceChanged?.Invoke();
+        return null;
+    }
+
     // ───────────────────────── Emojis do servidor (1.7.0) ─────────────────────────
 
     private readonly Dictionary<string, DateTimeOffset> _emojiAsked = [];
