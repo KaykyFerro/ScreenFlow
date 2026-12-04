@@ -186,9 +186,9 @@ public static class Packetizer
             var end = Math.Min(count, start + fecGroupSize);
             for (var i = start; i < end; i++) result.Add(data[i]);
 
-            var members = GroupMembers(g, count, fecGroupSize, spread);
-            if (members.Count < 2) continue; // grupo de 1 pacote: retransmissão é mais barata
-            var parity = BuildParity(data, members);
+            GroupRange(g, count, fecGroupSize, spread, out var first, out var step, out var last);
+            if (first + step >= last) continue; // grupo de 1 pacote: retransmissão é mais barata
+            var parity = BuildParity(data, first, step, last);
             result.Add(new MediaChunk
             {
                 Header = new MediaHeader
@@ -210,6 +210,26 @@ public static class Packetizer
     /// Índices dos pacotes de dados do grupo <paramref name="group"/>. Seguidos: g·N até g·N + N - 1. Espalhados: g, g + G,
     /// g + 2G... com G grupos, então pacotes vizinhos estão sempre em grupos diferentes.
     /// </summary>
+    /// <summary>
+    /// Os mesmos membros de <see cref="GroupMembers"/> como uma progressão (início, passo, fim exclusivo), para percorrer
+    /// o grupo sem alocar uma lista por pacote recebido.
+    /// </summary>
+    public static void GroupRange(int group, int count, int fecGroupSize, bool spread, out int start, out int step, out int end)
+    {
+        if (spread)
+        {
+            start = group;
+            step = Math.Max(1, FecGroups(count, fecGroupSize));
+            end = count;
+        }
+        else
+        {
+            start = group * fecGroupSize;
+            step = 1;
+            end = Math.Min(count, (group + 1) * fecGroupSize);
+        }
+    }
+
     public static List<int> GroupMembers(int group, int count, int fecGroupSize, bool spread)
     {
         var members = new List<int>(fecGroupSize);
@@ -234,6 +254,22 @@ public static class Packetizer
         var parity = new byte[2 + max];
         ushort lengths = 0;
         foreach (var i in members)
+        {
+            var span = chunks[i].Payload.Span;
+            lengths ^= (ushort)span.Length;
+            Xor(parity.AsSpan(2), span);
+        }
+        BinaryPrimitives.WriteUInt16BigEndian(parity, lengths);
+        return parity;
+    }
+
+    internal static byte[] BuildParity(IReadOnlyList<MediaChunk> chunks, int start, int step, int end)
+    {
+        var max = 0;
+        for (var i = start; i < end; i += step) max = Math.Max(max, chunks[i].Payload.Length);
+        var parity = new byte[2 + max];
+        ushort lengths = 0;
+        for (var i = start; i < end; i += step)
         {
             var span = chunks[i].Payload.Span;
             lengths ^= (ushort)span.Length;

@@ -1,0 +1,7 @@
+{
+  "configProperties": {
+    "System.GC.Concurrent": true,
+    "System.GC.RetainVM": true,
+    "System.GC.LOHThreshold": 1048576
+  }
+}

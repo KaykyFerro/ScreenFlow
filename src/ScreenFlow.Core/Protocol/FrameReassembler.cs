@@ -284,18 +284,18 @@ public sealed class FrameReassembler
             {
                 var parity = _parity[g];
                 if (parity is null) continue;
-                var members = Packetizer.GroupMembers(g, _data.Length, _groupSize, _spread);
+                Packetizer.GroupRange(g, _data.Length, _groupSize, _spread, out var start, out var step, out var end);
                 var missing = -1;
                 var missingCount = 0;
-                foreach (var i in members)
-                    if (_data[i] is null) { missing = i; missingCount++; }
+                for (var i = start; i < end; i += step)
+                    if (_data[i] is null) { missing = i; if (++missingCount > 1) break; }
                 // Só recupera o que já devia ter chegado: a paridade espalhada chega antes de parte do grupo, e
                 // "recuperar" um pacote que ainda está a caminho só gastaria CPU (e enganaria a estatística).
                 if (missingCount != 1 || missing > _due) continue;
 
                 var buffer = parity.AsSpan(2).ToArray();
                 var length = BinaryPrimitives.ReadUInt16BigEndian(parity);
-                foreach (var i in members)
+                for (var i = start; i < end; i += step)
                 {
                     if (i == missing) continue;
                     Packetizer.Xor(buffer, _data[i]);
