@@ -121,7 +121,13 @@ public partial class MainWindow : Window
             NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
         }
 
-        SourceInitialized += (_, _) => ThemeManager.ApplyFrame(this);
+        SourceInitialized += (_, _) =>
+        {
+            ThemeManager.ApplyFrame(this);
+            TaskbarIcon.ApplyToWindow(this);
+        };
+        // (1.7.3) Monitor com outra escala: os ícones da barra de tarefas no tamanho novo.
+        DpiChanged += (_, _) => TaskbarIcon.ApplyToWindow(this);
         SizeChanged += (_, _) =>
         {
             // Janela estreita: o menu vira só ícones para sobrar espaço para a página (o botão de menu continua mandando).
@@ -137,6 +143,7 @@ public partial class MainWindow : Window
             AppServices.PublicServers.Stop();
             _tray?.Dispose();
             _tray = null;
+            TaskbarIcon.Release(this);
         };
         Navigate(HomePage);
         WatchVoiceForCall();
@@ -261,6 +268,10 @@ public partial class MainWindow : Window
             var icon = Controls.BrandLogo.AppIconBitmap(256);
             foreach (Window window in Application.Current.Windows)
                 if (window.Icon is not null || window == this) window.Icon = icon;
+            // (1.7.3) O Window.Icon sozinho não trocava o botão da barra de tarefas: a janela recebe os ícones no tamanho
+            // do Windows, e o atalho fixado na barra (que mostra o ícone dele, não o da janela) passa para a cor do tema.
+            TaskbarIcon.ApplyToWindow(this);
+            TaskbarIcon.UpdatePinnedShortcut();
             _tray?.RefreshTheme();
         }
         catch (Exception exception) { Log.Warn($"Não foi possível redesenhar o ícone na cor do tema: {exception.Message}"); }
