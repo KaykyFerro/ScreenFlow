@@ -55,8 +55,15 @@ public sealed record StageHandNotice(string Channel, bool Raised, long Time, byt
 /// </summary>
 public sealed record StageGrantNotice(Guid Speaker, string Channel, bool Allowed, long Time, byte[] Signature) : ChatControlMessage;
 
+/// <summary>
+/// (1.7.2) Medir o ping da voz: quem pergunta manda <see cref="Reply"/> = false com uma marca de tempo dele; quem recebe
+/// devolve a mesma marca com <see cref="Reply"/> = true. Versões antigas ignoram (o ping delas fica sem número).
+/// </summary>
+public sealed record PingNotice(bool Reply, long Stamp) : ChatControlMessage;
+
 public static partial class RoomPacket
 {
+    private const byte ControlPing = 8;
     private const byte ControlStageHand = 6;
     private const byte ControlStageGrant = 7;
     private const byte ControlReaction = 5;
@@ -125,6 +132,11 @@ public static partial class RoomPacket
                 BinaryPrimitives.WriteInt64BigEndian(buffer.AsSpan(offset), grant.Time); offset += 8;
                 grant.Signature.CopyTo(buffer, offset); offset += SpaceSigner.SignatureBytes;
                 offset += WriteShortString(buffer.AsSpan(offset), grant.Channel, MaxChannelBytes);
+                break;
+            case PingNotice ping:
+                buffer[offset++] = ControlPing;
+                buffer[offset++] = (byte)(ping.Reply ? 1 : 0);
+                BinaryPrimitives.WriteInt64BigEndian(buffer.AsSpan(offset), ping.Stamp); offset += 8;
                 break;
             default:
                 throw new ArgumentException("Aviso do chat inválido.", nameof(message));
@@ -209,6 +221,12 @@ public static partial class RoomPacket
                 var offset = fixedPart;
                 if (speaker == Guid.Empty || !TryReadShortString(rest, ref offset, out var channel) || channel.Length == 0 || offset != rest.Length) return false;
                 message = new StageGrantNotice(speaker, channel, rest[16] == 1, BinaryPrimitives.ReadInt64BigEndian(rest[17..]), rest.Slice(25, SpaceSigner.SignatureBytes).ToArray());
+                return true;
+            }
+            case ControlPing:
+            {
+                if (rest.Length != 9 || rest[0] > 1) return false;
+                message = new PingNotice(rest[0] == 1, BinaryPrimitives.ReadInt64BigEndian(rest[1..]));
                 return true;
             }
             default:

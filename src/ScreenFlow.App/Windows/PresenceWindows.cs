@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
@@ -40,6 +41,8 @@ internal static class PresenceUi
         card.SetResourceReference(Border.BackgroundProperty, "SurfaceRaised");
         card.SetResourceReference(Border.BorderBrushProperty, "BorderStrong");
         card.Effect = new DropShadowEffect { BlurRadius = 32, ShadowDepth = 8, Direction = 270, Opacity = 0.45, Color = Colors.Black };
+        // (1.7.2) O popup herda a fonte do botão que o abre: num botão de ícone, o texto saía em quadradinhos.
+        card.SetResourceReference(TextElement.FontFamilyProperty, "FontUi");
         return new Popup { PlacementTarget = anchor, Placement = placement, StaysOpen = false, AllowsTransparency = true, PopupAnimation = PopupAnimation.Fade, Child = card };
     }
 

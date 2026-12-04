@@ -331,6 +331,15 @@ public sealed class AppSettings
     /// dentro da chamada, no quadro de quem transmite, como na prévia do layout novo.
     /// </summary>
     public bool PlayerInOwnWindow { get; set; }
+
+    /// <summary>
+    /// (1.7.2) A chave grátis do KLIPY (GIFs e figurinhas da web) que a pessoa colou. Só fica neste PC e nunca vai para os
+    /// outros: cada um usa a sua. Null: o painel de GIFs pede a chave.
+    /// </summary>
+    public string? KlipyApiKey { get; set; }
+
+    /// <summary>(1.7.2) Um id aleatório deste app para o KLIPY (pedido pela API; não diz nada sobre a pessoa).</summary>
+    public string? KlipyCustomerId { get; set; }
     /// <summary>
     /// (1.6.0) A rede preferida para a sua transmissão e para a call: "auto" (Radmin, depois Tailscale, depois a rede
     /// local), "radmin", "tailscale" ou "local". Se a escolhida não estiver ligada, volta para o automático.

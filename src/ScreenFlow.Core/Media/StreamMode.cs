@@ -28,6 +28,12 @@ public static class StreamModes
     public const string FeatureMediaSeek = "media-seek";
 
     /// <summary>
+    /// (1.7.2) Quem transmite assistindo a própria tela, do mesmo PC: o viewer manda "self-view:" + a chave que só o host
+    /// deste processo conhece (<c>HostSession.SelfViewToken</c>). Hosts antigos ignoram.
+    /// </summary>
+    public const string SelfViewPrefix = "self-view:";
+
+    /// <summary>
     /// O viewer segue o host (1.5.0): uma despedida com volta prevista (troca de modo, ou o host encerrou e pode começar
     /// outra) não encerra o player, ele espera e entra sozinho. O servidor só manda essa despedida para quem anunciou isto;
     /// as versões antigas continuam recebendo a conexão fechada sem despedida, que já as faz reconectar sozinhas.

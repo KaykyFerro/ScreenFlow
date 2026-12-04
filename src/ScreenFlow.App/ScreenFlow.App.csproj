@@ -16,6 +16,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets\screenflow.ico" />
+    <Resource Include="Assets\emoji.txt" />
     <Resource Include="Assets\aurora.jpg" />
     <!-- Fonte Inter (SIL Open Font License), só com os caracteres latinos usados pelo app. -->
     <Resource Include="Assets\Fonts\*.otf" />

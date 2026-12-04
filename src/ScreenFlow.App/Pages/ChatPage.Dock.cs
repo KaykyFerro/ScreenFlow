@@ -40,7 +40,9 @@ public partial class ChatPage
             var channel = room.VoiceChannel ?? room.SuggestedVoiceChannel;
             var server = room.VoiceServer ?? room.Active;
             DockVoiceTitle.Text = room.IsJoining && !room.InVoice ? "Conectando…" : "Voz conectada";
-            DockVoiceText.Text = $"{channel} · {server.DisplayName}";
+            // O nome do canal da voz já traz o servidor ("Geral · teste"): só o da sala da rede ganha o nome dela.
+            DockVoiceText.Text = room.VoiceChannel is null || room.VoiceServer is { IsSpace: false } ? $"{channel} · {server.DisplayName}" : channel;
+            UpdateSignal(room.VoiceServer);
             DockVoiceText.ToolTip = DockVoiceText.Text;
             var transmit = _shell.TransmitPage;
             var live = transmit.IsRunning;
@@ -64,6 +66,27 @@ public partial class ChatPage
         DockMicButton.ToolTip = micOff ? "Ligar o microfone" : "Desligar o microfone";
         DockDeafenButton.SetResourceReference(ForegroundProperty, room.Deafened ? "Danger" : "TextMuted");
         DockDeafenButton.ToolTip = room.Deafened ? "Ligar o som" : "Desligar o som de todo mundo";
+    }
+
+    /// <summary>
+    /// (1.7.2) O ping até quem está na sua voz (a média) nas barras: até 80 ms, três barras verdes; até 160 ms, duas
+    /// amarelas; acima, uma vermelha. Sozinho na voz (ou só com versões antigas, que não respondem), as barras ficam cinza.
+    /// </summary>
+    private void UpdateSignal(RoomServer? server)
+    {
+        var ping = server?.VoicePing;
+        var (bars, brush, label) = SignalLevel.Of(ping);
+        DockPing.Text = ping is { } ms ? $"{Math.Round(ms):0} ms" : "—";
+        DockPing.SetResourceReference(TextBlock.ForegroundProperty, brush);
+        Rectangle[] all = [DockBar1, DockBar2, DockBar3];
+        for (var i = 0; i < all.Length; i++)
+        {
+            all[i].SetResourceReference(Shape.FillProperty, i < bars ? brush : "Border");
+            all[i].Opacity = i < bars ? 1 : 0.9;
+        }
+        DockSignal.ToolTip = ping is { } value
+            ? $"Ping da voz: {Math.Round(value):0} ms ({label}). É o tempo de ida e volta até quem está no canal com você (a média)."
+            : "Ping da voz: ninguém respondeu ainda (sozinho no canal, ou os outros estão numa versão antiga).";
     }
 
     private static void SetDockState(Button button, bool on)
@@ -108,3 +131,4 @@ public partial class ChatPage
 
     private void DockProfile_MouseLeftButtonUp(object sender, MouseButtonEventArgs e) => _shell.ShowStatusMenu(DockProfile);
 }
+

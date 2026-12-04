@@ -263,6 +263,19 @@ public static class Screenshots
         });
         await Shot("46-painel-de-figurinhas.png", () => Task.Delay(300), () => stickerPanel!);
         window.ChatPage.ShowStickerDemo(false);
+        // (1.7.2) O painel de emojis (padrão Unicode) e o de GIFs do KLIPY pedindo a chave grátis.
+        FrameworkElement? webPanel = null;
+        await Shot("48-emojis.png", async () =>
+        {
+            webPanel = window.ChatPage.ShowWebPickerDemo(true);
+            await Task.Delay(600);
+        }, () => webPanel!);
+        await Shot("49-gifs-do-klipy.png", async () =>
+        {
+            webPanel = window.ChatPage.ShowWebPickerDemo(false);
+            await Task.Delay(600);
+        }, () => webPanel!);
+        window.ChatPage.ShowWebPickerDemo(null);
         StickerEditorWindow? stickerEditor = null;
         await Shot("47-criador-de-figurinhas.png", async () =>
         {

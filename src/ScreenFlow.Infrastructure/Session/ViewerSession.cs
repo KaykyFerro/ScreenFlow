@@ -20,7 +20,10 @@ public enum ConnectionState { Idle, Connecting, WaitingApproval, Connected, Reco
 /// <param name="ViaServer">Está assistindo pelo servidor: <paramref name="Pin"/> é a senha do servidor.</param>
 public sealed record ViewerOptions(string Host, int ControlPort, string DeviceName, string? Pin, float Volume, VideoCodec[] Decoders, int MaxWidth, int MaxHeight, int MaxFps,
     bool AudioOutput = true, string? StreamId = null, bool ViaServer = false,
-    IReadOnlyList<string>? AlternateHosts = null, string? ServerAccess = null, Func<byte[], Core.Room.StreamMemberProof?>? MemberProof = null);
+    IReadOnlyList<string>? AlternateHosts = null, string? ServerAccess = null, Func<byte[], Core.Room.StreamMemberProof?>? MemberProof = null,
+    string? SelfViewToken = null);
+
+// (1.7.2) SelfViewToken: quem transmite vendo a própria tela (HostSession.SelfViewToken do mesmo processo).
 
 // (1.6.0) AlternateHosts: os outros IPs em que o host atende; o viewer tenta os que alcança e fica com o primeiro que
 // conectar (Core.Network.ConnectionCandidates). ServerAccess: o acesso do servidor (StreamAccess.ServerAccess), para as
@@ -380,7 +383,8 @@ public sealed class ViewerSession : IAsyncDisposable
 
         using var exchange = new KeyExchange();
         await ControlFraming.WriteAsync(stream, new HelloMessage(AppInfo.ProtocolVersion, AppInfo.DisplayVersion, _options.DeviceName,
-            _options.Decoders, _options.MaxWidth, _options.MaxHeight, _options.MaxFps, udpPort, exchange.PublicKey, [.. StreamModes.ViewerFeatures], _options.StreamId), token);
+            _options.Decoders, _options.MaxWidth, _options.MaxHeight, _options.MaxFps, udpPort, exchange.PublicKey,
+            _options.SelfViewToken is { } self ? [.. StreamModes.ViewerFeatures, StreamModes.SelfViewPrefix + self] : [.. StreamModes.ViewerFeatures], _options.StreamId), token);
 
         if (await ControlFraming.ReadAsync(stream, token) is var first && first is RejectedMessage early)
             throw new ConnectionRejectedException(early.Code, early.Message);

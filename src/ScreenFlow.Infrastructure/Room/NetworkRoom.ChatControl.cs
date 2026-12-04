@@ -234,6 +234,9 @@ public sealed partial class NetworkRoom
             case StageHandNotice hand:
                 OnStageHand(sender, peer, hand, now);
                 break;
+            case PingNotice ping:
+                OnPing(peer, ping);
+                break;
             case StageGrantNotice grant:
                 OnStageGrant(sender, peer, grant, now);
                 break;
@@ -261,5 +264,48 @@ public sealed partial class NetworkRoom
         }
         if (Typing.Expire(now)) TypingChanged?.Invoke();
         StageTick(now);
+        PingTick(now);
+    }
+
+    // ───────────────────────── Ping da voz (1.7.2) ─────────────────────────
+
+    private static readonly TimeSpan PingInterval = TimeSpan.FromSeconds(2);
+    /// <summary>Sem resposta por este tempo, o ping da pessoa some (a conexão com ela caiu ou ela é de uma versão antiga).</summary>
+    private static readonly TimeSpan PingStale = TimeSpan.FromSeconds(8);
+    private readonly ConcurrentDictionary<Guid, (double Ms, DateTimeOffset At)> _pings = new();
+    private DateTimeOffset _nextPing;
+
+    /// <summary>
+    /// O tempo de ida e volta até a pessoa (ms, suavizado), medido enquanto você está numa voz; null sem medida recente.
+    /// Pelo servidor ScreenFlow, inclui o caminho pelo servidor (como o ping do Discord).
+    /// </summary>
+    public double? PingTo(Guid peer)
+        => _pings.TryGetValue(peer, out var ping) && DateTimeOffset.UtcNow - ping.At < PingStale ? ping.Ms : null;
+
+    /// <summary>Na voz: pergunta o ping a quem está numa voz desta sala, a cada 2 s.</summary>
+    private void PingTick(DateTimeOffset now)
+    {
+        if (now < _nextPing) return;
+        _nextPing = now + PingInterval;
+        if (VoiceChannel is null) return;
+        var targets = _peers.All().Where(p => p.Presence.InAnyVoice).ToList();
+        if (targets.Count == 0) return;
+        SendToMany(RoomPacket.ChatControl(SelfId, new PingNotice(false, System.Diagnostics.Stopwatch.GetTimestamp())), targets);
+    }
+
+    private void OnPing(RoomPeer peer, PingNotice ping)
+    {
+        if (!ping.Reply)
+        {
+            // Devolve a mesma marca, só para quem perguntou (o limite de avisos por pessoa já segura quem abusar).
+            SendTo(RoomPacket.ChatControl(SelfId, new PingNotice(true, ping.Stamp)), peer);
+            return;
+        }
+        var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(ping.Stamp);
+        // Só vale uma marca que este PC mandou há pouco (uma resposta velha, repetida ou inventada fica de fora).
+        if (elapsed < TimeSpan.Zero || elapsed > PingStale) return;
+        var ms = elapsed.TotalMilliseconds;
+        _pings.AddOrUpdate(peer.Id, (ms, DateTimeOffset.UtcNow),
+            (_, old) => (DateTimeOffset.UtcNow - old.At < PingStale ? old.Ms * 0.6 + ms * 0.4 : ms, DateTimeOffset.UtcNow));
     }
 }

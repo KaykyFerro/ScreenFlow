@@ -208,7 +208,8 @@ public sealed class TrayIcon : IDisposable
         var visual = new DrawingVisual();
         using (var context = visual.RenderOpen())
         {
-            context.DrawImage(LogoFrame(size), new Rect(0, 0, size, size));
+            // (1.7.2) O logo na cor do tema em uso (antes era o .ico fixo).
+            context.DrawDrawing(Controls.BrandLogo.AppIcon(Controls.BrandLogo.CurrentAccent(), size));
             if (badge != TrayBadge.None)
             {
                 var color = badge switch
@@ -240,13 +241,6 @@ public sealed class TrayIcon : IDisposable
         return pixels;
     }
 
-    private static BitmapSource LogoFrame(int size)
-    {
-        var decoder = BitmapDecoder.Create(new Uri("pack://application:,,,/Assets/screenflow.ico"), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-        var frames = decoder.Frames.OrderBy(f => f.PixelWidth).ToList();
-        return frames.FirstOrDefault(f => f.PixelWidth >= size) ?? frames[^1];
-    }
-
     private static nint CreateIconFromBgra(byte[] pixels, int size)
     {
         var header = new BitmapInfoHeader
@@ -274,6 +268,17 @@ public sealed class TrayIcon : IDisposable
     }
 
     private static string Truncate(string text, int max) => text.Length > max ? text[..(max - 1)] + "…" : text;
+
+    /// <summary>(1.7.2) O tema mudou: desenha o ícone de novo na cor nova.</summary>
+    public void RefreshTheme()
+    {
+        if (_disposed) return;
+        foreach (var icon in _icons.Values) DestroyIcon(icon);
+        _icons.Clear();
+        if (_balloonIcon != 0) DestroyIcon(_balloonIcon);
+        _balloonIcon = 0;
+        if (_added) Update();
+    }
 
     public void Dispose()
     {

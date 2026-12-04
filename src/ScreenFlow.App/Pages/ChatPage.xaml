@@ -114,13 +114,9 @@
                                     Background="{DynamicResource Text}" Opacity="0"/>
                             <Grid Width="46" Height="46" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <!-- (1.7.1) Como na prévia: o logo do ScreenFlow é o botão Início (amigos e mensagens diretas) -->
-                                <Border x:Name="Icon" CornerRadius="23" Background="{DynamicResource AccentGradient}" BorderThickness="0">
-                                    <Viewbox Width="26" Height="26">
-                                        <Canvas Width="32" Height="32">
-                                            <Path Data="M12,9.5 L12,22.5 L23,16 Z" Fill="{DynamicResource OnAccent}"/>
-                                            <Path Data="M6,16 C8,12 9,20 11,16" Stroke="{DynamicResource OnAccent}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                        </Canvas>
-                                    </Viewbox>
+                                <!-- (1.7.2) O símbolo do ScreenFlow (na cor do tema) no lugar da seta -->
+                                <Border x:Name="Icon" CornerRadius="23" Background="{DynamicResource SurfaceRaised}" BorderThickness="0">
+                                    <controls:BrandLogo Width="29" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
                                 <Border x:Name="Badge" Style="{StaticResource CountBadge}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-4,-7,0" Height="21"
                                         CornerRadius="10.5" BorderThickness="2.5" BorderBrush="{DynamicResource SurfaceSunken}">
@@ -139,6 +135,7 @@
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Icon" Property="CornerRadius" Value="15"/>
+                                <Setter TargetName="Icon" Property="Background" Value="{DynamicResource AccentSoft}"/>
                                 <Setter TargetName="Marker" Property="Height" Value="36"/>
                                 <Setter TargetName="Marker" Property="Opacity" Value="1"/>
                             </Trigger>
@@ -744,11 +741,15 @@
                             <DockPanel>
                                 <Button x:Name="DockLeaveButton" DockPanel.Dock="Right" Style="{StaticResource DockIconButton}" Content="&#xE778;" ToolTip="Sair da voz"
                                         Click="DockLeave_Click" AutomationProperties.Name="Sair da voz"/>
-                                <Canvas x:Name="DockSignal" Width="16" Height="12" Margin="2,0,8,0" VerticalAlignment="Center">
-                                    <Rectangle Canvas.Left="0" Canvas.Top="8" Width="4" Height="4" RadiusX="1" RadiusY="1" Fill="{DynamicResource Accent}"/>
-                                    <Rectangle Canvas.Left="6" Canvas.Top="4" Width="4" Height="8" RadiusX="1" RadiusY="1" Fill="{DynamicResource Accent}"/>
-                                    <Rectangle Canvas.Left="12" Canvas.Top="0" Width="4" Height="12" RadiusX="1" RadiusY="1" Fill="{DynamicResource Accent}"/>
-                                </Canvas>
+                                <!-- (1.7.2) O sinal da voz: as barras sobem e descem com o ping e mudam de cor (verde, amarelo, vermelho) -->
+                                <StackPanel x:Name="DockSignal" Width="34" Margin="0,0,6,0" VerticalAlignment="Center" Background="Transparent" ToolTip="Medindo o ping…">
+                                    <Canvas Width="16" Height="12" HorizontalAlignment="Center">
+                                        <Rectangle x:Name="DockBar1" Canvas.Left="0" Canvas.Top="8" Width="4" Height="4" RadiusX="1" RadiusY="1" Fill="{DynamicResource TextSubtle}"/>
+                                        <Rectangle x:Name="DockBar2" Canvas.Left="6" Canvas.Top="4" Width="4" Height="8" RadiusX="1" RadiusY="1" Fill="{DynamicResource TextSubtle}"/>
+                                        <Rectangle x:Name="DockBar3" Canvas.Left="12" Canvas.Top="0" Width="4" Height="12" RadiusX="1" RadiusY="1" Fill="{DynamicResource TextSubtle}"/>
+                                    </Canvas>
+                                    <TextBlock x:Name="DockPing" Text="—" FontSize="9.5" FontWeight="SemiBold" Margin="0,2,0,0" HorizontalAlignment="Center" Foreground="{DynamicResource TextSubtle}"/>
+                                </StackPanel>
                                 <StackPanel VerticalAlignment="Center" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="DockVoice_MouseLeftButtonUp" ToolTip="Abrir a chamada">
                                     <TextBlock x:Name="DockVoiceTitle" Text="Voz conectada" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource AccentText}"/>
                                     <TextBlock x:Name="DockVoiceText" FontSize="11" Foreground="{DynamicResource TextSubtle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
@@ -1369,7 +1370,7 @@
                                     <!-- (1.7.0) GIF: escolhe um GIF (ou WebP animado) deste PC e manda como imagem animada -->
                                     <Button x:Name="GifButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="34" Height="34" MinHeight="34"
                                             Margin="2,0,0,0" VerticalAlignment="Bottom"
-                                            ToolTip="Mandar um GIF deste PC" Click="Gif_Click">
+                                            ToolTip="GIFs da web (KLIPY)" Click="Gif_Click">
                                         <TextBlock Text="GIF" FontFamily="{DynamicResource FontUi}" FontSize="12" FontWeight="Bold"/>
                                     </Button>
                                     <!-- (1.7.0) Emojis do servidor: escolhe um e coloca o :nome: na mensagem (só aparece em servidor com emojis) -->
@@ -1381,7 +1382,7 @@
                                     <!-- (1.5.0) As figurinhas: as recentes, as favoritas, os pacotes, criar e importar -->
                                     <Button x:Name="StickerButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE76E;" Width="34" Height="34" MinHeight="34"
                                             Margin="2,0,0,0" VerticalAlignment="Bottom"
-                                            ToolTip="Figurinhas" Click="StickerButton_Click"/>
+                                            ToolTip="Emojis, GIFs e figurinhas" Click="StickerButton_Click"/>
                                     <TextBox x:Name="Composer" Tag="Conversar em #geral" MinHeight="34" MaxHeight="132" Padding="8,7" BorderThickness="0" Background="Transparent" AcceptsReturn="True"
                                              TextWrapping="Wrap" VerticalContentAlignment="Top" MaxLength="500" VerticalScrollBarVisibility="Auto"
                                              PreviewKeyDown="Composer_PreviewKeyDown" TextChanged="Composer_TextChanged" LostKeyboardFocus="Composer_LostFocus"/>

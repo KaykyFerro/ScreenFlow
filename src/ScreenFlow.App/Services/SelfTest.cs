@@ -106,6 +106,7 @@ public static partial class SelfTest
         }
 
         var followOk = await FollowHostTestAsync(Line);
+        var selfViewOk = await SelfViewTestAsync(Line);
         var roomOk = await RoomTestAsync(Line);
         var serverOk = await ServerTestAsync(Line);
         var spacesOk = await SpacesTestAsync(Line);
@@ -116,7 +117,7 @@ public static partial class SelfTest
         var soundOk = await PcSoundTestAsync(Line);
         var cropOk = CaptureCropTest(Line);
         var mouseOk = SendInputMouseTest(Line);
-        var all = ok && followOk && roomOk && serverOk && spacesOk && voiceNoteOk && stickerOk && governanceOk && chatOk && soundOk && cropOk && mouseOk;
+        var all = ok && followOk && selfViewOk && roomOk && serverOk && spacesOk && voiceNoteOk && stickerOk && governanceOk && chatOk && soundOk && cropOk && mouseOk;
         Line(all ? "PASSOU: tudo certo." : "FALHOU: veja as linhas acima.");
         return (all, report.ToString());
     }
@@ -196,6 +197,65 @@ public static partial class SelfTest
         finally
         {
             if (viewer is not null) await viewer.DisposeAsync();
+            if (host is not null) await host.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// (1.7.2) Ver a própria transmissão: com PIN e aprovação ligados, quem tem a chave do host (do mesmo PC) entra direto e
+    /// não conta como alguém assistindo; com uma chave errada, o PIN continua sendo pedido.
+    /// </summary>
+    private static async Task<bool> SelfViewTestAsync(Action<string> line)
+    {
+        HostSession? host = null;
+        ViewerSession? self = null;
+        ViewerSession? stranger = null;
+        try
+        {
+            host = new HostSession(PartyOptions(128) with { Pin = "4821", ApproveEachViewer = true })
+            {
+                ApprovalHandler = (_, _) => Task.FromResult(false),
+            };
+            await Task.Run(host.Start);
+            async Task<(ConnectionState State, string Message)> ConnectAsync(ViewerSession viewer)
+            {
+                var done = new TaskCompletionSource<(ConnectionState, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
+                viewer.StateChanged += (state, message) =>
+                {
+                    if (state is ConnectionState.Connected or ConnectionState.Error or ConnectionState.Closed) done.TrySetResult((state, message));
+                };
+                viewer.Start();
+                return await done.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            }
+
+            self = new ViewerSession(new ViewerOptions("127.0.0.1", ControlPort, "Autoteste (eu)", null, 0.8f, [], 1280, 720, 60, AudioOutput: false,
+                SelfViewToken: host.SelfViewToken));
+            var (state, message) = await ConnectAsync(self);
+            await Task.Delay(300);
+            var selfOk = state == ConnectionState.Connected && host.WatchingCount == 0 && host.Viewers.Count == 0;
+            line(selfOk
+                ? "PASSOU: quem transmite vê a própria tela sem PIN nem aprovação, e não conta como alguém assistindo."
+                : $"FALHOU: ver a própria tela ({state} · {message}; assistindo {host.WatchingCount}, lista {host.Viewers.Count}).");
+
+            stranger = new ViewerSession(new ViewerOptions("127.0.0.1", ControlPort, "Autoteste (outro)", null, 0.8f, [], 1280, 720, 60, AudioOutput: false,
+                SelfViewToken: "00112233445566778899AABBCCDDEEFF"));
+            var (otherState, otherMessage) = await ConnectAsync(stranger);
+            var strangerOk = otherState != ConnectionState.Connected;
+            line(strangerOk
+                ? $"PASSOU: com a chave errada o PIN continua valendo ({otherMessage})."
+                : "FALHOU: uma chave errada entrou sem PIN.");
+            return selfOk && strangerOk;
+        }
+        catch (Exception exception)
+        {
+            Log.Error("Autoteste de ver a própria tela falhou", exception);
+            line($"FALHOU (ver a própria tela) com erro: {exception.GetType().Name}: {exception.Message}");
+            return false;
+        }
+        finally
+        {
+            if (stranger is not null) await stranger.DisposeAsync();
+            if (self is not null) await self.DisposeAsync();
             if (host is not null) await host.DisposeAsync();
         }
     }

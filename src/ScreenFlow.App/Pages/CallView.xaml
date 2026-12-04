@@ -119,7 +119,6 @@
                     <Button x:Name="EffectsButton" Style="{StaticResource DockButton}" Content="✨" FontFamily="Segoe UI Emoji, Segoe UI Symbol" FontSize="17"
                             ToolTip="Efeitos e fundo da câmera" Click="Effects_Click" AutomationProperties.Name="Efeitos e fundo da câmera"/>
                     <Button x:Name="RemoteButton" Style="{StaticResource DockButton}" Content="&#xE7FC;" ToolTip="Pedir o controle remoto" Click="Remote_Click" AutomationProperties.Name="Controle remoto"/>
-                    <Button x:Name="MixerButton" Style="{StaticResource DockButton}" Content="&#xE9E9;" ToolTip="Mixer: volume da voz, das transmissões e dos sons do app" Click="Mixer_Click" AutomationProperties.Name="Mixer"/>
                     <Button x:Name="LeaveButton" Style="{StaticResource DockButton}" Width="64" Content="&#xE778;" ToolTip="Sair da chamada" Click="Leave_Click" AutomationProperties.Name="Sair da chamada"
                             Background="{DynamicResource Danger}" BorderBrush="{DynamicResource Danger}" Foreground="#FFFFFF"/>
                 </StackPanel>

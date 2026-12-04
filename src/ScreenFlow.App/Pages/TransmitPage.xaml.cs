@@ -123,6 +123,15 @@ public partial class TransmitPage : UserControl, IShellPage
 
     public bool IsRunning => _session is not null;
 
+    /// <summary>
+    /// (1.7.2) A chave para ver a própria tela (vale para todas as transmissões deste app aberto: trocar de modo não
+    /// derruba quem está vendo). Só fica na memória.
+    /// </summary>
+    public string SelfViewToken { get; } = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+
+    /// <summary>A porta em que a transmissão atende (para ver a própria tela).</summary>
+    public int ControlPort => _session?.Options.ControlPort ?? Settings.ControlPort;
+
     /// <summary>Pessoas assistindo agora: as diretas e as que assistem pelo servidor.</summary>
     public int Viewers => _viewerRows.Sum(r => r.People);
 
@@ -964,7 +973,7 @@ public partial class TransmitPage : UserControl, IShellPage
                 ServerAccess: scope?.StreamAccessFor(scope.SelfId),
                 MemberGate: scope is null ? null : scope.CheckViewer);
 
-            var session = new HostSession(options) { ApprovalHandler = RequestApprovalAsync };
+            var session = new HostSession(options) { ApprovalHandler = RequestApprovalAsync, SelfViewToken = SelfViewToken };
             session.StatusChanged += message => Dispatcher.BeginInvoke(() => StateText.Text = message);
             session.ViewersChanged += () => Dispatcher.BeginInvoke(RefreshViewers);
             session.StatisticsUpdated += stats => Dispatcher.BeginInvoke(() => ShowStatistics(stats));
@@ -1059,6 +1068,8 @@ public partial class TransmitPage : UserControl, IShellPage
         }
         AppServices.StopRemoteControl();
         foreach (var pending in _approvals.ToList()) pending.Completion.TrySetResult(false);
+        // (1.7.2) Encerrou de vez: a sua tela sai da chamada (na troca de modo ela segue sozinha, como para quem assiste).
+        if (kind != StopKind.Switching) _ = _shell.WatchPage.CloseSelfViewAsync();
         if (session is not null)
         {
             if (kind != StopKind.Final)

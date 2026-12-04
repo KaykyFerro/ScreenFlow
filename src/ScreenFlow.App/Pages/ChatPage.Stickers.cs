@@ -78,17 +78,6 @@ public partial class ChatPage
 
     // ───────────────────────── Abrir e fechar o painel ─────────────────────────
 
-    private void StickerButton_Click(object sender, RoutedEventArgs e)
-    {
-        // O clique no próprio botão com o painel aberto fecha o painel (e não abre de novo em seguida).
-        if (_stickerClosedOnButton && Environment.TickCount64 - _stickerPopupClosedAt < 1000)
-        {
-            _stickerClosedOnButton = false;
-            return;
-        }
-        OpenStickerPanel();
-    }
-
     /// <summary>(1.7.1) "Pacotes de figurinhas" no Início: o mesmo painel (criar, importar e organizar), ao lado da coluna.</summary>
     internal void OpenStickerPacks(UIElement anchor)
     {
