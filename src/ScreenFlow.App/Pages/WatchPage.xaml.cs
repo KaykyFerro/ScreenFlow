@@ -309,7 +309,10 @@ public partial class WatchPage : UserControl, IShellPage
             var live = request.ViaServer || request.IsSelf ? null : AppServices.Room.FindLiveStream(host);
             var selfId = AppServices.Room.SelfId;
             var options = new ViewerOptions(host, request.Port, Settings.DeviceName, request.ServerPassword, (float)Settings.Volume, decoders,
-                Math.Max(1280, hardware.MonitorWidth), Math.Max(720, hardware.MonitorHeight), Math.Max(60, hardware.MonitorRefreshHz),
+                // (1.7.2) Vendo a própria tela: pede o máximo, para não baixar a qualidade de quem assiste (o host usa o
+                // menor pedido de todos, e o monitor transmitido pode ser maior que o principal deste PC).
+                request.IsSelf ? 7680 : Math.Max(1280, hardware.MonitorWidth), request.IsSelf ? 4320 : Math.Max(720, hardware.MonitorHeight),
+                request.IsSelf ? 480 : Math.Max(60, hardware.MonitorRefreshHz),
                 StreamId: request.StreamId, ViaServer: request.ViaServer,
                 AlternateHosts: live?.Addresses.Select(a => a.ToString()).Where(a => a != host).ToList(),
                 ServerAccess: live?.ServerAccess,

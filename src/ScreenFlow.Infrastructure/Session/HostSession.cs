@@ -854,13 +854,18 @@ public sealed partial class HostSession : IAsyncDisposable
     {
         lock (_configGate)
         {
-            var audience = _viewers.Values.Where(v => IsWatching(v) || v == joining).ToList();
-            if (audience.Count == 0 || !HasVideo) return true;
+            var everyone = _viewers.Values.Where(v => IsWatching(v) || v == joining).ToList();
+            if (everyone.Count == 0 || !HasVideo) return true;
+            // (1.7.2) Quem transmite vendo a própria tela não escolhe codec nem limita a qualidade dos outros: só conta
+            // quando está sozinho. Se ele não decodifica o codec dos outros, só ele fica de fora.
+            var others = everyone.Where(v => !v.IsSelf).ToList();
+            var audience = others.Count > 0 ? others : everyone;
             IEnumerable<VideoCodec> common = [VideoCodec.Av1, VideoCodec.Hevc, VideoCodec.H264];
             foreach (var v in audience) common = common.Intersect(v.Hello.Decoders);
             var hostCodecs = _options.Encoders.Select(e => e.Codec).Distinct().ToList();
             var codec = CodecNegotiation.Choose(hostCodecs, common, _options.PreferredCodec);
             if (codec is null) return false;
+            if (joining is { IsSelf: true } self && !self.Hello.Decoders.Contains(codec.Value)) return false;
 
             var encoder = _options.Encoders.FirstOrDefault(e => e.FfmpegName == _options.PreferredEncoder && e.Codec == codec)
                 ?? _options.Encoders.Where(e => e.Codec == codec).OrderByDescending(e => e.Hardware).First();
