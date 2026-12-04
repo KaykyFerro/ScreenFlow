@@ -349,7 +349,28 @@ public static class Screenshots
             window.OpenCall();
             return Task.Delay(700);
         });
+        await Shot("53-chamada-com-chat.png", () =>
+        {
+            window.ShowCallChatForCapture();
+            return Task.Delay(700);
+        });
         window.HidePlayers();
+
+        // (1.7.0) Presença: o menu de status e o cartão de perfil de alguém da sala.
+        System.Windows.Controls.Primitives.Popup? presencePopup = null;
+        await Shot("54-menu-de-status.png", () =>
+        {
+            presencePopup = window.ShowStatusMenuForCapture();
+            return Task.Delay(500);
+        }, () => (FrameworkElement)presencePopup!.Child);
+        if (presencePopup is not null) presencePopup.IsOpen = false;
+        await Shot("55-cartao-de-perfil.png", () =>
+        {
+            var person = AppServices.Room.People.FirstOrDefault(p => p.Id != AppServices.Room.SelfId);
+            presencePopup = person is null ? null : window.ShowProfileCardForCapture(person);
+            return Task.Delay(500);
+        }, () => (FrameworkElement)presencePopup!.Child);
+        if (presencePopup is not null) presencePopup.IsOpen = false;
 
         // (1.6.0) O aviso "AO VIVO" com a foto de quem assiste (só o desenho; a janela de verdade é excluída da captura do Windows).
         await Shot("41-ao-vivo-fotos.png", () =>

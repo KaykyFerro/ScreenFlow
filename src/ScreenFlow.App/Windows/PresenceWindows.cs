@@ -54,7 +54,7 @@ internal static class PresenceUi
 /// <summary>(1.7.0) O menu do perfil, no canto do menu: escolher o status e abrir as configurações de presença.</summary>
 internal static class StatusMenu
 {
-    public static void Show(FrameworkElement anchor, Window owner, Action editProfile)
+    public static Popup Show(FrameworkElement anchor, Window owner, Action editProfile)
     {
         var presence = AppServices.Presence;
         var panel = new StackPanel { Margin = new Thickness(12, 12, 12, 10) };
@@ -118,6 +118,7 @@ internal static class StatusMenu
 
         popup = PresenceUi.Popup(anchor, PlacementMode.Top, panel, 320);
         popup.IsOpen = true;
+        return popup;
     }
 
     private static Button MenuButton(string text, Action click)
@@ -157,7 +158,7 @@ public sealed record ProfileCardData(
 /// <summary>(1.7.0) O cartão de perfil que abre ao clicar numa pessoa: foto, status, atividade, voz e ações.</summary>
 public static class ProfileCard
 {
-    public static void Show(FrameworkElement anchor, ProfileCardData data, PlacementMode placement = PlacementMode.Left)
+    public static Popup Show(FrameworkElement anchor, ProfileCardData data, PlacementMode placement = PlacementMode.Left)
     {
         Popup? popup = null;
         var panel = new StackPanel { Margin = new Thickness(18, 18, 18, 16) };
@@ -208,6 +209,7 @@ public static class ProfileCard
 
         popup = PresenceUi.Popup(anchor, placement, panel, 340);
         popup.IsOpen = true;
+        return popup;
     }
 
     private static UIElement Fact(string label, string value)

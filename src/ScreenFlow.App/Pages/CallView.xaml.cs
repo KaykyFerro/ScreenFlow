@@ -378,6 +378,12 @@ public partial class CallView : UserControl
 
     // ───────────────────────── Chat ao lado da chamada ─────────────────────────
 
+    /// <summary>Para as capturas: deixa o chat aberto ao lado da chamada.</summary>
+    internal void ShowChatForCapture()
+    {
+        if (ChatDrawer.Visibility != Visibility.Visible) ChatToggle_Click(this, new RoutedEventArgs());
+    }
+
     private void ChatToggle_Click(object sender, RoutedEventArgs e)
     {
         var show = ChatDrawer.Visibility != Visibility.Visible;

@@ -938,6 +938,17 @@ public partial class MainWindow : Window
     private void MachineCard_MouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
         => StatusMenu.Show(MachineCard, this, () => OpenSettings(SettingsTab.General));
 
+    /// <summary>Para as capturas: abre o menu de status do canto do menu e devolve o que ficou aberto.</summary>
+    internal System.Windows.Controls.Primitives.Popup ShowStatusMenuForCapture()
+        => StatusMenu.Show(MachineCard, this, () => { });
+
+    /// <summary>Para as capturas: abre o cartão de perfil de alguém da sala e devolve o que ficou aberto.</summary>
+    internal System.Windows.Controls.Primitives.Popup? ShowProfileCardForCapture(RoomPersonRow person)
+        => ProfileCard.Show(MachineCard, ProfileCardData.From(person, () => { }, () => { }), System.Windows.Controls.Primitives.PlacementMode.Right);
+
+    /// <summary>Para as capturas: abre o chat ao lado da chamada.</summary>
+    internal void ShowCallChatForCapture() => Call.ShowChatForCapture();
+
     /// <summary>(1.7.0) Clicar em alguém da voz abre o cartão de perfil (o botão direito segue sendo o volume).</summary>
     private void VoiceMember_MouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
