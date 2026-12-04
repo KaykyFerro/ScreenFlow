@@ -46,6 +46,8 @@ public sealed class RemoteControlHost(IInputInjector injector, IVirtualPadFactor
     private readonly IRemoteControlAuthority _authority = authority ?? new HostOnlyAuthority();
     private Guid? _holder;
     private (ushort X, ushort Y)? _hostCursor;
+    private (ushort X, ushort Y)? _lastParked;
+    private long _holdStartedMs;
     private long _pointerVersion;
     private long _now;
     private int _heldButtons;
@@ -67,6 +69,19 @@ public sealed class RemoteControlHost(IInputInjector injector, IVirtualPadFactor
     /// dela pode ter travado, e o botão preso no PC de quem transmite bloquearia o clique de todo mundo.
     /// </summary>
     public const int StaleHoldMs = 10_000;
+
+    /// <summary>
+    /// (1.7.6) Mesmo mexendo o mouse, ninguém fica com o ponteiro real de quem transmite por mais que isto: se o "soltar" de um clique se
+    /// perdesse (a conexão engasgou, o app de quem assiste travou), o ponteiro de quem transmite ficaria preso na seta da outra pessoa
+    /// enquanto ela mexesse o mouse. Passado o tempo, o botão é solto e o ponteiro volta.
+    /// </summary>
+    public const int MaxHoldMs = 30_000;
+
+    /// <summary>
+    /// (1.7.6) Quanto o ponteiro real pode ter andado, de 0 a 65535, desde que a seta o levou até lá, e ainda ser devolvido ao lugar
+    /// de antes. Mais que isto quer dizer que quem transmite mexeu o próprio mouse no meio do clique: ele fica onde está.
+    /// </summary>
+    public const int ParkedToleranceUnits = 160;
 
     /// <summary>
     /// (Segurança) Botões que só valem com o "sim" de quem transmite: o botão Xbox (Guide, 0x0400) abre a Xbox Game Bar e o
@@ -281,6 +296,36 @@ public sealed class RemoteControlHost(IInputInjector injector, IVirtualPadFactor
         }
     }
 
+    /// <summary>
+    /// (1.7.6) Chamado de tempos em tempos (a cada segundo) por quem usa o host: confere se alguém ficou com o ponteiro real de
+    /// quem transmite sem motivo (botão que nunca foi solto, ver <see cref="StaleHoldMs"/> e <see cref="MaxHoldMs"/>) e o devolve.
+    /// Antes isso só era conferido quando outra pessoa clicava: sozinha, a pessoa com o "soltar" perdido arrastava o ponteiro real
+    /// de quem transmite junto com o dela até a transmissão acabar.
+    /// </summary>
+    public void Tick(long nowMs)
+    {
+        var changed = false;
+        lock (_gate)
+        {
+            if (_holder is not { } holder) return;
+            _now = nowMs;
+            if (!_entries.TryGetValue(holder, out var held))
+            {
+                EndHold();
+                changed = true;
+            }
+            else if (nowMs - _holdStartedMs >= MaxHoldMs)
+            {
+                Log.Warn($"Controle remoto: {held.Name} segurava um botão há {MaxHoldMs / 1000} s; o botão foi solto.");
+                held.Gate.ReleaseButtons();
+                EndHold();
+                changed = true;
+            }
+            else if (TakeStaleHold(holder)) changed = true;
+            if (changed) Interlocked.Increment(ref _pointerVersion);
+        }
+    }
+
     private void Release(Entry entry)
     {
         foreach (var e in entry.Gate.ReleaseAll()) Execute(entry, e);
@@ -294,8 +339,27 @@ public sealed class RemoteControlHost(IInputInjector injector, IVirtualPadFactor
             if ((_heldButtons & (1 << b)) != 0) Inject(RemoteInputEvent.MouseButtonEvent(b, false));
         _heldButtons = 0;
         _holder = null;
-        if (_hostCursor is { } back) Inject(RemoteInputEvent.Move(back.X, back.Y) with { VirtualDesk = true });
+        if (_hostCursor is { } back && ShouldGiveCursorBack()) Inject(RemoteInputEvent.Move(back.X, back.Y) with { VirtualDesk = true });
         _hostCursor = null;
+        _lastParked = null;
+    }
+
+    /// <summary>
+    /// (1.7.6) O ponteiro real só volta ao lugar de antes se ainda estiver onde a seta o deixou. Se quem transmite mexeu o próprio mouse
+    /// enquanto o clique durava, devolver o ponteiro seria puxá-lo de volta contra a mão dele (era o "meu mouse entrou dentro do dela").
+    /// </summary>
+    private bool ShouldGiveCursorBack()
+    {
+        if (_lastParked is not { } parked) return true;
+        (ushort X, ushort Y)? now;
+        try { now = injector.CursorPosition(); }
+        catch (Exception exception)
+        {
+            Log.Warn($"Controle remoto: {exception.Message}");
+            return true;
+        }
+        if (now is not { } at) return true;
+        return Math.Abs(at.X - parked.X) <= ParkedToleranceUnits && Math.Abs(at.Y - parked.Y) <= ParkedToleranceUnits;
     }
 
     private void Inject(RemoteInputEvent e)
@@ -346,6 +410,7 @@ public sealed class RemoteControlHost(IInputInjector injector, IVirtualPadFactor
     private void MoveRealCursorTo(Entry entry)
     {
         if (_hostCursor is null && injector.CursorPosition() is { } at) _hostCursor = at;
+        _lastParked = (entry.PointerX, entry.PointerY);
         Inject(RemoteInputEvent.Move(entry.PointerX, entry.PointerY) with { VirtualDesk = true });
     }
 
@@ -384,7 +449,11 @@ public sealed class RemoteControlHost(IInputInjector injector, IVirtualPadFactor
                         Interlocked.Increment(ref _pointerVersion);
                     }
                     // Só quem está segurando um botão (arrastando) leva o ponteiro real junto; os outros só mexem a própria seta.
-                    if (_holder == entry.Id) Inject(RemoteInputEvent.Move(entry.PointerX, entry.PointerY) with { VirtualDesk = true });
+                    if (_holder == entry.Id)
+                    {
+                        _lastParked = (entry.PointerX, entry.PointerY);
+                        Inject(RemoteInputEvent.Move(entry.PointerX, entry.PointerY) with { VirtualDesk = true });
+                    }
                     break;
                 case RemoteInputKind.MouseButton:
                     if (e.Down)
@@ -392,7 +461,11 @@ public sealed class RemoteControlHost(IInputInjector injector, IVirtualPadFactor
                         // Sem seta ainda, sem área transmitida (janela minimizada) ou com outra pessoa segurando um botão: o clique não vale.
                         if (!entry.HasPointer || (area is not null && (area() is not { } now || now.Allowed.IsEmpty))) break;
                         if (_holder is { } other && other != entry.Id && !TakeStaleHold(other)) break;
-                        if (_holder is null) MoveRealCursorTo(entry);
+                        if (_holder is null)
+                        {
+                            MoveRealCursorTo(entry);
+                            _holdStartedMs = _now;
+                        }
                         _holder = entry.Id;
                         Inject(e);
                         _heldButtons |= 1 << e.Button;
