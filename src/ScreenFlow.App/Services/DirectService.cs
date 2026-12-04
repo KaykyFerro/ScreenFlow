@@ -544,6 +544,9 @@ public sealed class DirectService : IDirectTransport
     private static void UpdatePresence(DirectConversationRow row, DirectContact contact)
     {
         var where = contact.IdentityKey is { } key ? Route(row.Id, key) : null;
+        // (1.7.0) Quem está Invisível não aparece na lista de pessoas do servidor (RoomServer.People): aqui também aparece
+        // como offline. A mensagem continua indo na hora (a rota é a mesma), só não mostra que a pessoa está conectada.
+        if (where is not null && where.People.All(p => p.Id != row.Id)) where = null;
         row.IsOnline = where is not null;
         row.StatusText = where is null
             ? contact.IdentityKey is null ? "Esperando a pessoa aparecer com o ScreenFlow 1.5.0" : "Offline · a mensagem vai quando ela aparecer"
