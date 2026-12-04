@@ -842,7 +842,8 @@ public partial class PlayerView : UserControl
         foreach (var popup in new[] { RemoteQualityPopup, RemoteAppsPopup })
             if (popup.IsOpen && popup.Child is FrameworkElement child && ScreenRectOf(child) is { } open) passThrough.Add(open);
         var config = Session.Config;
-        return new CaptureGeometry(handle, area, config?.Width ?? 0, config?.Height ?? 0, [.. passThrough]);
+        // (1.7.0) O teclado só vai para o host com o foco no player: na chamada, o chat e os outros quadros ficam na mesma janela.
+        return new CaptureGeometry(handle, area, config?.Width ?? 0, config?.Height ?? 0, [.. passThrough], KeysToHost: IsKeyboardFocusWithin);
     }
 
     private static ScreenRect? ScreenRectOf(FrameworkElement element)
@@ -942,6 +943,8 @@ public partial class PlayerView : UserControl
         // O teclado só vai para o host com o player na frente.
         HostWindow?.Activate();
         Focus();
+        // (1.7.0) Com o foco no player, o teclado já vai para o host (sem esperar a próxima conferência da posição).
+        UpdateControlGeometry();
         RefreshControl();
     }
 
@@ -949,6 +952,11 @@ public partial class PlayerView : UserControl
     {
         var capture = new RemoteInputCapture(Session, Dispatcher, () => Dispatcher.BeginInvoke(RefreshControl));
         capture.ExitPressed += ShowControls;
+        capture.VideoClicked += () =>
+        {
+            if (!IsKeyboardFocusWithin) Focus();
+            UpdateControlGeometry();
+        };
         return capture;
     }
 
