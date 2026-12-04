@@ -104,8 +104,12 @@ public sealed record RoomPresence(
     string? ExchangeKey = null,
     string? IdentityKey = null,
     ValueList<IPAddress>? LiveAddresses = null,
-    string? SigningKey = null)
+    string? SigningKey = null,
+    UserStatus Status = UserStatus.Available,
+    string? Activity = null)
 {
+    // Status e Activity (1.7.0): o status que a pessoa escolheu e o que ela está usando (o jogo ou app em primeiro plano,
+    // se ela deixou). Campos novos do fim da presença: versões antigas ignoram.
     // LiveAddresses (1.6.0): todos os IPs em que quem transmite atende (Radmin, Tailscale, rede local), além do
     // LiveAddress: quem assiste tenta os que alcança e fica com o primeiro que conectar.
     // SigningKey (1.6.0): a chave de assinatura dos servidores (P-256, 65 bytes em base64), para receber cargos.
@@ -222,6 +226,10 @@ public static partial class RoomPacket
     private const byte LiveAddressesField = 6;
     /// <summary>(1.6.0) A chave de assinatura dos servidores (65 bytes).</summary>
     private const byte SigningKeyField = 7;
+    /// <summary>(1.7.0) O status escolhido (1 byte, <see cref="UserStatus"/>). Ausente do pacote = Disponível.</summary>
+    private const byte StatusField = 8;
+    /// <summary>(1.7.0) O jogo ou app que a pessoa está usando (texto curto).</summary>
+    private const byte ActivityField = 9;
     public const int MaxLiveAddresses = 6;
 
     // ───────────────────────── Cabeçalho ─────────────────────────
@@ -384,6 +392,18 @@ public static partial class RoomPacket
             buffer[offset++] = (byte)signingBytes.Length;
             signingBytes.CopyTo(buffer, offset); offset += signingBytes.Length;
         }
+        // (1.7.0) Status e atividade, antes dos canais (que são cortados se o pacote enche).
+        if (presence.Status != UserStatus.Available && Enum.IsDefined(presence.Status))
+        {
+            buffer[offset++] = StatusField;
+            buffer[offset++] = 1;
+            buffer[offset++] = (byte)presence.Status;
+        }
+        if (CleanName(presence.Activity) is { Length: > 0 } activity)
+        {
+            buffer[offset++] = ActivityField;
+            offset += WriteShortString(buffer.AsSpan(offset), activity, MaxNameLength * 4);
+        }
         // Um campo por canal criado (cada campo tem no máximo 255 bytes). Os que não cabem no pacote ficam de fora.
         var maxChannels = presence.IsServer ? RoomChannels.MaxPerServer : RoomChannels.MaxPerPerson;
         foreach (var channel in RoomChannels.Normalize(presence.Channels, maxChannels))
@@ -423,6 +443,8 @@ public static partial class RoomPacket
         string? identityKey = null;
         List<IPAddress>? liveAddresses = null;
         string? signingKey = null;
+        var status = UserStatus.Available;
+        string? activity = null;
         var maxChannels = flags.HasFlag(PresenceFlags.Server) ? RoomChannels.MaxPerServer : RoomChannels.MaxPerPerson;
         while (offset + 2 <= body.Length)
         {
@@ -464,6 +486,15 @@ public static partial class RoomPacket
             {
                 signingKey = Convert.ToBase64String(value);
             }
+            else if (field == StatusField && length == 1)
+            {
+                status = UserStatuses.FromByte(value[0]);
+            }
+            else if (field == ActivityField && length > 0)
+            {
+                var clean = CleanName(Encoding.UTF8.GetString(value));
+                if (clean.Length > 0) activity = clean;
+            }
             else if (field == CreatedChannelField && length > 1 && (created?.Count ?? 0) < maxChannels
                      && RoomChannels.Create((RoomChannelKind)value[0], Encoding.UTF8.GetString(value[1..])) is { IsDefault: false } channel)
             {
@@ -474,7 +505,7 @@ public static partial class RoomPacket
         presence = new RoomPresence(name, Truncate(version, 24), flags, mode, viewers, port,
             address.Equals(IPAddress.Any) ? null : address, sequence, avatar, voiceChannel,
             created is null ? null : new ValueList<RoomChannel>(created), exchangeKey, identityKey,
-            liveAddresses is null ? null : new ValueList<IPAddress>(liveAddresses), signingKey);
+            liveAddresses is null ? null : new ValueList<IPAddress>(liveAddresses), signingKey, status, activity);
         return true;
     }
 

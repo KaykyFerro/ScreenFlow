@@ -46,6 +46,11 @@ public static class AppServices
     /// <summary>Sala da rede: quem está com o ScreenFlow aberto na rede, a voz e o chat. Criada na thread da interface.</summary>
     public static RoomService Room => _room ??= new RoomService(System.Windows.Threading.Dispatcher.CurrentDispatcher);
 
+    private static PresenceService? _presence;
+
+    /// <summary>(1.7.0) O status, a atividade detectada, os atalhos globais e os avisos deste PC. Criado na thread da interface.</summary>
+    public static PresenceService Presence => _presence ??= new PresenceService(System.Windows.Threading.Dispatcher.CurrentDispatcher);
+
     private static DirectService? _direct;
 
     /// <summary>(1.5.0) As mensagens diretas (chat privado, cifrado só para a outra pessoa). Criadas na thread da interface.</summary>
