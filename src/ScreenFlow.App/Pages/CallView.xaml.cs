@@ -10,6 +10,7 @@ using ScreenFlow.App.Controls;
 using ScreenFlow.App.Services;
 using ScreenFlow.App.Windows;
 using ScreenFlow.Core.Media;
+using ScreenFlow.Core.Room;
 
 namespace ScreenFlow.App.Pages;
 
@@ -112,8 +113,16 @@ public partial class CallView : UserControl
     private string? VoiceChannelKey
         => Room.VoiceServer is { VoiceChannel: { } channel } server ? server.VoiceChannelName(channel) : null;
 
-    /// <summary>Canal chamado "Palco": quem tem o microfone ligado fala; os outros ouvem.</summary>
-    private bool IsStage => VoiceChannelKey is { } name && string.Equals(name.Trim(), "palco", StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// Canal chamado "Palco": quem tem o microfone ligado fala; os outros ouvem. (1.7.0) Num servidor com dono, só quem
+    /// modera pode falar (<see cref="StageRules"/>): a voz dos outros não toca no ScreenFlow 1.7.
+    /// </summary>
+    private bool IsStage => StageRules.IsStage(VoiceChannelKey);
+
+    /// <summary>(1.7.0) A pessoa pode falar no Palco (fora do Palco, sempre).</summary>
+    private static bool CanSpeak(Guid member) => Room.VoiceServer?.CanBeHeard(member) ?? true;
+
+    private static bool SelfCanSpeak => CanSpeak(AppServices.Room.SelfId);
 
     private void Refresh()
     {
@@ -138,6 +147,8 @@ public partial class CallView : UserControl
             _tiles.Remove(id);
         }
         foreach (var tile in _tiles.Values) tile.Refresh(IsStage);
+        // (1.7.0) No Palco sem permissão de falar: o microfone fica desligado (os outros nem tocariam a sua voz).
+        if (inVoice && IsStage && !SelfCanSpeak && !Room.MicrophoneOff) Room.SetMuted(true);
 
         // Entrou no Palco agora: entra mudo, como ouvinte (o botão do microfone sobe ao palco).
         var key = inVoice ? VoiceChannelKey : null;
@@ -168,7 +179,7 @@ public partial class CallView : UserControl
         var parts = new List<string>();
         if (IsStage)
         {
-            var speaking = Room.VoiceMembers.Count(m => !m.Muted && !m.Deafened);
+            var speaking = Room.VoiceMembers.Count(m => !m.Muted && !m.Deafened && CanSpeak(m.Id));
             parts.Add(speaking == 0 ? "ninguém no palco" : speaking == 1 ? "1 no palco" : $"{speaking} no palco");
             parts.Add($"{Math.Max(0, voice - speaking)} ouvindo");
         }
@@ -189,10 +200,12 @@ public partial class CallView : UserControl
     {
         var inVoice = Room.InVoice;
         var off = Room.MicrophoneOff;
-        MicButton.IsEnabled = inVoice;
+        var stageListener = IsStage && !SelfCanSpeak;
+        MicButton.IsEnabled = inVoice && !(stageListener && off);
         SetState(MicButton, inVoice && off ? DockState.Off : DockState.Normal);
         MicButton.Content = off ? "" : "";
-        MicButton.ToolTip = IsStage ? (off ? "Subir ao palco (ligar o microfone)" : "Descer do palco (desligar o microfone)")
+        MicButton.ToolTip = stageListener ? "No Palco deste servidor só fala quem modera (o dono, ou quem tem um cargo que pode expulsar)"
+            : IsStage ? (off ? "Subir ao palco (ligar o microfone)" : "Descer do palco (desligar o microfone)")
             : off ? (Room.Deafened ? "Ligar o som e o microfone" : "Ligar o microfone") : "Desligar o microfone";
 
         var transmit = _shell.TransmitPage;
@@ -255,7 +268,7 @@ public partial class CallView : UserControl
     private void FocusStageSpeaker()
     {
         if (_pane.Focused is PlayerView) return; // quem escolheu uma tela não perde ela
-        var speaker = _tiles.Values.FirstOrDefault(t => t.Speaking) ?? _tiles.Values.FirstOrDefault(t => !t.Silent);
+        var speaker = _tiles.Values.FirstOrDefault(t => t.Speaking) ?? _tiles.Values.FirstOrDefault(t => !t.Silent && CanSpeak(t.Id));
         if (speaker is not null && !ReferenceEquals(_pane.Focused, speaker) && (_pane.Focused is not VoiceTile current || current.Silent || speaker.Speaking))
             _pane.Focused = speaker;
     }
@@ -265,6 +278,7 @@ public partial class CallView : UserControl
     private void Mic_Click(object sender, RoutedEventArgs e)
     {
         if (Room.Deafened) Room.SetDeafened(false);
+        else if (IsStage && !SelfCanSpeak && Room.MicrophoneOff) return; // ouvinte do Palco não sobe sem permissão
         else Room.ToggleMute();
         QueueRefresh();
     }
@@ -529,6 +543,8 @@ public partial class CallView : UserControl
 
         public bool Speaking => _member.Speaking;
 
+        public Guid Id => _member.Id;
+
         /// <summary>No Palco: está de microfone cortado (ouvindo).</summary>
         public bool Silent => _member.Muted || _member.Deafened;
 
@@ -547,7 +563,7 @@ public partial class CallView : UserControl
             if (_member.Speaking) SetResourceReference(BorderBrushProperty, "Success");
             else SetResourceReference(BorderBrushProperty, "Border");
             ToolTip = _member.Hint;
-            var onStage = stage && !Silent;
+            var onStage = stage && !Silent && CanSpeak(_member.Id);
             _stage.Visibility = stage ? Visibility.Visible : Visibility.Collapsed;
             _stage.Text = onStage ? "NO PALCO" : "OUVINDO";
             _stage.SetResourceReference(TextBlock.ForegroundProperty, onStage ? "AccentText" : "TextSubtle");
