@@ -508,7 +508,8 @@ public sealed class ChatRow : RoomRowBase
     public ulong MessageId { get; }
     public string Author { get; }
     public string Initial => AvatarColors.Initial(Author);
-    public string AuthorText => IsMine ? $"{Author} (você)" : Author;
+    // (1.7.1) Só o nome, como na prévia (o seu aparece na cor de destaque ou na do seu cargo).
+    public string AuthorText => Author;
     /// <summary>O texto (a legenda, quando tem imagem; vazio quando a imagem foi sozinha).</summary>
     public string Text { get; }
     public bool HasText => Text.Length > 0;
@@ -759,6 +760,23 @@ public sealed class ChatRow : RoomRowBase
 
     /// <summary>Primeira de um grupo: mostra foto, nome e hora.</summary>
     public bool ShowHeader { get => _showHeader; set => Set(ref _showHeader, value, nameof(ShowHeader)); }
+
+    private bool _showDay;
+    private string? _roleTag;
+    private Brush? _nameBrush;
+
+    /// <summary>(1.7.1) Primeira mensagem do dia: a linha "3 de dezembro de 2026" aparece em cima, como na prévia.</summary>
+    public bool ShowDay { get => _showDay; set => Set(ref _showDay, value, nameof(ShowDay)); }
+
+    public string DayText => Time.ToLocalTime().ToString("d 'de' MMMM 'de' yyyy", CultureInfo.GetCultureInfo("pt-BR"));
+
+    /// <summary>(1.7.1) O cargo ao lado do nome (DONO, ADMIN...), null sem cargo.</summary>
+    public string? RoleTag { get => _roleTag; set => Set(ref _roleTag, value, nameof(RoleTag), nameof(HasRoleTag)); }
+    public bool HasRoleTag => !string.IsNullOrEmpty(_roleTag);
+
+    /// <summary>(1.7.1) A cor do nome (a do cargo; o dono em âmbar), null para a cor normal.</summary>
+    public Brush? NameBrush { get => _nameBrush; set => Set(ref _nameBrush, value, nameof(NameBrush), nameof(HasNameBrush)); }
+    public bool HasNameBrush => _nameBrush is not null;
 
     // ───────────── Mensagens diretas (1.5.0) ─────────────
 

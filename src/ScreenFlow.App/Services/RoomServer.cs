@@ -1711,12 +1711,19 @@ public sealed partial class RoomServer : IEmojiSource
     /// <summary>Mensagens seguidas da mesma pessoa (até 5 minutos) ficam juntas, sem repetir nome e foto.</summary>
     internal static void Regroup(ObservableCollection<ChatRow> messages, int index)
     {
+        // A primeira da lista sempre abre o dia e o grupo (mesmo depois de a mais antiga sair do limite do canal).
+        if (messages.Count > 0)
+        {
+            messages[0].ShowDay = true;
+            messages[0].ShowHeader = true;
+        }
         for (var i = Math.Max(0, index); i <= Math.Min(messages.Count - 1, index + 1); i++)
         {
             var previous = i > 0 ? messages[i - 1] : null;
             var current = messages[i];
+            current.ShowDay = previous is null || previous.Time.ToLocalTime().Date != current.Time.ToLocalTime().Date;
             current.ShowHeader = previous is null || previous.AuthorId != current.AuthorId || current.Time - previous.Time > GroupWindow
-                || previous.Time.ToLocalTime().Date != current.Time.ToLocalTime().Date;
+                || current.ShowDay;
         }
     }
 

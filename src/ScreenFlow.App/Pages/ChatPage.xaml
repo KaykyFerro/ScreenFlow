@@ -832,6 +832,7 @@
                                      Tag="🔍 Buscar no servidor" ToolTip="Procura no texto e no nome de quem escreveu, em todos os canais (Enter abre a lista; Esc fecha)"
                                      TextChanged="SearchBox_TextChanged" PreviewKeyDown="SearchBox_PreviewKeyDown"/>
                         </StackPanel>
+                        <controls:AvatarView x:Name="DmAvatar" Width="22" Height="22" TextElement.FontSize="9" Margin="0,0,9,0" VerticalAlignment="Center" Visibility="Collapsed"/>
                         <TextBlock x:Name="ChannelHash" Text="#" FontSize="20" Foreground="{DynamicResource TextSubtle}" VerticalAlignment="Center" Margin="0,0,7,2"/>
                         <TextBlock x:Name="ChannelTitle" Text="geral" FontSize="14.5" FontWeight="Bold" FontFamily="{DynamicResource FontDisplay}" VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" MaxWidth="220"/>
@@ -843,9 +844,27 @@
 
                     <ScrollViewer x:Name="MessageScroll" Grid.Row="1" Style="{StaticResource PageScroll}" PreviewMouseWheel="MessageScroll_PreviewMouseWheel"
                                   ScrollChanged="MessageScroll_ScrollChanged">
+                        <StackPanel>
+                        <!-- (1.7.1) Como na prévia: o aviso de que a conversa privada é cifrada, no começo dela -->
+                        <StackPanel x:Name="DmLockLine" Orientation="Horizontal" Margin="16,12,16,0" Visibility="Collapsed">
+                            <TextBlock Text="🔒" FontFamily="Segoe UI Emoji" Width="40" TextAlignment="Center" Margin="10,0,6,0"/>
+                            <TextBlock Text="Esta conversa é cifrada com uma chave só de vocês dois." Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap"/>
+                        </StackPanel>
                         <ItemsControl x:Name="MessageList" Margin="0,8,0,10" Focusable="False">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
+                                    <StackPanel>
+                                    <!-- (1.7.1) A linha do dia, como na prévia -->
+                                    <Grid Margin="16,12,16,2" Visibility="{Binding ShowDay, Converter={StaticResource BoolToVisibility}}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Border Height="1" Background="{DynamicResource Divider}" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding DayText}" FontSize="11" Foreground="{DynamicResource TextSubtle}" Margin="10,0"/>
+                                        <Border Grid.Column="2" Height="1" Background="{DynamicResource Divider}" VerticalAlignment="Center"/>
+                                    </Grid>
                                     <Grid x:Name="Row" Margin="0,0,0,0" PreviewMouseRightButtonUp="Message_PreviewMouseRightButtonUp">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="66"/>
@@ -860,6 +879,10 @@
                                         <StackPanel Grid.Column="1" Margin="0,0,22,0">
                                             <StackPanel x:Name="Header" Orientation="Horizontal" Margin="0,0,0,1">
                                                 <TextBlock x:Name="AuthorName" Text="{Binding AuthorText}" FontWeight="SemiBold" FontSize="14"/>
+                                                <Border CornerRadius="4" Background="{DynamicResource AccentSoft}" Padding="5,1" Margin="8,0,0,0" VerticalAlignment="Center"
+                                                        Visibility="{Binding HasRoleTag, Converter={StaticResource BoolToVisibility}}">
+                                                    <TextBlock Text="{Binding RoleTag}" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource AccentText}"/>
+                                                </Border>
                                                 <TextBlock Text="{Binding TimeText}" ToolTip="{Binding FullTimeText}" Style="{StaticResource Caption}" Margin="9,1,0,0" VerticalAlignment="Center"/>
                                                 <TextBlock Style="{StaticResource Icon}" Text="&#xE718;" FontSize="11" Margin="8,2,0,0" VerticalAlignment="Center"
                                                            Foreground="{DynamicResource AccentText}" ToolTip="Fixada por você"
@@ -1097,6 +1120,7 @@
                                                     ToolTip="Responder" Click="ReplyHover_Click"/>
                                         </StackPanel>
                                     </Grid>
+                                    </StackPanel>
                                     <DataTemplate.Triggers>
                                         <DataTrigger Binding="{Binding ShowHeader}" Value="True">
                                             <Setter TargetName="Row" Property="Margin" Value="0,14,0,0"/>
@@ -1107,6 +1131,9 @@
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding IsMine}" Value="True">
                                             <Setter TargetName="AuthorName" Property="Foreground" Value="{DynamicResource AccentText}"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding HasNameBrush}" Value="True">
+                                            <Setter TargetName="AuthorName" Property="Foreground" Value="{Binding NameBrush}"/>
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding MentionsMe}" Value="True">
                                             <Setter TargetName="Hover" Property="Background" Value="{DynamicResource AccentSoft}"/>
@@ -1132,6 +1159,7 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                        </StackPanel>
                     </ScrollViewer>
 
                     <!-- Canal vazio -->
@@ -1679,8 +1707,10 @@
                         </Border>
                         <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" LineHeight="17" Margin="2,14,2,0"
                                    Text="As mensagens vão cifradas só para a pessoa, por qualquer servidor em que vocês dois estejam, e ficam guardadas cifradas neste PC."/>
-                        <Button x:Name="ProfileRemove" Style="{StaticResource GhostButton}" Content="Apagar a conversa deste PC" Margin="0,16,0,0" HorizontalAlignment="Center"
-                                Click="RemoveConversation_Click"/>
+                        <Button x:Name="ProfileRemove" Style="{StaticResource GhostButton}" Margin="0,16,0,0" HorizontalAlignment="Stretch" Padding="10,6"
+                                Click="RemoveConversation_Click">
+                            <TextBlock Text="Apagar a conversa deste PC" TextWrapping="Wrap" TextAlignment="Center" FontSize="12.5"/>
+                        </Button>
                     </StackPanel>
                 </ScrollViewer>
             </Border>

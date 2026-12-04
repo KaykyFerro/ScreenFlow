@@ -397,7 +397,8 @@ public partial class ChatPage : UserControl, IShellPage
         var width = ActualWidth;
         var wide = width >= 1400;
         ChannelsColumn.Width = new GridLength(wide ? 248 : width >= 1040 ? 236 : 216);
-        var showPeople = !_embedded && (_peopleWanted ?? width >= 1040);
+        // (1.7.1) Na conversa privada o painel da pessoa fica fechado até você abrir, como na prévia.
+        var showPeople = !_embedded && (_peopleWanted ?? (width >= 1040 && !DirectMode));
         // (1.5.0) Nas mensagens diretas, no lugar de quem está no servidor fica quem é a pessoa da conversa.
         var direct = DirectMode;
         PeopleCard.Visibility = showPeople && !direct ? Visibility.Visible : Visibility.Collapsed;
@@ -485,8 +486,12 @@ public partial class ChatPage : UserControl, IShellPage
         }
         var room = AppServices.Room;
         ChannelHash.Text = "#";
+        ChannelHash.Visibility = Visibility.Visible;
+        DmAvatar.Visibility = Visibility.Collapsed;
+        DmLockLine.Visibility = Visibility.Collapsed;
         EmptyGlyph.Text = "#";
         SafetyPill.Visibility = Visibility.Collapsed;
+        DmLockLine.Visibility = row is { HasKey: true } ? Visibility.Visible : Visibility.Collapsed;
         KeyBanner.Visibility = Visibility.Collapsed;
         Composer.IsEnabled = true;
         AttachButton.IsEnabled = true;
@@ -496,6 +501,7 @@ public partial class ChatPage : UserControl, IShellPage
         if (_messages is not null) _messages.CollectionChanged -= OnMessagesChanged;
         _messages = room.Messages;
         _messages.CollectionChanged += OnMessagesChanged;
+        ApplyRoles(_messages);
         MessageList.ItemsSource = _messages;
         var channel = room.CurrentText;
         var space = room.Active.IsSpace;
@@ -682,6 +688,7 @@ public partial class ChatPage : UserControl, IShellPage
     private void OnMessagesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         NoMessages.Visibility = _messages is { Count: > 0 } ? Visibility.Collapsed : Visibility.Visible;
+        if (e.NewItems is { } added) ApplyRoles(added.OfType<ChatRow>());
         if (e.Action != NotifyCollectionChangedAction.Add || e.NewItems?[0] is not ChatRow row) return;
         if (row.IsMine) _stickToBottom = true;
         if (_stickToBottom) Dispatcher.BeginInvoke(DispatcherPriority.Loaded, ScrollToEnd);
@@ -1284,6 +1291,7 @@ public partial class ChatPage : UserControl, IShellPage
         if (_messages is not null) _messages.CollectionChanged -= OnMessagesChanged;
         _messages = direct.Messages;
         _messages.CollectionChanged += OnMessagesChanged;
+        ApplyRoles(_messages);
         MessageList.ItemsSource = _messages;
         UpdateConversationHeader();
         NoMessages.Visibility = _messages.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1299,13 +1307,25 @@ public partial class ChatPage : UserControl, IShellPage
         var row = direct.Current;
         ChannelHash.Text = "@";
         EmptyGlyph.Text = "@";
+        // (1.7.1) Como na prévia: a foto da pessoa no lugar do @, e "🔒 cifrada · o que ela está fazendo" ao lado do nome.
+        ChannelHash.Visibility = row is null ? Visibility.Visible : Visibility.Collapsed;
+        DmAvatar.Visibility = row is null ? Visibility.Collapsed : Visibility.Visible;
+        if (row is not null)
+        {
+            DmAvatar.Colors = row.Avatar;
+            DmAvatar.Initial = row.Initial;
+            DmAvatar.Photo = row.Photo;
+            DmAvatar.Status = row.IsOnline ? UserStatus.Available : UserStatus.Invisible;
+        }
         ArchivePill.Visibility = Visibility.Collapsed;
         PeopleToggle.ToolTip = "Mostrar ou esconder quem é a pessoa da conversa";
         UpdateNotifyButton();
         ChannelTitle.Text = row?.Name ?? "Mensagens diretas";
-        ChannelTopic.Text = row?.StatusText ?? (direct.Problem ?? "Escolha uma conversa na lista, ou comece uma pelo balão ao lado de alguém do servidor.");
+        ChannelTopic.Text = row is null ? direct.Problem ?? "Escolha uma conversa na lista, ou comece uma pelo balão ao lado de alguém do servidor."
+            : row.HasKey ? $"🔒 cifrada · {row.StatusText}" : row.StatusText;
         ChannelTopic.ToolTip = ChannelTopic.Text;
-        SafetyPill.Visibility = row is { HasKey: true } ? Visibility.Visible : Visibility.Collapsed;
+        SafetyPill.Visibility = Visibility.Collapsed;
+        DmLockLine.Visibility = row is { HasKey: true } ? Visibility.Visible : Visibility.Collapsed;
         Composer.IsEnabled = row is not null && direct.IsAvailable;
         AttachButton.IsEnabled = Composer.IsEnabled;
         MicButton.IsEnabled = Composer.IsEnabled;

@@ -104,6 +104,8 @@ public partial class ChatPage
         {
             _membersSignature = signature;
             MembersList.ItemsSource = entries;
+            // Um cargo pode ter mudado: o cargo e a cor ao lado dos nomes nas mensagens também.
+            if (_messages is not null) ApplyRoles(_messages);
         }
         UpdateActivity();
     }
@@ -197,5 +199,34 @@ public partial class ChatPage
         list.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         if (header.Children.OfType<TextBlock>().FirstOrDefault() is { } title)
             title.Text = (open ? "▾ " : "▸ ") + title.Text[2..];
+    }
+
+    /// <summary>
+    /// (1.7.1) O cargo ao lado do nome nas mensagens (DONO, ADMIN...) e a cor do cargo no nome, como na prévia. Numa
+    /// conversa privada vale o cargo no servidor aberto (o mesmo que a lista de membros mostra).
+    /// </summary>
+    private void ApplyRoles(IEnumerable<ChatRow> rows)
+    {
+        var server = AppServices.Room.Active;
+        var rules = server.Rules;
+        foreach (var row in rows)
+        {
+            if (!server.IsSpace)
+            {
+                row.RoleTag = null;
+                row.NameBrush = null;
+                continue;
+            }
+            if (rules.IsOwner(row.AuthorId))
+            {
+                row.RoleTag = "DONO";
+                row.NameBrush = Brush("Amber");
+                continue;
+            }
+            var roles = rules.RolesOf(row.AuthorId);
+            row.RoleTag = roles.Count > 0 ? roles[0].Name.ToUpperInvariant() : null;
+            row.NameBrush = rules.ColorOf(row.AuthorId) is { } rgb ? Frozen(Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb))
+                : roles.Count > 0 ? Brush("Cyan") : null;
+        }
     }
 }
