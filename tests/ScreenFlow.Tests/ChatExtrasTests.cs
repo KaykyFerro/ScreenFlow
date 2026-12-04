@@ -121,7 +121,7 @@ public sealed class ChatExtrasTests
     {
         var book = new ReactionBook();
         Assert.False(book.Set(Ana, 1, -1, Ana, add: true));
-        Assert.False(book.Set(Ana, 1, 99, Ana, add: true));
+        Assert.False(book.Set(Ana, 1, 200, Ana, add: true));
         Assert.False(book.Set(Ana, 1, 0, Guid.Empty, add: true));
         for (var i = 0; i < ReactionBook.MaxReactorsPerEmoji; i++) Assert.True(book.Set(Ana, 2, 0, Guid.NewGuid(), add: true));
         Assert.False(book.Set(Ana, 2, 0, Guid.NewGuid(), add: true));

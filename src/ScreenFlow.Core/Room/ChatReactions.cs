@@ -8,7 +8,11 @@ public static class ChatReactionSet
 {
     public static readonly IReadOnlyList<string> Emojis = ["👍", "❤️", "😂", "😮", "😢", "🔥", "🎉", "👀"];
 
-    public static bool IsValid(int index) => index >= 0 && index < Emojis.Count;
+    /// <summary>
+    /// O número é de um emoji da lista ou (1.7.0) de um emoji de servidor (<see cref="SpaceEmojis.ReactionBase"/> e acima).
+    /// Qual imagem é cada número de servidor quem mostra confere no servidor da conversa.
+    /// </summary>
+    public static bool IsValid(int index) => (index >= 0 && index < Emojis.Count) || (index >= SpaceEmojis.ReactionBase && SpaceEmojis.TrySlotOfReaction(index, out _));
 }
 
 /// <summary>
@@ -23,18 +27,18 @@ public sealed class ReactionBook
 {
     public const int MaxMessages = 2000;
     public const int MaxReactorsPerEmoji = 64;
+    public const int MaxEmojisPerMessage = 24;
 
     private sealed class Entry(long order)
     {
         public readonly long Order = order;
-        public readonly HashSet<Guid>[] Sets = CreateSets();
+        public readonly SortedDictionary<int, HashSet<Guid>> Sets = [];
         public readonly Dictionary<(Guid Reactor, int Emoji), long> Stamps = [];
 
-        private static HashSet<Guid>[] CreateSets()
+        public HashSet<Guid> Of(int emoji)
         {
-            var sets = new HashSet<Guid>[ChatReactionSet.Emojis.Count];
-            for (var i = 0; i < sets.Length; i++) sets[i] = [];
-            return sets;
+            if (!Sets.TryGetValue(emoji, out var set)) Sets[emoji] = set = [];
+            return set;
         }
     }
 
@@ -70,9 +74,13 @@ public sealed class ReactionBook
                 if (entry.Stamps.TryGetValue((reactor, emoji), out var last) && time <= last) return false;
                 entry.Stamps[(reactor, emoji)] = time;
             }
-            var who = entry.Sets[emoji];
+            // (1.7.0) Quantos emojis diferentes uma mensagem aceita (os de servidor passam dos 8 da lista).
+            if (add && !entry.Sets.ContainsKey(emoji) && entry.Sets.Count(s => s.Value.Count > 0) >= MaxEmojisPerMessage) return false;
+            var who = entry.Of(emoji);
             if (add) return who.Count < MaxReactorsPerEmoji && who.Add(reactor);
-            return who.Remove(reactor);
+            var removed = who.Remove(reactor);
+            if (who.Count == 0) entry.Sets.Remove(emoji);
+            return removed;
         }
     }
 
@@ -90,8 +98,8 @@ public sealed class ReactionBook
         {
             if (!_messages.TryGetValue((author, messageId), out var entry)) return [];
             var list = new List<(int, int, bool)>();
-            for (var i = 0; i < entry.Sets.Length; i++)
-                if (entry.Sets[i].Count > 0) list.Add((i, entry.Sets[i].Count, entry.Sets[i].Contains(me)));
+            foreach (var (emoji, who) in entry.Sets)
+                if (who.Count > 0) list.Add((emoji, who.Count, who.Contains(me)));
             return list;
         }
     }
@@ -99,7 +107,7 @@ public sealed class ReactionBook
     public bool Has(Guid author, ulong messageId, int emoji, Guid reactor)
     {
         lock (_gate)
-            return ChatReactionSet.IsValid(emoji) && _messages.TryGetValue((author, messageId), out var entry) && entry.Sets[emoji].Contains(reactor);
+            return ChatReactionSet.IsValid(emoji) && _messages.TryGetValue((author, messageId), out var entry) && entry.Sets.TryGetValue(emoji, out var who) && who.Contains(reactor);
     }
 
     public void Forget(Guid author, ulong messageId)

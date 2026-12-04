@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace ScreenFlow.Core.Room;
 
@@ -49,6 +50,8 @@ public enum SpacePermission : ulong
     RequestRemoteControl = 1UL << 13,
     /// <summary>Silenciar os outros na voz.</summary>
     MuteMembers = 1UL << 14,
+    /// <summary>(1.7.0) Mandar e apagar os emojis do servidor.</summary>
+    ManageEmojis = 1UL << 15,
     /// <summary>Todas as permissões (menos ser o dono: transferir o servidor é só do dono).</summary>
     Administrator = 1UL << 30,
 }
@@ -60,7 +63,7 @@ public static class SpacePermissions
     public const SpacePermission All = SpacePermission.ViewStreams | SpacePermission.Stream | SpacePermission.SendMessages | SpacePermission.Voice
         | SpacePermission.ManageMessages | SpacePermission.Kick | SpacePermission.Ban | SpacePermission.StartKickPoll | SpacePermission.VoteKick
         | SpacePermission.ManageChannels | SpacePermission.ManageRoles | SpacePermission.ManageServer | SpacePermission.CreateInvites
-        | SpacePermission.RequestRemoteControl | SpacePermission.MuteMembers | SpacePermission.Administrator;
+        | SpacePermission.RequestRemoteControl | SpacePermission.MuteMembers | SpacePermission.ManageEmojis | SpacePermission.Administrator;
 
     /// <summary>
     /// O que o "@todos" dá enquanto o dono não muda: o que todo mundo já fazia na 1.5 (canais livres, transmitir,
@@ -72,7 +75,7 @@ public static class SpacePermissions
 
     /// <summary>As permissões que deixam mudar o servidor (quem tem alguma delas assina o que faz).</summary>
     public const SpacePermission Governing = SpacePermission.ManageRoles | SpacePermission.Kick | SpacePermission.Ban | SpacePermission.ManageServer
-        | SpacePermission.Administrator;
+        | SpacePermission.ManageEmojis | SpacePermission.Administrator;
 
     /// <summary>Só as permissões que existem; com <see cref="SpacePermission.Administrator"/>, todas.</summary>
     public static SpacePermission Expand(SpacePermission permissions)
@@ -87,6 +90,7 @@ public static class SpacePermissions
         (SpacePermission.Administrator, "Administrador", "Pode tudo, menos transferir o servidor (isso é só do dono)."),
         (SpacePermission.ManageServer, "Gerenciar o servidor", "Muda o nome, a foto e a cor do servidor."),
         (SpacePermission.ManageRoles, "Gerenciar cargos", "Cria e muda cargos abaixo do seu, e dá ou tira esses cargos de quem está abaixo."),
+        (SpacePermission.ManageEmojis, "Gerenciar emojis", "Manda e apaga os emojis do servidor (imagens que todo mundo usa no chat e nas reações)."),
         (SpacePermission.ManageChannels, "Gerenciar canais", "Cria, renomeia e apaga canais de texto e de voz."),
         (SpacePermission.Kick, "Expulsar", "Tira alguém do servidor por até 24 horas."),
         (SpacePermission.Ban, "Banir", "Tira alguém do servidor por mais tempo ou para sempre, e desfaz banimentos."),
@@ -148,6 +152,86 @@ public enum GovernanceKind : byte
     Sanction = 3,
     /// <summary>Nome, foto e cor do servidor (chave: "perfil").</summary>
     Profile = 4,
+    /// <summary>(1.7.0) Um emoji do servidor (chave: "emoji" e o número do lugar, de 1 a <see cref="SpaceEmojis.MaxPerServer"/>).</summary>
+    Emoji = 5,
+}
+
+/// <summary>(1.7.0) Um emoji do servidor: o lugar (o número que vai nas reações), o nome (":nome:" no chat) e a imagem.</summary>
+public sealed record SpaceEmoji(int Slot, string Name, RoomBlobRef Icon)
+{
+    /// <summary>O texto que se digita no chat para usar o emoji.</summary>
+    public string Code => $":{Name}:";
+
+    /// <summary>O número que a reação com este emoji leva na rede (depois dos emojis de <see cref="ChatReactionSet"/>).</summary>
+    public int ReactionIndex => SpaceEmojis.ReactionBase + Slot - 1;
+}
+
+/// <summary>(1.7.0) O que um registro de emoji diz (apagado: sem nome nem imagem).</summary>
+public sealed record EmojiDefinition(string Name, RoomBlobRef? Icon, bool Deleted);
+
+/// <summary>(1.7.0) As regras dos emojis do servidor.</summary>
+public static partial class SpaceEmojis
+{
+    public const int MaxPerServer = 50;
+    public const int MinNameLength = 2;
+    public const int MaxNameLength = 24;
+    /// <summary>O tamanho máximo do arquivo (PNG pequeno, igual ao da foto do servidor).</summary>
+    public const int MaxBytes = SpaceProfile.MaxIconBytes;
+    /// <summary>O primeiro número de reação de um emoji de servidor (os de <see cref="ChatReactionSet"/> vêm antes).</summary>
+    public const int ReactionBase = 64;
+    private const string KeyPrefix = "emoji";
+
+    public static string KeyOf(int slot) => KeyPrefix + slot.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    public static bool TrySlot(string? key, out int slot)
+    {
+        slot = 0;
+        if (key is null || !key.StartsWith(KeyPrefix, StringComparison.Ordinal) || key.Length > KeyPrefix.Length + 2) return false;
+        var digits = key[KeyPrefix.Length..];
+        if (digits.Length == 0 || digits[0] == '0' || !digits.All(char.IsAsciiDigit)) return false;
+        slot = int.Parse(digits, System.Globalization.CultureInfo.InvariantCulture);
+        return slot is >= 1 and <= MaxPerServer;
+    }
+
+    /// <summary>De um número de reação ao lugar do emoji do servidor (false se é um dos emojis comuns ou passou do limite).</summary>
+    public static bool TrySlotOfReaction(int reaction, out int slot)
+    {
+        slot = reaction - ReactionBase + 1;
+        return reaction >= ReactionBase && slot <= MaxPerServer;
+    }
+
+    /// <summary>O nome como vale: minúsculas, números e "_" (letras com acento e outros símbolos são tirados). Vazio se sobrou pouco.</summary>
+    public static string CleanName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return string.Empty;
+        var builder = new StringBuilder(name.Length);
+        foreach (var c in name.Trim().ToLowerInvariant())
+            if (char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '_') builder.Append(c);
+        var clean = builder.ToString();
+        return clean.Length > MaxNameLength ? clean[..MaxNameLength] : clean;
+    }
+
+    [GeneratedRegex(":([a-z0-9_]{2,24}):")]
+    private static partial Regex Token();
+
+    /// <summary>Os pedaços do texto com os ":nome:" dos emojis do servidor separados (<paramref name="emojis"/>: nome para emoji).</summary>
+    public static IReadOnlyList<(string Text, SpaceEmoji? Emoji)> Split(string? text, Func<string, SpaceEmoji?> emojis)
+    {
+        if (string.IsNullOrEmpty(text)) return [];
+        var parts = new List<(string, SpaceEmoji?)>();
+        var last = 0;
+        var used = 0;
+        foreach (Match match in Token().Matches(text))
+        {
+            if (used >= 30 || emojis(match.Groups[1].Value) is not { } emoji) continue;
+            if (match.Index > last) parts.Add((text[last..match.Index], null));
+            parts.Add((match.Value, emoji));
+            last = match.Index + match.Length;
+            used++;
+        }
+        if (last < text.Length) parts.Add((text[last..], null));
+        return parts;
+    }
 }
 
 /// <summary>(1.6.0) A definição de um cargo, como vai no registro.</summary>
@@ -345,6 +429,7 @@ public sealed class GovernanceEntry
         GovernanceKind.Role => SpaceRole.IsValidId(Key),
         GovernanceKind.Member or GovernanceKind.Sanction => Target is not null,
         GovernanceKind.Profile => Key == ProfileKey,
+        GovernanceKind.Emoji => SpaceEmojis.TrySlot(Key, out _),
         _ => false,
     };
 
@@ -575,6 +660,36 @@ public static class GovernancePayload
         return new SpaceProfile(RoomSpace.CleanName(name), icon, color);
     }
 
+    public static byte[] Emoji(EmojiDefinition emoji)
+    {
+        if (emoji.Deleted) return [DeletedFlag, 0];
+        var name = Encoding.ASCII.GetBytes(SpaceEmojis.CleanName(emoji.Name));
+        if (name.Length == 0 || emoji.Icon is not { } icon || !RoomBlob.TryParseId(icon.Id, out var hash) || icon.Size is <= 0 or > SpaceEmojis.MaxBytes)
+            throw new ArgumentException("Emoji inválido.", nameof(emoji));
+        var data = new byte[1 + name.Length + 1 + RoomBlob.IdBytes + 4];
+        var offset = 0;
+        data[offset++] = (byte)name.Length;
+        name.CopyTo(data, offset); offset += name.Length;
+        data[offset++] = 0;
+        hash.CopyTo(data, offset); offset += RoomBlob.IdBytes;
+        BinaryPrimitives.WriteInt32BigEndian(data.AsSpan(offset), icon.Size);
+        return data;
+    }
+
+    public static EmojiDefinition? ReadEmoji(ReadOnlySpan<byte> data)
+    {
+        if (data.Length == 2) return data[0] == DeletedFlag && data[1] == 0 ? new EmojiDefinition(string.Empty, null, true) : null;
+        if (data.Length < 1) return null;
+        var nameLength = data[0];
+        if (nameLength is < SpaceEmojis.MinNameLength or > SpaceEmojis.MaxNameLength || data.Length != 1 + nameLength + 1 + RoomBlob.IdBytes + 4) return null;
+        var name = Encoding.ASCII.GetString(data.Slice(1, nameLength));
+        if (SpaceEmojis.CleanName(name) != name || data[1 + nameLength] != 0) return null;
+        var offset = 2 + nameLength;
+        var size = BinaryPrimitives.ReadInt32BigEndian(data[(offset + RoomBlob.IdBytes)..]);
+        if (size is <= 0 or > SpaceEmojis.MaxBytes) return null;
+        return new EmojiDefinition(name, new RoomBlobRef(RoomBlob.IdText(data.Slice(offset, RoomBlob.IdBytes)), size), false);
+    }
+
     /// <summary>O motivo de uma expulsão: uma linha, sem caracteres de controle, até 120 letras.</summary>
     public static string CleanReason(string? reason)
     {
@@ -590,10 +705,13 @@ public static class GovernancePayload
 public sealed class SpaceGovernanceState
 {
     private static readonly IReadOnlyList<string> NoRoles = [];
+    private static readonly IReadOnlyDictionary<int, SpaceEmoji> NoEmojis = new Dictionary<int, SpaceEmoji>();
 
     internal SpaceGovernanceState(SpaceCharter? charter, IReadOnlyDictionary<string, SpaceRole> roles,
-        IReadOnlyDictionary<Guid, MemberGrant> members, IReadOnlyDictionary<Guid, SpaceSanction> sanctions, SpaceProfile? profile)
+        IReadOnlyDictionary<Guid, MemberGrant> members, IReadOnlyDictionary<Guid, SpaceSanction> sanctions, SpaceProfile? profile,
+        IReadOnlyDictionary<int, SpaceEmoji>? emojis = null)
     {
+        Emojis = emojis ?? NoEmojis;
         Charter = charter;
         Roles = roles;
         Members = members;
@@ -623,6 +741,13 @@ public sealed class SpaceGovernanceState
 
     /// <summary>Nome, foto e cor do servidor (null enquanto ninguém mudou).</summary>
     public SpaceProfile? Profile { get; }
+
+    /// <summary>(1.7.0) Os emojis do servidor, pelo número do lugar (de 1 a <see cref="SpaceEmojis.MaxPerServer"/>).</summary>
+    public IReadOnlyDictionary<int, SpaceEmoji> Emojis { get; }
+
+    /// <summary>O emoji do servidor com este nome (sem os dois pontos), ou null.</summary>
+    public SpaceEmoji? EmojiNamed(string? name)
+        => name is { Length: > 0 } && SpaceEmojis.CleanName(name) is var clean && clean.Length > 0 ? Emojis.Values.FirstOrDefault(e => e.Name == clean) : null;
 
     public SpaceRole Everyone { get; }
 
@@ -1092,6 +1217,31 @@ public sealed class SpaceGovernance
     public GovernanceEntry? SetProfile(SpaceSigner signer, Guid self, SpaceProfile profile, DateTimeOffset now, out string? problem)
         => Sign(signer, self, GovernanceKind.Profile, GovernanceEntry.ProfileKey, GovernancePayload.Profile(profile), now, out problem);
 
+    /// <summary>
+    /// (1.7.0) Manda um emoji para o servidor (<paramref name="name"/> sem os dois pontos). Com <paramref name="slot"/> null usa o
+    /// primeiro lugar livre; repetir o nome de outro emoji não vale.
+    /// </summary>
+    public GovernanceEntry? SetEmoji(SpaceSigner signer, Guid self, int? slot, string name, RoomBlobRef icon, DateTimeOffset now, out string? problem)
+    {
+        problem = null;
+        var clean = SpaceEmojis.CleanName(name);
+        if (clean.Length < SpaceEmojis.MinNameLength) { problem = $"O nome do emoji precisa de {SpaceEmojis.MinNameLength} a {SpaceEmojis.MaxNameLength} letras minúsculas, números ou _."; return null; }
+        if (icon.Size is <= 0 or > SpaceEmojis.MaxBytes || !RoomBlob.IsValidId(icon.Id)) { problem = "A imagem do emoji não serve."; return null; }
+        var current = State.Emojis;
+        if (current.Values.Any(e => e.Name == clean && e.Slot != slot)) { problem = "Já existe um emoji com esse nome."; return null; }
+        var target = slot ?? Enumerable.Range(1, SpaceEmojis.MaxPerServer).FirstOrDefault(s => !current.ContainsKey(s));
+        if (target is < 1 or > SpaceEmojis.MaxPerServer) { problem = $"O servidor já tem {SpaceEmojis.MaxPerServer} emojis."; return null; }
+        return Sign(signer, self, GovernanceKind.Emoji, SpaceEmojis.KeyOf(target), GovernancePayload.Emoji(new EmojiDefinition(clean, icon, false)), now, out problem);
+    }
+
+    /// <summary>(1.7.0) Apaga um emoji do servidor (o lugar fica livre).</summary>
+    public GovernanceEntry? DeleteEmoji(SpaceSigner signer, Guid self, int slot, DateTimeOffset now, out string? problem)
+    {
+        problem = null;
+        if (!State.Emojis.ContainsKey(slot)) { problem = "Esse emoji já não existe."; return null; }
+        return Sign(signer, self, GovernanceKind.Emoji, SpaceEmojis.KeyOf(slot), GovernancePayload.Emoji(new EmojiDefinition(string.Empty, null, true)), now, out problem);
+    }
+
     private GovernanceEntry? Sign(SpaceSigner signer, Guid self, GovernanceKind kind, string key, byte[] payload, DateTimeOffset now, out string? problem)
     {
         problem = null;
@@ -1289,6 +1439,9 @@ public sealed class SpaceGovernance
             case GovernanceKind.Profile:
                 if (GovernancePayload.ReadProfile(entry.Payload) is null) return "Perfil inválido.";
                 return isOwner || permissions.HasFlag(SpacePermission.ManageServer) ? null : "Você não pode mudar o servidor.";
+            case GovernanceKind.Emoji:
+                if (GovernancePayload.ReadEmoji(entry.Payload) is null) return "Emoji inválido.";
+                return isOwner || permissions.HasFlag(SpacePermission.ManageEmojis) ? null : "Você não pode mexer nos emojis do servidor.";
             default:
                 return "Registro desconhecido.";
         }
@@ -1300,6 +1453,7 @@ public sealed class SpaceGovernance
         var members = new Dictionary<Guid, MemberGrant>();
         var sanctions = new Dictionary<Guid, SpaceSanction>();
         SpaceProfile? profile = null;
+        var emojis = new Dictionary<int, SpaceEmoji>();
         var custom = 0;
         foreach (var entry in chosen.Values.Where(e => e.Kind == GovernanceKind.Role).OrderBy(e => e.Version).ThenBy(e => e.Key, StringComparer.Ordinal))
         {
@@ -1329,7 +1483,14 @@ public sealed class SpaceGovernance
                     break;
             }
         }
-        return new SpaceGovernanceState(charter, roles, members, sanctions, profile);
+        // (1.7.0) Emojis na ordem dos lugares; um nome repetido fica só no primeiro lugar (igual em todo PC).
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in chosen.Values.Where(e => e.Kind == GovernanceKind.Emoji).OrderBy(e => SpaceEmojis.TrySlot(e.Key, out var s) ? s : int.MaxValue))
+        {
+            if (!SpaceEmojis.TrySlot(entry.Key, out var slot) || GovernancePayload.ReadEmoji(entry.Payload) is not { Deleted: false, Icon: { } icon } emoji) continue;
+            if (names.Add(emoji.Name)) emojis[slot] = new SpaceEmoji(slot, emoji.Name, icon);
+        }
+        return new SpaceGovernanceState(charter, roles, members, sanctions, profile, emojis);
     }
 
     // ───────────────────────── Guardar ─────────────────────────
