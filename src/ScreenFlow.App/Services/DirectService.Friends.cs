@@ -64,8 +64,27 @@ public sealed partial class DirectService
         row.Name = contact.Name.Length > 0 ? contact.Name : "Alguém";
         row.Photo ??= AppServices.Room.PhotoFor(contact.Avatar ?? AppServices.Room.AvatarOf(peer));
         row.State = contact.Friend;
+        row.NameWarning = contact.Friend == FriendState.Incoming ? LookAlikeOf(chat, peer, row.Name) : string.Empty;
         ApplyPresence(row, contact);
         if (notify) FriendsChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// (1.7.0) O pedido usa o nome de outra pessoa que você já conhece (um amigo, alguém com quem conversa, ou alguém das
+    /// suas salas) com outro id e outra chave: pode ser alguém se passando por ela. Devolve o aviso, ou vazio.
+    /// </summary>
+    private static string LookAlikeOf(DirectChat chat, Guid peer, string name)
+    {
+        foreach (var other in chat.Store.Contacts)
+        {
+            if (other.Id == peer || !FriendNames.LookAlike(other.Name, name)) continue;
+            if (other.Friend == FriendState.Friends) return $"Mesmo nome de um amigo seu, mas é outra pessoa (outra chave).";
+            if (other.LastPreview is not null || other.Friend == FriendState.Outgoing) return $"Mesmo nome de alguém com quem você conversa, mas é outra pessoa (outra chave).";
+        }
+        foreach (var server in AppServices.Room.AllServers)
+            if (server.People.Any(p => p.Id != peer && FriendNames.LookAlike(p.Name, name)))
+                return "Mesmo nome de outra pessoa que está nas suas salas agora.";
+        return string.Empty;
     }
 
     private void UpdateFriendPresence()
@@ -199,7 +218,7 @@ public sealed class FriendRow(Guid id) : RoomRowBase
     public FriendState State
     {
         get => _state;
-        set => Set(ref _state, value, nameof(State), nameof(IsFriend), nameof(IsIncoming), nameof(IsOutgoing), nameof(IsBlocked), nameof(StatusText), nameof(ShowOnline));
+        set => Set(ref _state, value, nameof(State), nameof(IsFriend), nameof(IsIncoming), nameof(IsOutgoing), nameof(IsBlocked), nameof(StatusText), nameof(ShowOnline), nameof(HasNameWarning));
     }
 
     public bool IsFriend => _state == FriendState.Friends;
@@ -227,6 +246,17 @@ public sealed class FriendRow(Guid id) : RoomRowBase
     /// <summary>De qual rede vem a transmissão (RADMIN, TAILSCALE, REDE LOCAL), vazio sem transmissão ou fora dessas redes.</summary>
     public string NetworkLabel { get; private set; } = string.Empty;
     public bool HasNetwork => NetworkLabel.Length > 0;
+
+    private string _nameWarning = string.Empty;
+
+    /// <summary>(1.7.0) O pedido usa o nome de outra pessoa que você conhece (vazio: nada a avisar).</summary>
+    public string NameWarning
+    {
+        get => _nameWarning;
+        set => Set(ref _nameWarning, value ?? string.Empty, nameof(NameWarning), nameof(HasNameWarning));
+    }
+
+    public bool HasNameWarning => _nameWarning.Length > 0 && _state == FriendState.Incoming;
 
     public string StatusText => _state switch
     {

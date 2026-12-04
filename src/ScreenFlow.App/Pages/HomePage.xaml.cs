@@ -213,6 +213,14 @@ public partial class HomePage : UserControl, IShellPage
     private void Accept_Click(object sender, RoutedEventArgs e)
     {
         if (RowOf(sender) is not { } row) return;
+        // (1.7.0) Pedido com o nome de alguém que você já conhece: só aceita depois de ver o código de segurança.
+        if (row.HasNameWarning)
+        {
+            var code = AppServices.Direct.SafetyCode(row.Id);
+            var message = $"{row.NameWarning} O nome não prova quem é: qualquer um pode escolher \"{row.Name}\"."
+                + (code is null ? "" : $" Confira com a pessoa, por voz ou pessoalmente, se o código de segurança dela é {code} antes de aceitar.");
+            if (!Windows.ConfirmDialog.Ask(Window.GetWindow(this), "Aceitar este pedido?", message, "Aceitar mesmo assim", danger: true)) return;
+        }
         AppServices.Direct.AcceptFriend(row.Id);
         _shell.Toast($"{row.Name} agora é seu amigo.", ToastKind.Success);
     }

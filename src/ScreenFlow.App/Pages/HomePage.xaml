@@ -130,6 +130,9 @@
                                                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                                                 </DockPanel>
                                                 <TextBlock Text="{Binding StatusText}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                                                <!-- (1.7.0) Pedido com o nome de outra pessoa que você conhece -->
+                                                <TextBlock Text="{Binding NameWarning}" Style="{StaticResource Caption}" Foreground="{DynamicResource Danger}" TextWrapping="Wrap" Margin="0,2,0,0"
+                                                           Visibility="{Binding HasNameWarning, Converter={StaticResource BoolToVisibility}}"/>
                                             </StackPanel>
                                         </DockPanel>
                                     </Border>

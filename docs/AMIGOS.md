@@ -15,6 +15,7 @@ A tela **Início e amigos** mostra seus amigos (Disponível, Todos, Pendente), a
 - **Bloquear pedidos** confirma o pacote (para a pessoa parar de tentar) mas não cria nada. Desbloquear fica na aba Pendente.
 - Quem só pediu e foi recusado ou cancelado, sem nunca ter conversado, é apagado da lista de contatos ao abrir o app.
 - Limite honesto: a chave de quem pede pela primeira vez fica guardada na primeira vista (como nas mensagens diretas); o código de segurança da conversa serve para conferir.
+- Pedido com o nome de outra pessoa: se o nome se confunde (sem maiúsculas, acentos, espaços, caracteres invisíveis, 0/o, 1/l, letras cirílicas ou gregas iguais às latinas) com o de um amigo, de alguém com quem você conversa ou de alguém das suas salas, a linha do pedido mostra um aviso, e o Aceitar pede confirmação mostrando o código de segurança para conferir com a pessoa (`FriendNames`, `FriendRow.NameWarning`).
 
 ## Não testado em dois PCs
 
