@@ -30,6 +30,8 @@ public sealed class AppSettings
     public UserStatus Status { get; set; } = UserStatus.Available;
     /// <summary>Mostra para os outros o jogo ou programa que você está usando (só o nome do programa, nunca o título da janela).</summary>
     public bool ShowActivity { get; set; } = true;
+    /// <summary>(1.7.0) O status personalizado (texto com emoji, até <see cref="Room.UserStatuses.MaxCustomLength"/> letras). Vazio: nenhum.</summary>
+    public string CustomStatus { get; set; } = string.Empty;
     /// <summary>Minutos sem teclado nem mouse para virar Ausente sozinho. 0 desliga.</summary>
     public int AutoIdleMinutes { get; set; } = Presence.PresenceRules.DefaultIdleMinutes;
     /// <summary>Atalhos globais (funcionam com qualquer programa em primeiro plano). Desligados até a pessoa ligar.</summary>

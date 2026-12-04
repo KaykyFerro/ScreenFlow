@@ -16,6 +16,32 @@ public class PresenceTests
         return read;
     }
 
+    [Fact]
+    public void CustomStatusTravelsAndIsCleaned()
+    {
+        var read = RoundTrip(new RoomPresence("Kayky", "1.7.0", PresenceFlags.Channels, CustomStatus: "🎮 jogando\n até tarde\u202E"));
+        Assert.Equal("🎮 jogando até tarde", read.CustomStatus);
+        Assert.Null(RoundTrip(new RoomPresence("Kayky", "1.7.0", PresenceFlags.Channels)).CustomStatus);
+    }
+
+    [Fact]
+    public void CustomStatusIsCutWithoutBreakingAnEmoji()
+    {
+        var clean = UserStatuses.CleanCustom(new string('a', 39) + "😀😀");
+        Assert.True(clean.Length <= UserStatuses.MaxCustomLength);
+        Assert.False(char.IsHighSurrogate(clean[^1]));
+        Assert.Equal(string.Empty, UserStatuses.CleanCustom("  \u202E \n"));
+    }
+
+    [Fact]
+    public void CustomStatusWithBadUtf8IsIgnored()
+    {
+        var packet = RoomPacket.Presence(Me, new RoomPresence("Kayky", "1.7.0", PresenceFlags.Channels, CustomStatus: "abc"));
+        var bad = packet.Concat(new byte[] { 10, 2, 0xC3, 0x28 }).ToArray();
+        Assert.True(RoomPacket.TryReadPresence(RoomPacket.Body(bad), out var read));
+        Assert.Equal("abc", read.CustomStatus);
+    }
+
     [Theory]
     [InlineData(UserStatus.Available)]
     [InlineData(UserStatus.Idle)]

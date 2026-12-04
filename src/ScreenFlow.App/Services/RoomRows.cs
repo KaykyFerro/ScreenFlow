@@ -111,6 +111,7 @@ public sealed class RoomPersonRow(Guid id) : RoomRowBase, IRoomRow
     private ImageSource? _photo;
     private UserStatus _presence;
     private string? _activity;
+    private string? _customStatus;
 
     public Guid Id { get; } = id;
     public AvatarColors Avatar { get; } = AvatarColors.For(id);
@@ -118,6 +119,8 @@ public sealed class RoomPersonRow(Guid id) : RoomRowBase, IRoomRow
     public UserStatus Presence { get => _presence; private set => Set(ref _presence, value, nameof(Presence)); }
     /// <summary>(1.7.0) O jogo ou programa que a pessoa está usando, se ela deixou (null: nada).</summary>
     public string? Activity { get => _activity; private set => Set(ref _activity, value, nameof(Activity)); }
+    /// <summary>(1.7.0) O status personalizado que a pessoa escreveu (null: nenhum).</summary>
+    public string? CustomStatus { get => _customStatus; private set => Set(ref _customStatus, value, nameof(CustomStatus)); }
     /// <summary>(1.7.0) Desde quando esta pessoa está na sala (a primeira vez que o app a viu nesta sessão).</summary>
     public DateTimeOffset Since { get; private set; }
     /// <summary>(1.7.0) O canal de voz em que está (null fora da voz).</summary>
@@ -164,9 +167,10 @@ public sealed class RoomPersonRow(Guid id) : RoomRowBase, IRoomRow
         LiveDescription = status.StartsWith("Ao vivo · ", StringComparison.Ordinal) ? status["Ao vivo · ".Length..] : "agora";
         Presence = presence.Status;
         Activity = presence.Activity;
+        CustomStatus = presence.CustomStatus;
         Since = peer.FirstSeen;
         VoiceChannel = presence.CurrentVoiceChannel;
-        StatusText = Decorate(status, presence.Status, presence.Activity);
+        StatusText = Decorate(status, presence.Status, presence.CustomStatus ?? presence.Activity);
     }
 
     /// <summary>(1.7.0) O texto da lista: o status (se não é Disponível) e o que a pessoa faz; transmitir e voz têm prioridade.</summary>

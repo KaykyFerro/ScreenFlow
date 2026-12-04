@@ -106,8 +106,10 @@ public sealed record RoomPresence(
     ValueList<IPAddress>? LiveAddresses = null,
     string? SigningKey = null,
     UserStatus Status = UserStatus.Available,
-    string? Activity = null)
+    string? Activity = null,
+    string? CustomStatus = null)
 {
+    // CustomStatus (1.7.0): o texto de status que a pessoa escreveu (com emoji). Campo novo do fim da presença.
     // Status e Activity (1.7.0): o status que a pessoa escolheu e o que ela está usando (o jogo ou app em primeiro plano,
     // se ela deixou). Campos novos do fim da presença: versões antigas ignoram.
     // LiveAddresses (1.6.0): todos os IPs em que quem transmite atende (Radmin, Tailscale, rede local), além do
@@ -230,6 +232,8 @@ public static partial class RoomPacket
     private const byte StatusField = 8;
     /// <summary>(1.7.0) O jogo ou app que a pessoa está usando (texto curto).</summary>
     private const byte ActivityField = 9;
+    /// <summary>(1.7.0) O status personalizado: texto curto com emoji, limpo por <see cref="UserStatuses.CleanCustom"/>.</summary>
+    private const byte CustomStatusField = 10;
     public const int MaxLiveAddresses = 6;
 
     // ───────────────────────── Cabeçalho ─────────────────────────
@@ -404,6 +408,11 @@ public static partial class RoomPacket
             buffer[offset++] = ActivityField;
             offset += WriteShortString(buffer.AsSpan(offset), activity, MaxNameLength * 4);
         }
+        if (UserStatuses.CleanCustom(presence.CustomStatus) is { Length: > 0 } custom)
+        {
+            buffer[offset++] = CustomStatusField;
+            offset += WriteShortString(buffer.AsSpan(offset), custom, UserStatuses.MaxCustomLength * 4);
+        }
         // Um campo por canal criado (cada campo tem no máximo 255 bytes). Os que não cabem no pacote ficam de fora.
         var maxChannels = presence.IsServer ? RoomChannels.MaxPerServer : RoomChannels.MaxPerPerson;
         foreach (var channel in RoomChannels.Normalize(presence.Channels, maxChannels))
@@ -445,6 +454,7 @@ public static partial class RoomPacket
         string? signingKey = null;
         var status = UserStatus.Available;
         string? activity = null;
+        string? customStatus = null;
         var maxChannels = flags.HasFlag(PresenceFlags.Server) ? RoomChannels.MaxPerServer : RoomChannels.MaxPerPerson;
         while (offset + 2 <= body.Length)
         {
@@ -495,6 +505,10 @@ public static partial class RoomPacket
                 var clean = CleanName(Encoding.UTF8.GetString(value));
                 if (clean.Length > 0) activity = clean;
             }
+            else if (field == CustomStatusField && length > 0 && length <= UserStatuses.MaxCustomLength * 4)
+            {
+                if (TryDecodeStrict(value) is { } text && UserStatuses.CleanCustom(text) is { Length: > 0 } clean) customStatus = clean;
+            }
             else if (field == CreatedChannelField && length > 1 && (created?.Count ?? 0) < maxChannels
                      && RoomChannels.Create((RoomChannelKind)value[0], Encoding.UTF8.GetString(value[1..])) is { IsDefault: false } channel)
             {
@@ -505,8 +519,14 @@ public static partial class RoomPacket
         presence = new RoomPresence(name, Truncate(version, 24), flags, mode, viewers, port,
             address.Equals(IPAddress.Any) ? null : address, sequence, avatar, voiceChannel,
             created is null ? null : new ValueList<RoomChannel>(created), exchangeKey, identityKey,
-            liveAddresses is null ? null : new ValueList<IPAddress>(liveAddresses), signingKey, status, activity);
+            liveAddresses is null ? null : new ValueList<IPAddress>(liveAddresses), signingKey, status, activity, customStatus);
         return true;
+    }
+
+    private static string? TryDecodeStrict(ReadOnlySpan<byte> value)
+    {
+        try { return new UTF8Encoding(false, true).GetString(value); }
+        catch (DecoderFallbackException) { return null; }
     }
 
     private static byte[]? TryDecodeKey(string base64)

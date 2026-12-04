@@ -18,6 +18,30 @@ public enum UserStatus : byte
 
 public static class UserStatuses
 {
+    /// <summary>(1.7.0) Letras do status personalizado (o emoji conta como as letras dele).</summary>
+    public const int MaxCustomLength = 40;
+
+    /// <summary>
+    /// (1.7.0) O status personalizado ("🎮 jogando até tarde") sem quebras de linha, caracteres de controle nem invisíveis
+    /// (as marcas de direção viram o texto ao contrário), com até <see cref="MaxCustomLength"/> letras. Vazio: sem status.
+    /// </summary>
+    public static string CleanCustom(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        var builder = new System.Text.StringBuilder(text.Length);
+        foreach (var c in text.Trim())
+        {
+            if (char.IsWhiteSpace(c)) builder.Append(' ');
+            else if (!char.IsControl(c) && (c == '\u200D' || c == '\uFE0F' || char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format)) builder.Append(c);
+        }
+        var clean = builder.ToString().Trim();
+        while (clean.Contains("  ", StringComparison.Ordinal)) clean = clean.Replace("  ", " ", StringComparison.Ordinal);
+        if (clean.Length <= MaxCustomLength) return clean;
+        var cut = MaxCustomLength;
+        if (char.IsHighSurrogate(clean[cut - 1])) cut--;
+        return clean[..cut].TrimEnd();
+    }
+
     /// <summary>O nome do status em português, como aparece nos menus.</summary>
     public static string Label(UserStatus status) => status switch
     {

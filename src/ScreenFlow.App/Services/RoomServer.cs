@@ -487,7 +487,7 @@ public sealed partial class RoomServer
     {
         if (AppServices.DemoMode) return state;
         var presence = AppServices.Presence;
-        return state with { Status = presence.Effective, Activity = presence.PublishedActivity };
+        return state with { Status = presence.Effective, Activity = presence.PublishedActivity, CustomStatus = presence.CustomStatus };
     }
 
     /// <summary>(1.7.0) O status ou a atividade mudaram: anuncia agora, sem esperar outra mudança.</summary>
