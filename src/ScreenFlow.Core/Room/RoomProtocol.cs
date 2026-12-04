@@ -44,6 +44,12 @@ public enum RoomPacketType : byte
     Governance = 19,
     /// <summary>(1.6.0) Digitando/gravando, excluir mensagem e enquete de expulsão (<see cref="ChatControl"/>).</summary>
     ChatControl = 20,
+    /// <summary>(1.7.0) Anúncio assinado de um servidor público (aberto, por broadcast): <see cref="PublicServerPackets"/>.</summary>
+    PublicServerAd = 21,
+    /// <summary>(1.7.0) Pedido de entrada num servidor público (aberto, direto para o dono).</summary>
+    PublicServerJoin = 22,
+    /// <summary>(1.7.0) A resposta do dono: o convite cifrado só para quem pediu e assinado por ele.</summary>
+    PublicServerInvite = 23,
 }
 
 [Flags]
@@ -245,7 +251,7 @@ public static partial class RoomPacket
         if (data.Length < HeaderSize) return false;
         if (BinaryPrimitives.ReadUInt16BigEndian(data) != Magic || data[2] != Version) return false;
         type = (RoomPacketType)data[3];
-        if (type is < RoomPacketType.Presence or > RoomPacketType.ChatControl) return false;
+        if (type is < RoomPacketType.Presence or > RoomPacketType.PublicServerInvite) return false;
         var limit = type switch
         {
             RoomPacketType.Sealed => RoomSeal.MaximumSealedSize,
@@ -257,7 +263,7 @@ public static partial class RoomPacket
         return sender != Guid.Empty;
     }
 
-    private static int WriteHeader(Span<byte> destination, RoomPacketType type, Guid sender)
+    internal static int WriteHeader(Span<byte> destination, RoomPacketType type, Guid sender)
     {
         BinaryPrimitives.WriteUInt16BigEndian(destination, Magic);
         destination[2] = Version;
