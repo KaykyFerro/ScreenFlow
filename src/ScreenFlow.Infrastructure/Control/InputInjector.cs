@@ -45,6 +45,23 @@ public sealed class SendInputInjector : IInputInjector
         }
     }
 
+    /// <summary>(1.7.5) Onde está o ponteiro real, de 0 a 65535 sobre a área de trabalho inteira (para devolvê-lo depois de um clique de outra pessoa).</summary>
+    public (ushort X, ushort Y)? CursorPosition()
+    {
+        if (!GetCursorPos(out var point)) return null;
+        var screen = ScreenAreas.VirtualScreen();
+        if (screen.IsEmpty) return null;
+        return (Normalize(point.X - screen.X, screen.Width), Normalize(point.Y - screen.Y, screen.Height));
+    }
+
+    private static ushort Normalize(int offset, int size) => (ushort)Math.Clamp((long)((offset + 0.5) * 65536.0 / size), 0, 65535);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CursorPoint { public int X, Y; }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out CursorPoint point);
+
     private static void SendKey(RemoteInputEvent e)
     {
         var (useScan, code, extended) = RemoteInputMapping.KeyPlan(e.VirtualKey, MapVirtualKey(e.VirtualKey, MapVkToVscEx), e.Extended);

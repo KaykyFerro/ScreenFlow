@@ -273,7 +273,29 @@ public sealed partial class HostSession : IAsyncDisposable
     // ───────────────────────── Controle remoto do PC (1.6.0) ─────────────────────────
 
     /// <summary>O controle remoto de quem transmite (null: o app não liga o recurso). Só ele executa entrada no PC.</summary>
-    public RemoteControlHost? RemoteInput { get; set; }
+    public RemoteControlHost? RemoteInput
+    {
+        get => _remoteInput;
+        set
+        {
+            _remoteInput = value;
+            // (1.7.5) Quem já estava assistindo também ganha o controle de jogo, que vale sempre.
+            if (value is not null)
+                foreach (var viewer in _viewers.Values) AllowGamepad(viewer);
+        }
+    }
+
+    private volatile RemoteControlHost? _remoteInput;
+
+    /// <summary>
+    /// (1.7.5) O controle de jogo de quem assiste vale sempre, sem pedir (só mouse e teclado esperam o "sim" de quem transmite).
+    /// Quem não pode pelo cargo, quem vê a própria tela e quem entra pelo servidor ficam de fora.
+    /// </summary>
+    private void AllowGamepad(RemoteViewer viewer)
+    {
+        if (RemoteInput is not { } control || viewer.State != ViewerState.Streaming || viewer.IsServer || viewer.IsSelf || !viewer.RemoteInput) return;
+        if (control.EnsureGamepad(viewer.Id, viewer.Name, viewer.Member)) SendQuietly(viewer, new ControlGrantMessage((int)control.ScopeOf(viewer.Id)));
+    }
 
     /// <summary>Uma pessoa pediu para controlar o PC. É só um pedido: nada é liberado até o host aceitar. Chamado fora da thread da interface.</summary>
     public event Action<Guid, string, bool>? ControlRequested;
@@ -292,18 +314,34 @@ public sealed partial class HostSession : IAsyncDisposable
         return outcome;
     }
 
-    public void RevokeControl(Guid viewerId)
+    /// <summary>
+    /// Corta o mouse e o teclado de uma pessoa. Com <paramref name="includeGamepad"/> (botão "Cortar" de quem transmite), o
+    /// controle de jogo que vale sem pedir também sai, até o host liberar de novo.
+    /// </summary>
+    public void RevokeControl(Guid viewerId, bool includeGamepad = false)
     {
-        RemoteInput?.Revoke(viewerId);
-        if (_viewers.TryGetValue(viewerId, out var viewer) && viewer.RemoteInput) SendQuietly(viewer, new ControlGrantMessage(0));
+        RemoteInput?.Revoke(viewerId, includeGamepad);
+        // Mouse e teclado cortados; o controle de jogo, que vale sempre, continua (a não ser que o host o tenha cortado também).
+        if (_viewers.TryGetValue(viewerId, out var viewer) && viewer.RemoteInput) SendQuietly(viewer, new ControlGrantMessage((int)(RemoteInput?.ScopeOf(viewerId) ?? RemoteControlScope.None)));
     }
 
-    /// <summary>Corta o controle de todo mundo (tecla de pânico).</summary>
+    /// <summary>
+    /// (1.7.5) Quem transmite religou o controle de jogo de quem assiste depois da tecla de pânico: vale de novo para todo mundo
+    /// que está assistindo (menos quem o host cortou uma a uma).
+    /// </summary>
+    public void ResumeGamepads()
+    {
+        if (RemoteInput is not { } control) return;
+        control.ResumeGamepads();
+        foreach (var viewer in _viewers.Values) AllowGamepad(viewer);
+    }
+
+    /// <summary>Corta o controle de todo mundo (tecla de pânico), até o controle de jogo que vale sem pedir.</summary>
     public void RevokeAllControl()
     {
         RemoteInput?.RevokeAll();
         foreach (var viewer in _viewers.Values)
-            if (viewer.RemoteInput) SendQuietly(viewer, new ControlGrantMessage(0));
+            if (viewer.RemoteInput) SendQuietly(viewer, new ControlGrantMessage((int)(RemoteInput?.ScopeOf(viewer.Id) ?? RemoteControlScope.None)));
     }
 
     private void HandleControlInput(RemoteViewer viewer, ControlInputMessage message)
@@ -639,8 +677,10 @@ public sealed partial class HostSession : IAsyncDisposable
             var key = SessionCrypto.DeriveMediaKey(secret, transcript);
             CryptographicOperations.ZeroMemory(secret);
             var salt = RandomNumberGenerator.GetBytes(4);
+            // (Segurança, 1.7.5) O nome aparece por cima da tela de quem transmite (na seta do controle remoto) e vai na transmissão:
+            // sem caracteres de controle nem marcas invisíveis (as de direção viram o texto ao contrário), e sem cortar um emoji no meio.
             var name = isServer ? $"Servidor {serverName}"
-                : string.IsNullOrWhiteSpace(hello.ViewerName) ? ip : hello.ViewerName.Trim()[..Math.Min(40, hello.ViewerName.Trim().Length)];
+                : Core.Room.RoomPacket.CleanName(hello.ViewerName) is { Length: > 0 } cleanName ? cleanName : ip;
             viewer = new RemoteViewer(Guid.NewGuid(), name, client, stream, new IPEndPoint(remote.Address, hello.UdpPort), key, salt, hello, ip)
             {
                 Member = verifiedMember,
@@ -685,6 +725,7 @@ public sealed partial class HostSession : IAsyncDisposable
             await viewer.SendAsync(new WelcomeMessage(_options.DeviceName, Convert.ToBase64String(salt), mediaPort, CurrentConfig("conexão"), [.. StreamModes.HostFeatures]), token);
             viewer.State = ViewerState.Streaming;
             SendRemoteSnapshot(viewer);
+            AllowGamepad(viewer);
             _keyframeRequested = true;
             _cameraKeyframeRequested = true;
             _wake.Set();
@@ -705,7 +746,7 @@ public sealed partial class HostSession : IAsyncDisposable
         {
             if (viewer is not null && _viewers.TryRemove(viewer.Id, out _))
             {
-                RemoteInput?.Revoke(viewer.Id);
+                RemoteInput?.Forget(viewer.Id);
                 viewer.Dispose();
                 ViewersChanged?.Invoke();
                 if (viewer.State == ViewerState.Streaming && !isServer) StatusChanged?.Invoke($"{viewer.Name} saiu.");

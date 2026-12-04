@@ -96,6 +96,9 @@ public partial class PlayerView : UserControl
         if (settings.Volume > 0.001) _volumeBeforeMute = settings.Volume;
         _statsShown = settings.ShowStatsOverlay;
         _cameraCorner = settings.PlayerCameraCorner;
+        _cameraFx = settings.PlayerCameraX;
+        _cameraFy = settings.PlayerCameraY;
+        _cameraWidthFraction = settings.PlayerCameraWidth;
         PartySpectrum.Source = () => Session.AudioMeter;
 
         session.FrameReady += frame => Interlocked.Exchange(ref _pending, frame);
@@ -139,6 +142,7 @@ public partial class PlayerView : UserControl
             UpdateOverlayVisibility();
             // (1.6.3) Escondido (outra tela do ScreenFlow, painel fechado), o player não pode continuar pegando o teclado.
             if (!IsVisible) StopControl();
+            else RefreshControl();
         };
         _controlGeometry.Tick += (_, _) => UpdateControlGeometry();
         SizeChanged += (_, _) =>
@@ -618,44 +622,172 @@ public partial class PlayerView : UserControl
         CameraButton.ToolTip = _cameraHidden ? "Mostrar a câmera (C)" : arriving ? "Esconder a câmera (C)" : "A câmera de quem transmite ainda não chegou (C esconde)";
     }
 
-    /// <summary>Largura de uns 22% do player (entre 200 e 440), na proporção da câmera.</summary>
-    private void ResizeCameraPip()
-    {
-        var width = Math.Round(Math.Clamp(ActualWidth * 0.22, 200, 440));
-        var aspect = _cameraBitmap is { PixelWidth: > 0 } bitmap ? bitmap.PixelHeight / (double)bitmap.PixelWidth
+    // (1.7.5) A webcam de quem transmite fica onde quem assiste quiser: arrasta para mudar de lugar, puxa o canto de baixo (ou usa a
+    // rodinha) para mudar o tamanho. A posição e o tamanho valem em frações do player (CameraPipLayout) e ficam guardados.
+    private double _cameraFx = -1, _cameraFy = -1, _cameraWidthFraction;
+    private enum PipDrag { None, Move, Resize }
+    private PipDrag _pipDrag;
+    private bool _pipMoved;
+    private Point _pipStart;
+    private double _pipStartX, _pipStartY, _pipStartWidth;
+
+    private double CameraAspect()
+        => _cameraBitmap is { PixelWidth: > 0 } bitmap ? bitmap.PixelHeight / (double)bitmap.PixelWidth
             : CameraBrush.ImageSource is BitmapSource { PixelWidth: > 0 } source ? source.PixelHeight / (double)source.PixelWidth
             : 9 / 16.0;
-        CameraPip.Width = width;
-        CameraPip.Height = Math.Round(width * Math.Clamp(aspect, 0.4, 1.4));
+
+    /// <summary>O tamanho e o lugar do quadrinho no player (o player mudou de tamanho, a câmera chegou ou a pessoa mexeu).</summary>
+    private void ResizeCameraPip() => PlaceCameraPip();
+
+    private (double Width, double Height, double X, double Y) CameraBox()
+    {
+        var aspect = Math.Clamp(CameraAspect(), 0.4, 1.4);
+        var width = CameraPipLayout.Width(ActualWidth, ActualHeight, aspect, _cameraWidthFraction);
+        var height = Math.Round(width * aspect);
+        var (x, y) = CameraPipLayout.Place(ActualWidth, ActualHeight, width, height, _cameraFx, _cameraFy, _cameraCorner);
+        return (width, height, x, y);
     }
 
-    /// <summary>Em cima à direita (longe da barra e das estatísticas), embaixo à direita ou embaixo à esquerda.</summary>
-    private (HorizontalAlignment Horizontal, VerticalAlignment Vertical, Thickness Margin) CameraPlacement => _cameraCorner switch
+    /// <summary>A posição inicial da janelinha sobreposta (canto de cima à esquerda do quadrinho).</summary>
+    private (HorizontalAlignment Horizontal, VerticalAlignment Vertical, Thickness Margin) CameraPlacement
     {
-        1 => (HorizontalAlignment.Right, VerticalAlignment.Bottom, new Thickness(0, 0, 24, 96)),
-        2 => (HorizontalAlignment.Left, VerticalAlignment.Bottom, new Thickness(24, 0, 0, 96)),
-        _ => (HorizontalAlignment.Right, VerticalAlignment.Top, new Thickness(0, 24, 24, 0)),
-    };
+        get
+        {
+            var (_, _, x, y) = CameraBox();
+            return (HorizontalAlignment.Left, VerticalAlignment.Top, new Thickness(x, y, 0, 0));
+        }
+    }
 
     private void PlaceCameraPip()
     {
-        var (horizontal, vertical, margin) = CameraPlacement;
+        if (ActualWidth <= 0 || ActualHeight <= 0) return;
+        var (width, height, x, y) = CameraBox();
+        CameraPip.Width = width;
+        CameraPip.Height = height;
         if (_cameraOverlay is not null)
         {
-            _cameraOverlay.SetPlacement(horizontal, vertical, margin);
+            _cameraOverlay.SetPlacement(HorizontalAlignment.Left, VerticalAlignment.Top, new Thickness(x, y, 0, 0));
             return;
         }
-        CameraPip.HorizontalAlignment = horizontal;
-        CameraPip.VerticalAlignment = vertical;
-        CameraPip.Margin = margin;
+        CameraPip.HorizontalAlignment = HorizontalAlignment.Left;
+        CameraPip.VerticalAlignment = VerticalAlignment.Top;
+        CameraPip.Margin = new Thickness(x, y, 0, 0);
+    }
+
+    /// <summary>Onde o mouse está na tela, em pixels (não muda quando a janelinha sobreposta se mexe junto).</summary>
+    private static Point ScreenPoint(FrameworkElement element, MouseEventArgs e) => element.PointToScreen(e.GetPosition(element));
+
+    private double PipScale => Math.Max(0.5, VisualTreeHelper.GetDpi(CameraPip).DpiScaleX);
+
+    private void BeginPipDrag(FrameworkElement source, MouseButtonEventArgs e, PipDrag kind)
+    {
+        var (width, _, x, y) = CameraBox();
+        _pipDrag = kind;
+        _pipMoved = false;
+        _pipStart = ScreenPoint(source, e);
+        _pipStartX = x;
+        _pipStartY = y;
+        _pipStartWidth = width;
+        source.CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void CameraPip_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        // Duas vezes seguidas: volta para o próximo canto (e esquece a posição escolhida).
+        if (e.ClickCount == 2)
+        {
+            _cameraCorner = (_cameraCorner + 1) % 3;
+            _cameraFx = _cameraFy = -1;
+            SaveCameraPlacement();
+            PlaceCameraPip();
+            e.Handled = true;
+            return;
+        }
+        BeginPipDrag(CameraPip, e, PipDrag.Move);
+    }
+
+    private void CameraPip_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (_pipDrag != PipDrag.Move || e.LeftButton != MouseButtonState.Pressed) return;
+        var now = ScreenPoint(CameraPip, e);
+        var dx = (now.X - _pipStart.X) / PipScale;
+        var dy = (now.Y - _pipStart.Y) / PipScale;
+        if (!_pipMoved && Math.Abs(dx) < 3 && Math.Abs(dy) < 3) return;
+        _pipMoved = true;
+        (_cameraFx, _cameraFy) = CameraPipLayout.Fractions(ActualWidth, ActualHeight, CameraPip.Width, CameraPip.Height, _pipStartX + dx, _pipStartY + dy);
+        PlaceCameraPip();
+        e.Handled = true;
     }
 
     private void CameraPip_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        _cameraCorner = (_cameraCorner + 1) % 3;
-        AppServices.Settings.Current.PlayerCameraCorner = _cameraCorner;
-        PlaceCameraPip();
+        if (_pipDrag != PipDrag.Move) return;
+        EndPipDrag(CameraPip);
         e.Handled = true;
+    }
+
+    private void CameraPip_LostMouseCapture(object sender, MouseEventArgs e)
+    {
+        // A captura se perdeu no meio (outra janela tomou o mouse): o que já foi mexido fica guardado.
+        if (_pipDrag == PipDrag.None) return;
+        _pipDrag = PipDrag.None;
+        SaveCameraPlacement();
+    }
+
+    private void EndPipDrag(FrameworkElement source)
+    {
+        _pipDrag = PipDrag.None;
+        source.ReleaseMouseCapture();
+        if (_pipMoved) SaveCameraPlacement();
+    }
+
+    private void CameraGrip_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) => BeginPipDrag(CameraGrip, e, PipDrag.Resize);
+
+    private void CameraGrip_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (_pipDrag != PipDrag.Resize || e.LeftButton != MouseButtonState.Pressed) return;
+        var now = ScreenPoint(CameraGrip, e);
+        // Maior para a direita e para baixo; a largura manda e a altura segue a proporção da câmera.
+        var aspect = Math.Clamp(CameraAspect(), 0.4, 1.4);
+        var delta = ((now.X - _pipStart.X) + (now.Y - _pipStart.Y) / aspect) / 2 / PipScale;
+        _pipMoved = true;
+        ResizeCameraTo(_pipStartWidth + delta, _pipStartX, _pipStartY);
+        e.Handled = true;
+    }
+
+    private void CameraGrip_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_pipDrag != PipDrag.Resize) return;
+        EndPipDrag(CameraGrip);
+        e.Handled = true;
+    }
+
+    private void CameraPip_MouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        var (width, _, x, y) = CameraBox();
+        ResizeCameraTo(width * Math.Pow(1.07, e.Delta / 120.0), x, y);
+        SaveCameraPlacement();
+        e.Handled = true;
+    }
+
+    /// <summary>Muda a largura mantendo o canto de cima à esquerda onde está (o quadrinho não pula).</summary>
+    private void ResizeCameraTo(double width, double x, double y)
+    {
+        _cameraWidthFraction = CameraPipLayout.FractionOf(width, ActualWidth);
+        var aspect = Math.Clamp(CameraAspect(), 0.4, 1.4);
+        var real = CameraPipLayout.Width(ActualWidth, ActualHeight, aspect, _cameraWidthFraction);
+        (_cameraFx, _cameraFy) = CameraPipLayout.Fractions(ActualWidth, ActualHeight, real, Math.Round(real * aspect), x, y);
+        PlaceCameraPip();
+    }
+
+    private void SaveCameraPlacement()
+    {
+        var settings = AppServices.Settings.Current;
+        settings.PlayerCameraCorner = _cameraCorner;
+        settings.PlayerCameraX = _cameraFx;
+        settings.PlayerCameraY = _cameraFy;
+        settings.PlayerCameraWidth = _cameraWidthFraction;
     }
 
     private void Camera_Click(object sender, RoutedEventArgs e) => ToggleCamera();
@@ -877,6 +1009,7 @@ public partial class PlayerView : UserControl
     // ───────────────────────── Controle remoto do PC (1.6.0) ─────────────────────────
 
     private RemoteInputCapture? _capture;
+    private RemoteInputCapture? _padCapture;
     private bool _controlAsked;
     private string? _controlNote;
     private bool _controlCut;
@@ -898,6 +1031,8 @@ public partial class PlayerView : UserControl
         if (_controlsShown && ScreenRectOf(ControlBar) is { } bar) passThrough.Add(bar);
         foreach (var popup in new[] { RemoteQualityPopup, RemoteAppsPopup })
             if (popup.IsOpen && popup.Child is FrameworkElement child && ScreenRectOf(child) is { } open) passThrough.Add(open);
+        // (1.7.5) A webcam também é do player: controlando o PC, arrastar ou redimensionar a câmera não vai clicar no host.
+        if (CameraPip.IsVisible && ScreenRectOf(CameraPip) is { } camera) passThrough.Add(camera);
         var config = Session.Config;
         // (1.7.0) O teclado só vai para o host com o foco no player: na chamada, o chat e os outros quadros ficam na mesma janela.
         return new CaptureGeometry(handle, area, config?.Width ?? 0, config?.Height ?? 0, [.. passThrough], KeysToHost: IsKeyboardFocusWithin);
@@ -920,8 +1055,28 @@ public partial class PlayerView : UserControl
 
     private void UpdateControlGeometry()
     {
-        if (_capture is not { Running: true } capture) { _controlGeometry.Stop(); return; }
-        capture.Update(ControlGeometry());
+        var geometry = _capture is { Running: true } || _padCapture is { Running: true } ? ControlGeometry() : null;
+        if (_capture is not { Running: true } && _padCapture is not { Running: true }) { _controlGeometry.Stop(); return; }
+        if (_capture is { Running: true } capture) capture.Update(geometry);
+        if (_padCapture is { Running: true } pad) pad.Update(geometry);
+    }
+
+    private static RemoteControlScope PcScope(RemoteControlScope scope) => scope & (RemoteControlScope.Mouse | RemoteControlScope.Keyboard);
+
+    /// <summary>
+    /// (1.7.5) O controle de jogo de quem assiste vale sempre (o host não precisa liberar): com o player na frente, o controle
+    /// ligado neste PC vai para o jogo do host. Só ele; mouse e teclado continuam do PC de quem assiste até o host liberar.
+    /// </summary>
+    private void EnsureGamepad(bool wanted)
+    {
+        if (!wanted)
+        {
+            if (_padCapture is { Running: true } running) running.Stop();
+            return;
+        }
+        if (_capture is { Running: true } || _padCapture is { Running: true }) return;
+        _padCapture ??= new RemoteInputCapture(Session, Dispatcher, () => { });
+        if (_padCapture.Start(ControlGeometry(), gamepadOnly: true)) _controlGeometry.Start();
     }
 
     /// <summary>
@@ -932,8 +1087,12 @@ public partial class PlayerView : UserControl
     {
         if (_demo || _shuttingDown) return;
         var available = Session.ControlAvailable && _mode == StreamMode.Screen && Session.State == ConnectionState.Connected;
-        var scope = available ? Session.ControlScope : RemoteControlScope.None;
-        if (scope == RemoteControlScope.None) StopControl();
+        var all = available ? Session.ControlScope : RemoteControlScope.None;
+        // Só mouse e teclado dependem do "sim" do host; o controle de jogo vale sempre.
+        var scope = PcScope(all);
+        if (scope == RemoteControlScope.None && _capture is { Running: true }) _capture.Stop();
+        // Com mouse e teclado em uso, a captura completa já leva o controle de jogo; senão, o controle de jogo anda sozinho.
+        EnsureGamepad(all.HasFlag(RemoteControlScope.Gamepad) && IsVisible && _capture is not { Running: true });
         var running = _capture is { Running: true };
         ControlButton.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
         var text = running ? $"Controlando ({Describe(scope)}) · Ctrl+Alt+Home para sair"
@@ -941,9 +1100,8 @@ public partial class PlayerView : UserControl
             : _controlNote == ControlGrantMessage.NoteNotAllowed ? "Seu cargo neste servidor não deixa pedir controle remoto"
             : _controlAsked ? "Pedido enviado: quem transmite decide"
             : _controlCut ? "Quem transmite cortou o controle"
+            : _padCapture is { Running: true } ? "Controle de jogo ligado (mouse e teclado: peça ao host)"
             : string.Empty;
-        if (scope != RemoteControlScope.None && _controlNote == ControlGrantMessage.NoteNoGamepadDriver && !running)
-            text += " (o controle de jogo não: falta o driver no PC de quem transmite)";
         ControlLabel.Text = text;
         ControlLabel.Visibility = available && text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ControlButton.ToolTip = running ? "Parar de controlar (Ctrl+Alt+Home)"
@@ -963,11 +1121,12 @@ public partial class PlayerView : UserControl
     {
         var scope = Session.ControlScope;
         // Quem transmite cortou (botão, tecla de pânico): fica escrito, para não parecer que travou.
+        scope = PcScope(scope);
         _controlCut = scope == RemoteControlScope.None && _lastControlScope != RemoteControlScope.None;
         _lastControlScope = scope;
-        if (Session.ControlScope != RemoteControlScope.None) _controlAsked = false;
+        if (scope != RemoteControlScope.None) _controlAsked = false;
         // Só a resposta mais nova vale (um "não pode" antigo some quando o host libera).
-        _controlNote = note ?? (Session.ControlScope == RemoteControlScope.None ? null : _controlNote);
+        _controlNote = note ?? (scope == RemoteControlScope.None ? null : _controlNote);
         if (note == ControlGrantMessage.NoteNotAllowed) _controlAsked = false;
         RefreshControl();
     }
@@ -984,7 +1143,7 @@ public partial class PlayerView : UserControl
     private async void Control_Click(object sender, RoutedEventArgs e)
     {
         if (_capture is { Running: true }) { StopControl(); return; }
-        if (Session.ControlScope == RemoteControlScope.None)
+        if (PcScope(Session.ControlScope) == RemoteControlScope.None)
         {
             _controlNote = null;
             _controlCut = false;
@@ -994,6 +1153,8 @@ public partial class PlayerView : UserControl
             RefreshControl();
             return;
         }
+        // A captura completa (mouse, teclado e controle de jogo) toma o lugar da que só levava o controle de jogo.
+        if (_padCapture is { Running: true } padOnly) padOnly.Stop();
         _capture ??= CreateCapture();
         _capture.Start(ControlGeometry());
         _controlGeometry.Start();
@@ -1022,6 +1183,7 @@ public partial class PlayerView : UserControl
     {
         _controlGeometry.Stop();
         if (_capture is { Running: true } capture) capture.Stop();
+        if (_padCapture is { Running: true } pad) pad.Stop();
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]

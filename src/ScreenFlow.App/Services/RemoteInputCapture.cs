@@ -57,6 +57,7 @@ internal sealed class RemoteInputCapture : IDisposable
     private volatile bool _wasForeground;
     private bool _wasKeys;
     private int _padIndex = -1;
+    private long _nextPadScan;
 
     public RemoteInputCapture(ViewerSession session, Dispatcher dispatcher, Action stopped)
     {
@@ -68,6 +69,15 @@ internal sealed class RemoteInputCapture : IDisposable
     }
 
     public bool Running => _cancel is not null;
+
+    /// <summary>
+    /// (1.7.5) Só o controle de jogo (sem ganchos de mouse e teclado): é o que vale sempre para quem assiste, sem pedir ao host.
+    /// Mouse e teclado do PC de quem assiste não são tocados.
+    /// </summary>
+    public bool GamepadOnly { get; private set; }
+
+    /// <summary>Alguma captura (de teclado e mouse, ou só do controle de jogo) está rodando agora, neste ou em outro player.</summary>
+    public static bool AnyRunning => _active is not null;
 
     /// <summary>A pessoa apertou Ctrl+Alt+Home (na thread da interface, antes de parar).</summary>
     public event Action? ExitPressed;
@@ -82,20 +92,27 @@ internal sealed class RemoteInputCapture : IDisposable
     public void Update(CaptureGeometry? geometry) => _geometry = geometry;
 
     /// <summary>Começa a capturar. Na thread da interface.</summary>
-    public void Start(CaptureGeometry? geometry)
+    public bool Start(CaptureGeometry? geometry, bool gamepadOnly = false)
     {
-        if (Running) return;
+        if (Running) return true;
+        // O controle de jogo sozinho não toma o lugar de ninguém (nem de outro player): só a captura completa faz isso.
+        if (gamepadOnly && _active is not null) return false;
         if (_active is { } other && !ReferenceEquals(other, this)) other.Stop();
+        GamepadOnly = gamepadOnly;
         _active = this;
         _geometry = geometry;
         _cancel = new CancellationTokenSource();
         _pad.Reset();
-        var ready = new ManualResetEventSlim();
-        _hookThread = new Thread(() => HookLoop(ready)) { IsBackground = true, Name = "ScreenFlow-controle-remoto", Priority = ThreadPriority.AboveNormal };
-        _hookThread.Start();
-        ready.Wait(TimeSpan.FromSeconds(2));
+        if (!gamepadOnly)
+        {
+            var ready = new ManualResetEventSlim();
+            _hookThread = new Thread(() => HookLoop(ready)) { IsBackground = true, Name = "ScreenFlow-controle-remoto", Priority = ThreadPriority.AboveNormal };
+            _hookThread.Start();
+            ready.Wait(TimeSpan.FromSeconds(2));
+        }
         var token = _cancel.Token;
         _sender = Task.Run(() => SendLoopAsync(token));
+        return true;
     }
 
     public void Stop()
@@ -238,7 +255,10 @@ internal sealed class RemoteInputCapture : IDisposable
         var batch = new List<RemoteInputEvent>(RemoteInputCodec.MaxEventsPerPacket);
         while (!token.IsCancellationRequested)
         {
-            try { await Task.Delay(8, token); } catch (OperationCanceledException) { return; }
+            // (1.7.5) O controle de jogo sozinho fica ligado enquanto se assiste: sem controle plugado (ou com o player atrás de outra janela)
+            // não precisa acordar 125 vezes por segundo; com controle e player na frente, o ritmo é o de sempre.
+            var idle = GamepadOnly && (_padIndex < 0 || !InForeground(_geometry));
+            try { await Task.Delay(idle ? 250 : 8, token); } catch (OperationCanceledException) { return; }
             var foreground = InForeground(_geometry);
             var keys = KeysToHost(_geometry);
             if (_wasKeys && !keys && foreground)
@@ -280,6 +300,10 @@ internal sealed class RemoteInputCapture : IDisposable
         try
         {
             if (_padIndex >= 0 && XInputGetState(_padIndex, out var current) == 0) return ToState(current);
+            // Sem controle ligado, procurar nas 4 portas a cada 8 ms pesa (o XInput é lento para as portas vazias): olha a cada 1 s.
+            var now = Environment.TickCount64;
+            if (_padIndex < 0 && now < _nextPadScan) return null;
+            _nextPadScan = now + 1_000;
             for (var i = 0; i < 4; i++)
                 if (XInputGetState(i, out var state) == 0) { _padIndex = i; return ToState(state); }
             _padIndex = -1;

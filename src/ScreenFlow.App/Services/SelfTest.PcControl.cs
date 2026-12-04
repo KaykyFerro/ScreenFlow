@@ -60,13 +60,26 @@ public static partial class SelfTest
                 line("FALHOU: o viewer não vê o controle remoto do host.");
                 return false;
             }
-            var sentWithoutGrant = await viewer.SendControlInputAsync([RemoteInputEvent.KeyEvent(0x41, 0x1E, true, false)]);
+            // (1.7.5) O controle de jogo vale sempre (sem pedir): o host já avisou o viewer e o controle virtual responde. Teclado e mouse não.
+            var gamepadOn = await WaitAsync(() => viewer.ControlScope == RemoteControlScope.Gamepad, 5);
+            var firstPad = new GamepadState(0x2000, 7, 0, 0, 0, 0, 0);
+            var padWithoutGrant = gamepadOn && await viewer.SendControlInputAsync([RemoteInputEvent.PadEvent(firstPad)])
+                                  && await WaitAsync(() => pads.States.Contains(firstPad), 5);
+            await viewer.SendControlInputAsync([RemoteInputEvent.KeyEvent(0x5A, 0x2C, true, false), RemoteInputEvent.Move(100, 100), RemoteInputEvent.MouseButtonEvent(0, true)]);
+            await Task.Delay(400);
+            var sentWithoutGrant = injector.Events.Any(e => e.Kind is RemoteInputKind.Key or RemoteInputKind.MouseMove or RemoteInputKind.MouseButton);
+            line($"Controle remoto: controle de jogo {(padWithoutGrant ? "vale sem pedir" : "NÃO funcionou sem pedir")}; teclado e mouse {(sentWithoutGrant ? "VAZARAM sem liberação" : "ficaram barrados sem liberação")}.");
+            if (!padWithoutGrant)
+            {
+                line("FALHOU: o controle de jogo deveria valer sempre.");
+                return false;
+            }
             var requested = await viewer.RequestControlAsync(wantsGamepad: true);
             var request = await asked.Task.WaitAsync(TimeSpan.FromSeconds(5)).ContinueWith(t => t.IsCompletedSuccessfully ? t.Result : default);
             line($"Controle remoto: pedido {(requested && request.Id != Guid.Empty ? "chegou ao host" : "não chegou")} (controle de jogo: {(request.Gamepad ? "sim" : "não")}).");
             if (sentWithoutGrant || request.Id == Guid.Empty)
             {
-                line(sentWithoutGrant ? "FALHOU: o viewer mandou entrada sem liberação." : "FALHOU: o pedido de controle não chegou ao host.");
+                line(sentWithoutGrant ? "FALHOU: teclado ou mouse passaram sem liberação." : "FALHOU: o pedido de controle não chegou ao host.");
                 return false;
             }
 
@@ -92,9 +105,25 @@ public static partial class SelfTest
             ok &= keys == 48 && clicks == 2 && shiftReleased && states.Contains(pad) && states[^1].IsNeutral;
 
             host.RevokeControl(request.Id);
-            var revoked = await WaitAsync(() => viewer.ControlScope == RemoteControlScope.None, 5);
-            var blockedAfter = !await viewer.SendControlInputAsync([RemoteInputEvent.KeyEvent(0x41, 0x1E, true, false)]);
+            // Mouse e teclado cortados; o controle de jogo, que vale sempre, continua.
+            var revoked = await WaitAsync(() => viewer.ControlScope == RemoteControlScope.Gamepad, 5);
+            var keysBefore = injector.Events.Count(e => e.Kind == RemoteInputKind.Key && e.VirtualKey == 0x5A);
+            await viewer.SendControlInputAsync([RemoteInputEvent.KeyEvent(0x5A, 0x2C, true, false)]);
+            await Task.Delay(400);
+            var blockedAfter = injector.Events.Count(e => e.Kind == RemoteInputKind.Key && e.VirtualKey == 0x5A) == keysBefore;
             ok &= revoked && blockedAfter;
+
+            // (Segurança) A tecla de pânico corta até o controle de jogo que vale sem pedir, e ele só volta quando o host religa.
+            host.RevokeAllControl();
+            var panicCut = await WaitAsync(() => viewer.ControlScope == RemoteControlScope.None, 5);
+            var padsBefore = pads.States.Count;
+            await viewer.SendControlInputAsync([RemoteInputEvent.PadEvent(firstPad)]);
+            await Task.Delay(400);
+            var padBlocked = pads.States.Count == padsBefore;
+            host.ResumeGamepads();
+            var padBack = await WaitAsync(() => viewer.ControlScope == RemoteControlScope.Gamepad, 5);
+            line($"Controle remoto: pânico {(panicCut && padBlocked ? "cortou até o controle de jogo" : "NÃO cortou o controle de jogo")}; religar {(padBack ? "devolveu" : "não devolveu")} o controle de jogo.");
+            ok &= panicCut && padBlocked && padBack;
 
             // O cargo não deixa: o pedido recebe resposta (antes ficava "pedido enviado" para sempre).
             using var denied = new RemoteControlHost(injector, pads, new NobodyMayAsk());

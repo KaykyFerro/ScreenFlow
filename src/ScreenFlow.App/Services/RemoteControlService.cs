@@ -17,6 +17,7 @@ public sealed class RemoteControlService(Dispatcher dispatcher)
     private RemoteControlHost? _host;
     private HostSession? _session;
     private PanicHotkey? _panic;
+    private Windows.RemotePointerOverlay? _pointers;
     private readonly Dictionary<Guid, (string Name, bool Gamepad)> _requests = [];
 
     /// <summary>Ponto de integração com os cargos do servidor: a permissão "liberar controle remoto". O padrão deixa o host decidir.</summary>
@@ -45,6 +46,8 @@ public sealed class RemoteControlService(Dispatcher dispatcher)
         _host = new RemoteControlHost(new SendInputInjector(), _pads, Authority, () => session.InputArea);
         _host.Changed += () => dispatcher.BeginInvoke(() => Changed?.Invoke());
         _session = session;
+        // (1.7.5) Cada pessoa que controla o mouse ganha uma seta própria por cima da tela (o ponteiro de quem transmite não é usado).
+        _pointers = new Windows.RemotePointerOverlay(_host);
         session.RemoteInput = _host;
         session.ControlRequested += OnRequested;
         session.ViewersChanged += OnViewersChanged;
@@ -66,6 +69,8 @@ public sealed class RemoteControlService(Dispatcher dispatcher)
         _session = null;
         _panic?.Dispose();
         _panic = null;
+        _pointers?.Dispose();
+        _pointers = null;
         _host?.Dispose();
         _host = null;
         _requests.Clear();
@@ -106,9 +111,20 @@ public sealed class RemoteControlService(Dispatcher dispatcher)
         return outcome;
     }
 
-    public void Revoke(Guid viewerId)
+    /// <summary>Corta o mouse e o teclado de uma pessoa; com <paramref name="includeGamepad"/>, também o controle de jogo dela.</summary>
+    public void Revoke(Guid viewerId, bool includeGamepad = false)
     {
-        _session?.RevokeControl(viewerId);
+        _session?.RevokeControl(viewerId, includeGamepad);
+        Changed?.Invoke();
+    }
+
+    /// <summary>A tecla de pânico desligou o controle de jogo de quem assiste (até quem transmite religar).</summary>
+    public bool GamepadsPaused => _host?.GamepadsPaused == true;
+
+    /// <summary>Quem transmite religa o controle de jogo de quem assiste depois do pânico.</summary>
+    public void ResumeGamepads()
+    {
+        _session?.ResumeGamepads();
         Changed?.Invoke();
     }
 

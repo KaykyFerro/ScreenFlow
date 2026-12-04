@@ -14,11 +14,25 @@ public enum GrantOutcome
 public sealed record ControlGrantInfo(Guid ViewerId, string Name, RemoteControlScope Scope);
 
 /// <summary>
+/// (1.7.5) A seta de uma pessoa que controla o mouse: no lugar de mexer no ponteiro real do host, cada pessoa ganha a sua seta
+/// (cor própria e o nome), desenhada por cima da tela. X e Y são a posição na área de trabalho inteira (0 a 65535, como o
+/// <c>SendInput</c> com <c>MOUSEEVENTF_VIRTUALDESK</c>).
+/// </summary>
+public sealed record RemotePointer(Guid ViewerId, string Name, uint Color, ushort X, ushort Y, bool Holding);
+
+/// <summary>
 /// O lado de quem transmite do controle remoto (1.6.0): guarda quem está liberado e para quê, passa a entrada pela
 /// <see cref="RemoteInputGate"/> e só então executa no Windows. Nada é liberado por padrão e nada vem de quem assiste:
-/// só <see cref="Grant"/>, chamado pelo host, liga. <see cref="Revoke"/> e <see cref="RevokeAll"/> (tecla de pânico) cortam na
-/// hora e soltam tudo que estava pressionado.
+/// só <see cref="Grant"/>, chamado pelo host, liga (mouse e teclado). <see cref="Revoke"/> e <see cref="RevokeAll"/> (tecla de
+/// pânico) cortam na hora e soltam tudo que estava pressionado.
 /// </summary>
+/// <remarks>
+/// (1.7.5) O controle de jogo é a exceção: <see cref="EnsureGamepad"/> o deixa sempre ligado para quem assiste (o controle
+/// virtual só nasce quando a pessoa mexe no dela). Mouse e teclado continuam só com o "sim" de quem transmite. O mouse não usa o
+/// ponteiro de quem transmite: cada pessoa tem uma seta (<see cref="Pointers"/>); o ponteiro real só vai até a seta durante um
+/// clique ou uma rolagem e volta para onde estava. Só uma pessoa segura um botão por vez: enquanto isso, os cliques das outras
+/// esperam (ficam descartados).
+/// </remarks>
 /// <remarks>
 /// (Segurança) <paramref name="area"/> diz onde o mouse pode andar (a área transmitida, <see cref="RemoteInputArea"/>): o
 /// movimento é levado para lá e preso dentro dela; quando ela não existe (janela minimizada, câmera, festa), o movimento
@@ -30,15 +44,119 @@ public sealed class RemoteControlHost(IInputInjector injector, IVirtualPadFactor
     private readonly object _gate = new();
     private readonly Dictionary<Guid, Entry> _entries = [];
     private readonly IRemoteControlAuthority _authority = authority ?? new HostOnlyAuthority();
+    private Guid? _holder;
+    private (ushort X, ushort Y)? _hostCursor;
+    private long _pointerVersion;
+    private long _now;
+    private int _heldButtons;
+    private long _nextPadCreate;
+    private bool _gamepadsPaused;
+    private readonly HashSet<Guid> _gamepadBlocked = [];
+
+    /// <summary>
+    /// (Segurança, 1.7.5) Quantos controles virtuais podem existir juntos no PC de quem transmite. O XInput só enxerga 4, e o
+    /// controle de jogo agora vale sem pedir: sem limite, quem assiste conseguiria encher o PC de dispositivos.
+    /// </summary>
+    public const int MaxVirtualPads = 4;
+
+    /// <summary>(Segurança) Espera mínima entre criar um controle virtual e outro (cada um é um dispositivo novo no Windows, com som).</summary>
+    public const int PadCreateSpacingMs = 1_000;
+
+    /// <summary>
+    /// (Segurança) Quem segura um botão do mouse sem mandar nada há este tempo perde a vez quando outra pessoa clica: a conexão
+    /// dela pode ter travado, e o botão preso no PC de quem transmite bloquearia o clique de todo mundo.
+    /// </summary>
+    public const int StaleHoldMs = 10_000;
+
+    /// <summary>
+    /// (Segurança) Botões que só valem com o "sim" de quem transmite: o botão Xbox (Guide, 0x0400) abre a Xbox Game Bar e o
+    /// Steam Big Picture, que com o controle chegam a abrir programas e a mexer no mouse; 0x0800 não existe no XInput.
+    /// </summary>
+    public const ushort UnsolicitedBlockedButtons = 0x0400 | 0x0800;
 
     /// <summary>Mudou quem está liberado. Chamado fora da thread da interface.</summary>
     public event Action? Changed;
 
     public bool GamepadDriverAvailable => pads.DriverAvailable;
 
+    /// <summary>
+    /// A tecla de pânico (ou "Cortar tudo agora") desligou o controle de jogo de quem assiste: ele só volta com
+    /// <see cref="ResumeGamepads"/> (ação de quem transmite) ou para quem o host liberar.
+    /// </summary>
+    public bool GamepadsPaused
+    {
+        get { lock (_gate) return _gamepadsPaused; }
+    }
+
+    /// <summary>Quem transmite religou o controle de jogo de quem assiste depois do pânico.</summary>
+    public void ResumeGamepads()
+    {
+        lock (_gate) _gamepadsPaused = false;
+        Changed?.Invoke();
+    }
+
+    /// <summary>Quem está controlando de verdade (mouse ou teclado). Quem só tem o controle de jogo sempre ligado não entra aqui.</summary>
     public IReadOnlyList<ControlGrantInfo> Grants
     {
-        get { lock (_gate) return [.. _entries.Select(p => new ControlGrantInfo(p.Key, p.Value.Name, p.Value.Gate.Scope))]; }
+        get
+        {
+            lock (_gate)
+                return [.. _entries.Where(p => (p.Value.Gate.Scope & (RemoteControlScope.Mouse | RemoteControlScope.Keyboard)) != 0)
+                    .Select(p => new ControlGrantInfo(p.Key, p.Value.Name, p.Value.Gate.Scope))];
+        }
+    }
+
+    /// <summary>Muda toda vez que uma seta anda, aparece ou some (a tela confere isso a cada quadro, sem receber um aviso por movimento).</summary>
+    public long PointerVersion => Interlocked.Read(ref _pointerVersion);
+
+    /// <summary>As setas de quem controla o mouse agora (só quem já mexeu o mouse).</summary>
+    public IReadOnlyList<RemotePointer> Pointers
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _entries.Where(p => p.Value.HasPointer && p.Value.Gate.Scope.HasFlag(RemoteControlScope.Mouse))
+                    .Select(p => new RemotePointer(p.Key, p.Value.Name, p.Value.Color, p.Value.PointerX, p.Value.PointerY, _holder == p.Key))];
+        }
+    }
+
+    /// <summary>
+    /// O controle de jogo de quem assiste vale sempre (sem pedir): só cria o registro, o controle virtual nasce na primeira vez
+    /// que a pessoa mexe no dela. Falso quando o cargo dela não deixa. Mouse e teclado continuam desligados.
+    /// </summary>
+    public bool EnsureGamepad(Guid viewerId, string name, Guid? member = null)
+    {
+        if (!_authority.MayRequestRemoteControl(member)) return false;
+        lock (_gate)
+        {
+            // (Segurança) Depois do pânico, ou para quem o host cortou, o controle de jogo não volta sozinho.
+            if (_gamepadsPaused || _gamepadBlocked.Contains(viewerId)) return false;
+            if (_entries.TryGetValue(viewerId, out var existing)) { existing.Baseline = true; return true; }
+            _entries[viewerId] = new Entry(name, new RemoteInputGate(RemoteControlScope.Gamepad), PickColor()) { Id = viewerId, Baseline = true };
+        }
+        return true;
+    }
+
+    /// <summary>A pessoa saiu: tira tudo dela (solta o que estava pressionado) de vez, mesmo o controle de jogo.</summary>
+    public void Forget(Guid viewerId)
+    {
+        Entry? entry;
+        lock (_gate)
+        {
+            _gamepadBlocked.Remove(viewerId);
+            if (!_entries.Remove(viewerId, out entry)) return;
+            Release(entry);
+            entry.Pad?.Dispose();
+            if (_holder == viewerId) EndHold();
+            Interlocked.Increment(ref _pointerVersion);
+        }
+        if ((entry.Gate.Scope & (RemoteControlScope.Mouse | RemoteControlScope.Keyboard)) != 0) Changed?.Invoke();
+    }
+
+    private uint PickColor()
+    {
+        var used = _entries.Values.Select(e => e.Color).ToHashSet();
+        return PointerPalette.Pick(used, Random.Shared);
     }
 
     /// <summary>Os cargos deixam esta pessoa pedir controle remoto (quem transmite ainda decide se libera).</summary>
@@ -49,70 +167,94 @@ public sealed class RemoteControlHost(IInputInjector injector, IVirtualPadFactor
         lock (_gate) return _entries.TryGetValue(viewerId, out var entry) ? entry.Gate.Scope : RemoteControlScope.None;
     }
 
-    /// <summary>Quem transmite libera (ou muda o que está liberado para) uma pessoa. <paramref name="scope"/> vazio é o mesmo que revogar.</summary>
+    /// <summary>
+    /// Quem transmite libera (ou muda o que está liberado para) uma pessoa. <paramref name="scope"/> vazio é o mesmo que revogar.
+    /// O controle de jogo vale sempre (1.7.5): ele entra em qualquer liberação; só <see cref="GrantOutcome.GrantedWithoutGamepad"/>
+    /// avisa quando ele foi pedido e o driver do controle virtual não responde.
+    /// </summary>
     public GrantOutcome Grant(Guid viewerId, string name, RemoteControlScope scope, Guid? member = null)
     {
-        if (scope == RemoteControlScope.None) { Revoke(viewerId); return GrantOutcome.Granted; }
+        if ((scope & (RemoteControlScope.Mouse | RemoteControlScope.Keyboard)) == 0 && scope != RemoteControlScope.Gamepad)
+        {
+            Revoke(viewerId);
+            return GrantOutcome.Granted;
+        }
         if (!_authority.MayRequestRemoteControl(member)) return GrantOutcome.NotAllowed;
-        var outcome = GrantOutcome.Granted;
+        var outcome = scope.HasFlag(RemoteControlScope.Gamepad) && !pads.DriverAvailable ? GrantOutcome.GrantedWithoutGamepad : GrantOutcome.Granted;
+        scope |= RemoteControlScope.Gamepad;
         lock (_gate)
         {
+            // Quem transmite liberou de novo: o controle de jogo desta pessoa volta.
+            _gamepadBlocked.Remove(viewerId);
             if (_entries.TryGetValue(viewerId, out var existing))
             {
                 // Mudou o que vale: solta o que estava pressionado antes de valer o novo.
                 Release(existing);
-                existing.Pad?.Dispose();
-                existing.Pad = null;
                 existing.Gate.SetScope(scope);
-                if (scope.HasFlag(RemoteControlScope.Gamepad) && (existing.Pad = pads.Create()) is null)
-                    (outcome, scope) = Downgrade(existing, scope);
             }
-            else
-            {
-                var entry = new Entry(name, new RemoteInputGate(scope));
-                if (scope.HasFlag(RemoteControlScope.Gamepad) && (entry.Pad = pads.Create()) is null)
-                    (outcome, scope) = Downgrade(entry, scope);
-                _entries[viewerId] = entry;
-            }
-            if (scope == RemoteControlScope.None) _entries.Remove(viewerId);
+            else _entries[viewerId] = new Entry(name, new RemoteInputGate(scope), PickColor()) { Id = viewerId };
+            Interlocked.Increment(ref _pointerVersion);
         }
         Log.Info($"Controle remoto: {name} liberado ({scope}).");
         Changed?.Invoke();
         return outcome;
     }
 
-    private static (GrantOutcome, RemoteControlScope) Downgrade(Entry entry, RemoteControlScope scope)
-    {
-        var reduced = scope & ~RemoteControlScope.Gamepad;
-        entry.Gate.SetScope(reduced);
-        return (GrantOutcome.GrantedWithoutGamepad, reduced);
-    }
-
-    public void Revoke(Guid viewerId)
+    /// <summary>
+    /// Corta mouse e teclado de uma pessoa (solta tudo que estava pressionado). Quem tem o controle de jogo sempre ligado
+    /// continua com ele; os outros saem do registro. Com <paramref name="includeGamepad"/> (o botão "Cortar" de quem transmite),
+    /// o controle de jogo também sai e não volta sozinho para esta pessoa (só se o host liberar de novo).
+    /// </summary>
+    public void Revoke(Guid viewerId, bool includeGamepad = false)
     {
         Entry? entry;
         lock (_gate)
         {
-            if (!_entries.Remove(viewerId, out entry)) return;
+            if (includeGamepad) _gamepadBlocked.Add(viewerId);
+            if (!_entries.TryGetValue(viewerId, out entry)) return;
             Release(entry);
-            entry.Pad?.Dispose();
+            if (_holder == viewerId) EndHold();
+            Interlocked.Increment(ref _pointerVersion);
+            if (entry.Baseline && !includeGamepad)
+            {
+                var had = (entry.Gate.Scope & (RemoteControlScope.Mouse | RemoteControlScope.Keyboard)) != 0;
+                entry.Gate.SetScope(RemoteControlScope.Gamepad);
+                entry.HasPointer = false;
+                if (!had) return;
+            }
+            else
+            {
+                _entries.Remove(viewerId);
+                entry.Pad?.Dispose();
+            }
         }
-        Log.Info($"Controle remoto: {entry.Name} cortado.");
+        Log.Info($"Controle remoto: {entry.Name} cortado{(includeGamepad ? " (até o controle de jogo)" : "")}.");
         Changed?.Invoke();
     }
 
-    /// <summary>Tecla de pânico, fim da transmissão: corta todo mundo e solta tudo.</summary>
+    /// <summary>
+    /// Tecla de pânico, "Cortar tudo agora", fim da transmissão: corta tudo de todo mundo, até o controle de jogo que vale sem
+    /// pedir, e solta tudo. (Segurança) O controle de jogo de quem assiste fica desligado (<see cref="GamepadsPaused"/>) até
+    /// quem transmite religar: a tecla de pânico tem que parar qualquer coisa que esteja mexendo no PC.
+    /// </summary>
     public void RevokeAll()
     {
-        List<Entry> all;
+        var cut = false;
         lock (_gate)
         {
-            all = [.. _entries.Values];
+            foreach (var entry in _entries.Values)
+            {
+                Release(entry);
+                entry.Pad?.Dispose();
+                cut = true;
+            }
             _entries.Clear();
-            foreach (var entry in all) { Release(entry); entry.Pad?.Dispose(); }
+            _gamepadsPaused = true;
+            EndHold();
+            Interlocked.Increment(ref _pointerVersion);
         }
-        if (all.Count == 0) return;
-        Log.Info("Controle remoto: todo o controle foi cortado.");
+        if (!cut) return;
+        Log.Info("Controle remoto: todo o controle foi cortado (até o controle de jogo).");
         Changed?.Invoke();
     }
 
@@ -125,12 +267,14 @@ public sealed class RemoteControlHost(IInputInjector injector, IVirtualPadFactor
     {
         if (!_authority.MayRequestRemoteControl(member))
         {
-            Revoke(viewerId);
+            Forget(viewerId);
             return 0;
         }
         lock (_gate)
         {
             if (!_entries.TryGetValue(viewerId, out var entry)) return 0;
+            _now = nowMs;
+            entry.LastInputMs = nowMs;
             var accepted = entry.Gate.Filter(events, nowMs);
             foreach (var e in accepted) Execute(entry, e);
             return accepted.Count;
@@ -142,22 +286,149 @@ public sealed class RemoteControlHost(IInputInjector injector, IVirtualPadFactor
         foreach (var e in entry.Gate.ReleaseAll()) Execute(entry, e);
     }
 
+    /// <summary>Termina a posse do mouse (quem segurava um botão foi cortado ou saiu): devolve o ponteiro real ao lugar de antes.</summary>
+    private void EndHold()
+    {
+        // (Segurança) Nenhum botão fica preso no PC de quem transmite: o que foi pressionado por quem tinha a vez é solto aqui.
+        for (var b = 0; _heldButtons != 0 && b < 32; b++)
+            if ((_heldButtons & (1 << b)) != 0) Inject(RemoteInputEvent.MouseButtonEvent(b, false));
+        _heldButtons = 0;
+        _holder = null;
+        if (_hostCursor is { } back) Inject(RemoteInputEvent.Move(back.X, back.Y) with { VirtualDesk = true });
+        _hostCursor = null;
+    }
+
+    private void Inject(RemoteInputEvent e)
+    {
+        try { injector.Inject(e); }
+        catch (Exception exception) { Log.Warn($"Controle remoto: {exception.Message}"); }
+    }
+
+    /// <summary>
+    /// Cria o controle virtual desta pessoa, dentro dos limites: no máximo <see cref="MaxVirtualPads"/> juntos e um por vez a
+    /// cada <see cref="PadCreateSpacingMs"/>. Quem o host liberou passa na frente do limite de quantidade (ele escolheu).
+    /// </summary>
+    private void TryCreatePad(Entry entry)
+    {
+        var now = Environment.TickCount64;
+        if (now < entry.NextPadTry || now < _nextPadCreate) return;
+        var granted = (entry.Gate.Scope & (RemoteControlScope.Mouse | RemoteControlScope.Keyboard)) != 0;
+        if (!granted && _entries.Values.Count(x => x.Pad is not null) >= MaxVirtualPads)
+        {
+            entry.NextPadTry = now + 5_000;
+            return;
+        }
+        _nextPadCreate = now + PadCreateSpacingMs;
+        entry.Pad = pads.Create();
+        if (entry.Pad is null) entry.NextPadTry = now + 5_000;
+    }
+
+    /// <summary>
+    /// Quem segura um botão não manda nada há <see cref="StaleHoldMs"/>: os botões dele são soltos e a vez fica livre.
+    /// Verdadeiro se a vez ficou livre.
+    /// </summary>
+    private bool TakeStaleHold(Guid holder)
+    {
+        if (!_entries.TryGetValue(holder, out var held))
+        {
+            EndHold();
+            return true;
+        }
+        if (_now - held.LastInputMs < StaleHoldMs) return false;
+        Log.Warn($"Controle remoto: {held.Name} segurava um botão sem mandar nada há {StaleHoldMs / 1000} s; o botão foi solto.");
+        // O "soltar" que ainda chegar dessa pessoa vira ruído (o botão já foi solto aqui).
+        held.Gate.ReleaseButtons();
+        EndHold();
+        return true;
+    }
+
+    /// <summary>O ponteiro real vai até a seta desta pessoa (guardando onde ele estava, uma vez só por posse).</summary>
+    private void MoveRealCursorTo(Entry entry)
+    {
+        if (_hostCursor is null && injector.CursorPosition() is { } at) _hostCursor = at;
+        Inject(RemoteInputEvent.Move(entry.PointerX, entry.PointerY) with { VirtualDesk = true });
+    }
+
     private void Execute(Entry entry, RemoteInputEvent e)
     {
         try
         {
-            if (e.Kind == RemoteInputKind.Gamepad) entry.Pad?.Submit(e.Pad);
-            else if (e.Kind == RemoteInputKind.MouseMove && area is not null)
+            switch (e.Kind)
             {
-                // Fora da área transmitida o mouse não anda: sem área agora, o movimento é descartado.
-                if (area() is { } where && where.Map(e.X, e.Y) is { } point) injector.Inject(e with { X = point.X, Y = point.Y, VirtualDesk = true });
+                case RemoteInputKind.Gamepad:
+                {
+                    var state = e.Pad;
+                    // (Segurança) Sem o "sim" de quem transmite, o botão Xbox não passa: ele abre a Game Bar e o Steam, que deixam
+                    // o controle abrir programas e mexer no mouse.
+                    if ((entry.Gate.Scope & (RemoteControlScope.Mouse | RemoteControlScope.Keyboard)) == 0)
+                        state = state with { Buttons = (ushort)(state.Buttons & ~UnsolicitedBlockedButtons) };
+                    if (entry.Pad is null && !state.IsNeutral) TryCreatePad(entry);
+                    entry.Pad?.Submit(state);
+                    break;
+                }
+                case RemoteInputKind.MouseMove:
+                    // Fora da área transmitida o mouse não anda: sem área agora, o movimento é descartado.
+                    if (area is not null)
+                    {
+                        if (area() is not { } where || where.Map(e.X, e.Y) is not { } point) break;
+                        entry.PointerX = point.X;
+                        entry.PointerY = point.Y;
+                        entry.HasPointer = true;
+                        Interlocked.Increment(ref _pointerVersion);
+                    }
+                    else
+                    {
+                        entry.PointerX = e.X;
+                        entry.PointerY = e.Y;
+                        entry.HasPointer = true;
+                        Interlocked.Increment(ref _pointerVersion);
+                    }
+                    // Só quem está segurando um botão (arrastando) leva o ponteiro real junto; os outros só mexem a própria seta.
+                    if (_holder == entry.Id) Inject(RemoteInputEvent.Move(entry.PointerX, entry.PointerY) with { VirtualDesk = true });
+                    break;
+                case RemoteInputKind.MouseButton:
+                    if (e.Down)
+                    {
+                        // Sem seta ainda, sem área transmitida (janela minimizada) ou com outra pessoa segurando um botão: o clique não vale.
+                        if (!entry.HasPointer || (area is not null && (area() is not { } now || now.Allowed.IsEmpty))) break;
+                        if (_holder is { } other && other != entry.Id && !TakeStaleHold(other)) break;
+                        if (_holder is null) MoveRealCursorTo(entry);
+                        _holder = entry.Id;
+                        Inject(e);
+                        _heldButtons |= 1 << e.Button;
+                        Interlocked.Increment(ref _pointerVersion);
+                    }
+                    else
+                    {
+                        // Soltar um botão sempre vale (só de quem segurou, e só o que foi pressionado aqui). A conta é feita aqui, não
+                        // na porta de entrada: ao cortar alguém que segurava dois botões, a porta já zerou tudo antes do primeiro
+                        // "soltar", e o segundo botão ficaria preso.
+                        var bit = 1 << e.Button;
+                        if (_holder != entry.Id || (_heldButtons & bit) == 0) break;
+                        Inject(e);
+                        _heldButtons &= ~bit;
+                        if (_heldButtons == 0)
+                        {
+                            EndHold();
+                            Interlocked.Increment(ref _pointerVersion);
+                        }
+                    }
+                    break;
+                case RemoteInputKind.Wheel:
+                    if (!entry.HasPointer || (area is not null && (area() is not { } live || live.Allowed.IsEmpty))) break;
+                    if (_holder is { } busy && busy != entry.Id) break;
+                    if (_holder is null)
+                    {
+                        MoveRealCursorTo(entry);
+                        Inject(e);
+                        EndHold();
+                    }
+                    else Inject(e);
+                    break;
+                default:
+                    injector.Inject(e);
+                    break;
             }
-            else if (area is not null && (e.Kind == RemoteInputKind.Wheel || (e.Kind == RemoteInputKind.MouseButton && e.Down))
-                     && (area() is not { } now || now.Allowed.IsEmpty))
-            {
-                // Sem área transmitida (janela minimizada), cliques e rolagem não valem; soltar um botão sempre vale.
-            }
-            else injector.Inject(e);
         }
         catch (Exception exception) { Log.Warn($"Controle remoto: {exception.Message}"); }
     }
@@ -168,10 +439,18 @@ public sealed class RemoteControlHost(IInputInjector injector, IVirtualPadFactor
         pads.Dispose();
     }
 
-    private sealed class Entry(string name, RemoteInputGate gate)
+    private sealed class Entry(string name, RemoteInputGate gate, uint color)
     {
+        public Guid Id { get; set; }
         public string Name { get; } = name;
         public RemoteInputGate Gate { get; } = gate;
+        public uint Color { get; } = color;
         public IVirtualPad? Pad { get; set; }
+        public bool Baseline { get; set; }
+        public long NextPadTry { get; set; }
+        public long LastInputMs { get; set; }
+        public bool HasPointer { get; set; }
+        public ushort PointerX { get; set; }
+        public ushort PointerY { get; set; }
     }
 }
