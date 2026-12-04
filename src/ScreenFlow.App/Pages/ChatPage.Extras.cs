@@ -263,18 +263,6 @@ public partial class ChatPage
 
     // ───────────────────────── GIF ─────────────────────────
 
-    private void Gif_Click(object sender, RoutedEventArgs e)
-    {
-        var dialog = new OpenFileDialog
-        {
-            Title = "Escolha um GIF para mandar",
-            Filter = "GIFs e imagens animadas|*.gif;*.webp;*.apng|Todos os arquivos|*.*",
-            Multiselect = false,
-        };
-        if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
-        AttachFiles([dialog.FileName]);
-    }
-
     // ───────────────────────── Menções com @ ─────────────────────────
 
     private sealed record MentionChoice(string Name)
