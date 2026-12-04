@@ -24,6 +24,8 @@ public static class RemoteControlDialog
         var list = new StackPanel();
         var status = new TextBlock { Style = (Style)app.FindResource("Caption"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) };
         var selections = new Dictionary<Guid, RemoteControlScope>();
+        // (1.7.7) O que o host marcou em "Controle de jogo" (sem marcar, vale o estado de agora da pessoa).
+        var padChoice = new Dictionary<Guid, bool>();
         Window? window = null;
 
         void Refresh()
@@ -78,10 +80,19 @@ public static class RemoteControlDialog
                     box.Click += (_, _) => selections[id] = box.IsChecked == true ? selections[id] | scope : selections[id] & ~scope;
                     boxes.Children.Add(box);
                 }
+                // (1.7.7) Na hora de liberar: dá para ligar de novo o controle de jogo de quem foi cortado (ou desligar só o dele).
+                var padBox = new CheckBox { Content = "Controle de jogo", IsChecked = padChoice.TryGetValue(id, out var padWanted) ? padWanted : pad, Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
+                padBox.Click += (_, _) => padChoice[id] = padBox.IsChecked == true;
+                boxes.Children.Add(padBox);
                 stack.Children.Add(boxes);
                 var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
                 var grant = new Button { Content = current != RemoteControlScope.None ? "Atualizar" : "Liberar", Style = (Style)app.FindResource("PrimaryButton"), MinHeight = 34, Padding = new Thickness(16, 0, 16, 0) };
-                grant.Click += (_, _) => Grant(service, id, selections[id], status);
+                grant.Click += (_, _) =>
+                {
+                    Grant(service, id, selections[id], padChoice.TryGetValue(id, out var chosen) ? chosen : pad, status);
+                    padChoice.Remove(id);
+                    Refresh();
+                };
                 // (Segurança) "Cortar" tira tudo desta pessoa, até o controle de jogo que vale sem pedir ("Liberar" devolve).
                 var cut = new Button { Content = "Cortar", MinHeight = 34, Padding = new Thickness(16, 0, 16, 0), Margin = new Thickness(8, 0, 0, 0), IsEnabled = all != RemoteControlScope.None,
                     ToolTip = "Corta mouse, teclado e o controle de jogo desta pessoa." };
@@ -101,6 +112,7 @@ public static class RemoteControlDialog
         {
             Style = (Style)app.FindResource("Caption"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0),
             Text = "O controle de jogo de quem assiste já vem ligado: não precisa liberar (o controle virtual só aparece no seu PC quando a pessoa mexe no dela). "
+                + "Se você cortou o controle de jogo de alguém (ou usou o pânico), marque \"Controle de jogo\" no cartão dela e clique em Liberar para ligar só o dela de novo. "
                 + "Cada pessoa que controla o mouse ganha uma seta própria, de uma cor, com o nome dela; o seu ponteiro não é usado.",
         });
         if (!service.DriverInstalled)
@@ -143,11 +155,33 @@ public static class RemoteControlDialog
         => string.Join(", ", new[] { scope.HasFlag(RemoteControlScope.Mouse) ? "mouse" : null, scope.HasFlag(RemoteControlScope.Keyboard) ? "teclado" : null,
             scope.HasFlag(RemoteControlScope.Gamepad) ? "controle de jogo" : null }.OfType<string>());
 
-    private static void Grant(RemoteControlService service, Guid id, RemoteControlScope scope, TextBlock status)
+    private static void Grant(RemoteControlService service, Guid id, RemoteControlScope scope, bool gamepad, TextBlock status)
     {
         scope &= RemoteControlScope.Mouse | RemoteControlScope.Keyboard;
-        if (scope == RemoteControlScope.None) { service.Revoke(id); return; }
+        if (scope == RemoteControlScope.None)
+        {
+            // Sem mouse nem teclado: só o controle de jogo (ligado, volta a valer para esta pessoa; desligado, ela sai de vez).
+            if (gamepad)
+            {
+                status.Text = service.SetGamepad(id, true) switch
+                {
+                    GrantOutcome.NotAllowed => "Essa pessoa não tem a permissão \"Pedir controle remoto\" nos cargos deste servidor. Mude o cargo dela para liberar.",
+                    GrantOutcome.GrantedWithoutGamepad => "Controle de jogo liberado, mas falta o driver do controle virtual (botão abaixo).",
+                    GrantOutcome.Granted => "Controle de jogo liberado para esta pessoa.",
+                    _ => "Essa pessoa não está mais assistindo, ou usa uma versão sem controle remoto.",
+                };
+            }
+            else
+            {
+                service.Revoke(id, includeGamepad: true);
+                status.Text = "Controle cortado.";
+            }
+            return;
+        }
         var outcome = service.Grant(id, scope);
+        // (1.7.7) O controle de jogo segue o que foi marcado (a liberação sempre o religava; agora dá para deixá-lo desligado).
+        if (outcome is not (null or GrantOutcome.NotAllowed) && service.SetGamepad(id, gamepad) is GrantOutcome.GrantedWithoutGamepad && gamepad)
+            outcome = GrantOutcome.GrantedWithoutGamepad;
         status.Text = outcome switch
         {
             GrantOutcome.NotAllowed => "Essa pessoa não tem a permissão \"Pedir controle remoto\" nos cargos deste servidor. Mude o cargo dela para liberar.",

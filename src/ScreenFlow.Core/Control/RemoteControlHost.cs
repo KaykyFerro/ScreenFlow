@@ -216,6 +216,58 @@ public sealed class RemoteControlHost(IInputInjector injector, IVirtualPadFactor
     }
 
     /// <summary>
+    /// (1.7.7) Quem transmite liga ou desliga o controle de jogo de uma pessoa só, na hora de liberar o acesso: é o jeito de
+    /// devolver o controle de jogo a quem foi cortado ("Cortar", ou a tecla de pânico) sem religar o de todo mundo. Ligado, vale
+    /// mesmo com o pânico ainda ativo (foi uma escolha de quem transmite, para esta pessoa) e fica como o das outras: não some
+    /// quando o mouse e o teclado dela são cortados. Desligado, o controle virtual dela sai e só volta se quem transmite ligar de novo.
+    /// Mouse e teclado não mudam.
+    /// </summary>
+    public GrantOutcome SetGamepad(Guid viewerId, string name, bool enabled, Guid? member = null)
+    {
+        if (!enabled)
+        {
+            var onlyGamepad = false;
+            lock (_gate)
+            {
+                _gamepadBlocked.Add(viewerId);
+                if (!_entries.TryGetValue(viewerId, out var entry)) return GrantOutcome.Granted;
+                var rest = entry.Gate.Scope & (RemoteControlScope.Mouse | RemoteControlScope.Keyboard);
+                if (rest == RemoteControlScope.None) onlyGamepad = true;
+                else
+                {
+                    entry.Pad?.Submit(GamepadState.Neutral);
+                    entry.Pad?.Dispose();
+                    entry.Pad = null;
+                    entry.Baseline = false;
+                    entry.Gate.SetScope(rest);
+                }
+            }
+            if (onlyGamepad) Revoke(viewerId, includeGamepad: true);
+            else
+            {
+                Log.Info($"Controle remoto: controle de jogo de {name} desligado.");
+                Changed?.Invoke();
+            }
+            return GrantOutcome.Granted;
+        }
+        if (!_authority.MayRequestRemoteControl(member)) return GrantOutcome.NotAllowed;
+        var outcome = pads.DriverAvailable ? GrantOutcome.Granted : GrantOutcome.GrantedWithoutGamepad;
+        lock (_gate)
+        {
+            _gamepadBlocked.Remove(viewerId);
+            if (_entries.TryGetValue(viewerId, out var existing))
+            {
+                existing.Gate.SetScope(existing.Gate.Scope | RemoteControlScope.Gamepad);
+                existing.Baseline = true;
+            }
+            else _entries[viewerId] = new Entry(name, new RemoteInputGate(RemoteControlScope.Gamepad), PickColor()) { Id = viewerId, Baseline = true };
+        }
+        Log.Info($"Controle remoto: controle de jogo de {name} ligado.");
+        Changed?.Invoke();
+        return outcome;
+    }
+
+    /// <summary>
     /// Corta mouse e teclado de uma pessoa (solta tudo que estava pressionado). Quem tem o controle de jogo sempre ligado
     /// continua com ele; os outros saem do registro. Com <paramref name="includeGamepad"/> (o botão "Cortar" de quem transmite),
     /// o controle de jogo também sai e não volta sozinho para esta pessoa (só se o host liberar de novo).
