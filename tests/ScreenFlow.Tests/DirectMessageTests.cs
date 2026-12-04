@@ -5,7 +5,7 @@ using Xunit;
 namespace ScreenFlow.Tests;
 
 /// <summary>(1.5.0) Chat privado: a chave de cada conversa, a cifra, a confirmação, a fila de envio e o histórico guardado.</summary>
-public sealed class DirectMessageTests : IDisposable
+public sealed partial class DirectMessageTests : IDisposable
 {
     private static readonly DateTimeOffset Now = new(2026, 11, 27, 21, 0, 0, TimeSpan.Zero);
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "sf-dm-" + Guid.NewGuid().ToString("N"));

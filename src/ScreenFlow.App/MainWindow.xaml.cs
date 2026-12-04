@@ -32,6 +32,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _networkTimer = new() { Interval = TimeSpan.FromSeconds(30) };
     private readonly DispatcherTimer _updateTimer = new() { Interval = UpdateService.Interval };
     private readonly Dictionary<RadioButton, string> _navLabels = [];
+    private HomePage? _home;
     private OverviewPage? _overview;
     private TransmitPage? _transmit;
     private WatchPage? _watch;
@@ -90,6 +91,7 @@ public partial class MainWindow : Window
         direct.IsChatInFront = ChatInFront;
         direct.UnreadChanged += UpdateChatBadge;
         direct.MessageArrived += OnDirectMessage;
+        direct.FriendRequestArrived += OnFriendRequest;
         // (1.5.0) Um arquivo do chat terminou de baixar (conferido) ou parou de vez.
         AppServices.Files.Finished += OnFileFinished;
         Activated += (_, _) =>
@@ -129,12 +131,13 @@ public partial class MainWindow : Window
             _tray?.Dispose();
             _tray = null;
         };
-        Navigate(OverviewPage);
+        Navigate(HomePage);
         WatchVoiceForCall();
     }
 
     // ───────────────────────── Páginas ─────────────────────────
 
+    public HomePage HomePage => _home ??= new HomePage(this);
     public OverviewPage OverviewPage => _overview ??= new OverviewPage(this);
     public TransmitPage TransmitPage => _transmit ??= new TransmitPage(this);
     public WatchPage WatchPage => _watch ??= new WatchPage(this);
@@ -186,6 +189,7 @@ public partial class MainWindow : Window
         ChatPage.ShowEmbedded(page is Pages.ChatPage ? null : page);
         var (nav, title) = page switch
         {
+            Pages.HomePage => (NavHome, "Início e amigos"),
             Pages.TransmitPage => (NavTransmit, "Transmissão"),
             Pages.WatchPage => (NavWatch, "Assistir"),
             Pages.ChatPage => (NavChat, "Sala da rede"),
@@ -222,6 +226,7 @@ public partial class MainWindow : Window
         if (_navigating || !IsInitialized) return;
         Navigate(sender switch
         {
+            RadioButton r when r == NavHome => HomePage,
             RadioButton r when r == NavTransmit => TransmitPage,
             RadioButton r when r == NavWatch => WatchPage,
             RadioButton r when r == NavChat => ChatPage,
