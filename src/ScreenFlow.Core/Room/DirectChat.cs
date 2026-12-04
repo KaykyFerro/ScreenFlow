@@ -25,6 +25,8 @@ public enum DirectReceive
     Delivered,
     /// <summary>A chave da pessoa não é a guardada: nada dela entra até você aceitar a chave nova.</summary>
     KeyChanged,
+    /// <summary>(1.7.0) Pacote de amizade (pedido, aceitação ou fim): guardado e confirmado.</summary>
+    Friend,
 }
 
 /// <summary>
@@ -83,6 +85,12 @@ public sealed class DirectChat
     /// <summary>A pessoa mudou na lista: nome, não lidas, última mensagem ou a chave.</summary>
     public event Action<Guid>? ContactChanged;
 
+    /// <summary>(1.7.0) Alguém pediu para ser seu amigo (a pessoa nova ou a que voltou a pedir).</summary>
+    public event Action<Guid>? FriendRequestReceived;
+
+    /// <summary>(1.7.0) A amizade com a pessoa mudou por causa dela (aceitou, ou desfez): quem era e quem passou a ser.</summary>
+    public event Action<Guid, FriendState, FriendState>? FriendChangedByPeer;
+
     /// <summary>
     /// O código de segurança da conversa (20 números): o mesmo nos dois PCs quando cada um tem a chave verdadeira do
     /// outro. Null sem a chave da pessoa.
@@ -112,6 +120,7 @@ public sealed class DirectChat
     {
         if (peer == Guid.Empty || peer == Self) throw new ArgumentException("Conversa com você mesmo.", nameof(peer));
         var contact = Store.Upsert(peer, RoomPacket.CleanName(name))!;
+        contact.FromRequest = false;
         if (announcedKey is not null) Notice(contact, announcedKey);
         Store.SaveContacts();
         ContactChanged?.Invoke(peer);
@@ -174,10 +183,107 @@ public sealed class DirectChat
     /// <summary>Apaga a conversa deste PC (as mensagens suas que não tinham chegado não vão mais).</summary>
     public void Remove(Guid peer)
     {
-        foreach (var key in _outbox.Keys.Where(k => k.Peer == peer).ToList()) _outbox.Remove(key);
+        foreach (var key in _outbox.Keys.Where(k => k.Peer == peer && _outbox[k].Record.Friend == FriendAction.None).ToList()) _outbox.Remove(key);
         _seen.Remove(peer);
-        Store.Remove(peer);
+        if (Store.Find(peer) is { Friend: not FriendState.None } contact)
+        {
+            // Amigo (ou pedido): some só a conversa; a pessoa continua na lista de amigos.
+            Store.ClearHistory(peer);
+            contact.LastPreview = null;
+            contact.Unread = 0;
+            contact.HasPending = _outbox.Keys.Any(k => k.Peer == peer);
+            Store.SaveContacts();
+        }
+        else Store.Remove(peer);
         ContactChanged?.Invoke(peer);
+    }
+
+    /// <summary>(1.7.0) Quantos pedidos de amizade de outras pessoas podem esperar resposta.</summary>
+    public const int MaxIncoming = 50;
+    /// <summary>(1.7.0) Quantos pedidos seus podem esperar resposta.</summary>
+    public const int MaxOutgoing = 100;
+
+    /// <summary>
+    /// (1.7.0) Pede amizade a alguém que você vê numa sala. Se a pessoa já tinha pedido, vira amizade na hora. Devolve um
+    /// motivo quando não deu (null: feito).
+    /// </summary>
+    public string? RequestFriend(Guid peer, string name, string? announcedKey, DateTimeOffset now)
+    {
+        if (peer == Guid.Empty || peer == Self) return "Esse é você mesmo.";
+        if (announcedKey is null && Store.Find(peer)?.IdentityKey is null) return "A pessoa está numa versão antiga do ScreenFlow, sem pedidos de amizade.";
+        var contact = Store.Find(peer);
+        if (contact is null) contact = Open(peer, name, announcedKey);
+        else if (announcedKey is not null) NoticeKey(peer, name, announcedKey);
+        contact.FromRequest = false;
+        switch (contact.Friend)
+        {
+            case FriendState.Friends: return "Vocês já são amigos.";
+            case FriendState.Outgoing: return "O pedido já foi enviado. Falta a pessoa aceitar.";
+            case FriendState.Incoming:
+                AcceptFriend(peer, now);
+                return null;
+        }
+        if (Store.Contacts.Count(c => c.Friend == FriendState.Outgoing) >= MaxOutgoing) return "Você já tem muitos pedidos esperando resposta. Espere ou cancele alguns.";
+        contact.Friend = FriendState.Outgoing;
+        SendFriend(peer, FriendAction.Request, now);
+        Store.SaveContacts();
+        ContactChanged?.Invoke(peer);
+        return null;
+    }
+
+    /// <summary>(1.7.0) Aceita o pedido de amizade de alguém.</summary>
+    public void AcceptFriend(Guid peer, DateTimeOffset now)
+    {
+        if (Store.Find(peer) is not { Friend: FriendState.Incoming } contact) return;
+        contact.Friend = FriendState.Friends;
+        SendFriend(peer, FriendAction.Accept, now);
+        Store.SaveContacts();
+        ContactChanged?.Invoke(peer);
+    }
+
+    /// <summary>(1.7.0) Recusa um pedido, cancela o seu ou desfaz a amizade (a pessoa fica sabendo e some da lista dela também).</summary>
+    public void EndFriend(Guid peer, DateTimeOffset now)
+    {
+        if (Store.Find(peer) is not { Friend: FriendState.Friends or FriendState.Incoming or FriendState.Outgoing } contact) return;
+        contact.Friend = FriendState.None;
+        SendFriend(peer, FriendAction.Remove, now);
+        Store.SaveContacts();
+        ContactChanged?.Invoke(peer);
+    }
+
+    /// <summary>(1.7.0) Bloqueia os pedidos de alguém (e, se eram amigos, desfaz a amizade).</summary>
+    public void BlockFriend(Guid peer, DateTimeOffset now)
+    {
+        if (Store.Find(peer) is not { } contact || contact.Friend == FriendState.Blocked) return;
+        var was = contact.Friend;
+        contact.Friend = FriendState.Blocked;
+        if (was != FriendState.None) SendFriend(peer, FriendAction.Remove, now);
+        Store.SaveContacts();
+        ContactChanged?.Invoke(peer);
+    }
+
+    public void UnblockFriend(Guid peer)
+    {
+        if (Store.Find(peer) is not { Friend: FriendState.Blocked } contact) return;
+        contact.Friend = FriendState.None;
+        Store.SaveContacts();
+        ContactChanged?.Invoke(peer);
+    }
+
+    /// <summary>
+    /// Manda o pacote de amizade pela mesma fila das mensagens (some da conversa; chega com confirmação e tenta de novo).
+    /// Um pedido que ainda estava esperando para sair perde o sentido quando vem outro pacote por cima.
+    /// </summary>
+    private void SendFriend(Guid peer, FriendAction action, DateTimeOffset now)
+    {
+        foreach (var key in _outbox.Where(e => e.Key.Peer == peer && e.Value.Record.Friend != FriendAction.None).Select(e => e.Key).ToList())
+        {
+            if (_outbox.Remove(key, out var old)) Store.Append(peer, old.Record with { State = DirectState.Delivered, DeliveredAt = now });
+        }
+        var record = new DirectRecord(NewId(), Self, now, string.Empty, Friend: action);
+        Store.Append(peer, record);
+        if (Store.Find(peer) is { } contact) contact.HasPending = true;
+        TrySend(peer, Queue(peer, record, now), now);
     }
 
     /// <summary>Manda uma mensagem (vai já se a pessoa estiver numa sala; senão, quando ela aparecer). Null: nada para mandar.</summary>
@@ -251,6 +357,11 @@ public sealed class DirectChat
         DateTimeOffset now, Func<byte[], bool> reply)
     {
         if (!DirectCrypto.TryOpenMessage(pair, sender, Self, body, out var id, out var time, out var payload)) return DirectReceive.Ignored;
+        // (1.7.0) Quem você nunca viu só pode começar pedindo amizade; aceitar ou desfazer sem pedido não faz sentido.
+        if (contact is null && payload.Friend is not (FriendAction.None or FriendAction.Request)) return DirectReceive.Ignored;
+        // Pedidos demais esperando resposta: o resto fica sem confirmação (a pessoa tenta de novo mais tarde) e nada é guardado.
+        if (payload.Friend == FriendAction.Request && (contact?.Friend ?? FriendState.None) == FriendState.None
+            && Store.Contacts.Count(c => c.Friend == FriendState.Incoming) >= MaxIncoming) return DirectReceive.Ignored;
         if (contact is null)
         {
             // Alguém novo abrindo conversas demais em pouco tempo: espera (sem confirmar, então quem mandou tenta de novo).
@@ -259,10 +370,12 @@ public sealed class DirectChat
             contact = Store.Upsert(sender, RoomPacket.CleanName(senderName), evict: false);
             if (contact is null) return DirectReceive.Ignored; // conversas demais: não apaga nenhuma sua por causa de alguém novo
             contact.IdentityKey = key;
+            contact.FromRequest = payload.Friend == FriendAction.Request;
         }
         reply(RoomPacket.DirectAck(Self, DirectCrypto.SealAck(pair, Self, sender, id)));
         if (!Seen(sender).Add(id)) return DirectReceive.Duplicate;
         if (time > now + MaxFuture || time < now - MaxPast) time = now;
+        if (payload.Friend != FriendAction.None) return OnFriendPacket(sender, senderName, contact, id, time, payload.Friend, now);
         var record = new DirectRecord(id, sender, time, payload.Text, payload.Image, DirectState.Received, File: payload.File, Voice: payload.Voice,
             Sticker: payload.Sticker);
         Store.Append(sender, record);
@@ -279,13 +392,48 @@ public sealed class DirectChat
         return DirectReceive.Message;
     }
 
+    private DirectReceive OnFriendPacket(Guid sender, string senderName, DirectContact contact, ulong id, DateTimeOffset time, FriendAction action, DateTimeOffset now)
+    {
+        var was = contact.Friend;
+        // A mensagem de amizade fica guardada (escondida) só para o ScreenFlow lembrar que já viu este número.
+        Store.Append(sender, new DirectRecord(id, sender, time, string.Empty, State: DirectState.Received, Friend: action));
+        Rename(contact, senderName);
+        switch (action)
+        {
+            case FriendAction.Request when was == FriendState.Blocked:
+                break;
+            case FriendAction.Request when was is FriendState.Outgoing or FriendState.Friends:
+                // Os dois pediram ao mesmo tempo (ou ela pediu de novo): viram amigos.
+                contact.Friend = FriendState.Friends;
+                SendFriend(sender, FriendAction.Accept, now);
+                break;
+            case FriendAction.Request when was == FriendState.None:
+                contact.Friend = FriendState.Incoming;
+                break;
+            case FriendAction.Accept when was == FriendState.Outgoing:
+                contact.Friend = FriendState.Friends;
+                break;
+            case FriendAction.Remove when was is FriendState.Friends or FriendState.Incoming or FriendState.Outgoing:
+                contact.Friend = FriendState.None;
+                break;
+        }
+        Store.SaveContacts();
+        ContactChanged?.Invoke(sender);
+        if (contact.Friend != was)
+        {
+            if (contact.Friend == FriendState.Incoming) FriendRequestReceived?.Invoke(sender);
+            FriendChangedByPeer?.Invoke(sender, was, contact.Friend);
+        }
+        return DirectReceive.Friend;
+    }
+
     private DirectReceive OnAck(Guid sender, DirectContact? contact, byte[] pair, ReadOnlySpan<byte> body, DateTimeOffset now)
     {
         if (contact is null || !DirectCrypto.TryOpenAck(pair, sender, Self, body, out var id)) return DirectReceive.Ignored;
         if (!_outbox.Remove((sender, id), out var item)) return DirectReceive.Duplicate;
         var delivered = item.Record with { State = DirectState.Delivered, DeliveredAt = now };
         Store.Append(sender, delivered);
-        MessageChanged?.Invoke(sender, delivered);
+        if (delivered.Friend == FriendAction.None) MessageChanged?.Invoke(sender, delivered);
         if (!_outbox.Keys.Any(k => k.Peer == sender))
         {
             contact.HasPending = false;
@@ -319,7 +467,7 @@ public sealed class DirectChat
             return false;
         }
         var record = item.Record;
-        var body = DirectCrypto.SealMessage(pair, Self, peer, record.Id, record.Time, new DirectPayload(record.Text, record.Image, record.File, record.Voice, record.Sticker));
+        var body = DirectCrypto.SealMessage(pair, Self, peer, record.Id, record.Time, new DirectPayload(record.Text, record.Image, record.File, record.Voice, record.Sticker, record.Friend));
         var sent = _transport.Send(peer, key, RoomPacket.Direct(Self, body));
         item.Attempts++;
         item.Next = now + (item.Attempts < FastAttempts ? FastRetry : SlowRetry);
@@ -328,7 +476,7 @@ public sealed class DirectChat
         {
             item.Record = record with { State = DirectState.Sent };
             Store.Append(peer, item.Record);
-            MessageChanged?.Invoke(peer, item.Record);
+            if (record.Friend == FriendAction.None) MessageChanged?.Invoke(peer, item.Record);
         }
         return sent;
     }
