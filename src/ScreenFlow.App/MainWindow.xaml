@@ -158,6 +158,7 @@
                 <!-- Navegação (rola quando a janela é baixa e a voz está aberta) -->
                 <ScrollViewer x:Name="NavScroll" Style="{StaticResource PageScroll}">
                     <StackPanel x:Name="Nav">
+                        <RadioButton x:Name="NavHome" GroupName="nav" Style="{StaticResource NavItem}" Tag="&#xE716;" Content="Início e amigos" Checked="Nav_Checked"/>
                         <RadioButton x:Name="NavOverview" GroupName="nav" Style="{StaticResource NavItem}" Tag="&#xF0E2;" Content="Visão geral" Checked="Nav_Checked"/>
                         <RadioButton x:Name="NavTransmit" GroupName="nav" Style="{StaticResource NavItem}" Tag="&#xE714;" Content="Transmissão" Checked="Nav_Checked"/>
                         <RadioButton x:Name="NavWatch" GroupName="nav" Style="{StaticResource NavItem}" Tag="&#xE768;" Content="Assistir" Checked="Nav_Checked"/>

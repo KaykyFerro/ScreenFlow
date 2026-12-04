@@ -19,7 +19,7 @@ public sealed record DirectArrival(Guid Peer, string Name, string Preview);
 /// é o <see cref="DirectChat"/>; aqui ele é ligado às salas e servidores abertos (cada mensagem vai pela sala em que a
 /// pessoa está agora, anunciando a chave guardada dela) e à interface. Tudo na thread da interface.
 /// </summary>
-public sealed class DirectService : IDirectTransport
+public sealed partial class DirectService : IDirectTransport
 {
     /// <summary>Quantas mensagens da conversa aberta ficam na tela (as mais antigas continuam guardadas).</summary>
     public const int ShownMessages = 300;
@@ -126,6 +126,7 @@ public sealed class DirectService : IDirectTransport
             _chat = new DirectChat(self, identity, new DirectStore(folder, key), this);
             _chat.MessageChanged += OnMessageChanged;
             _chat.ContactChanged += OnContactChanged;
+            _chat.FriendRequestReceived += OnFriendRequest;
             _chat.RestoreOutbox();
             Rebuild();
             _timer.Start();
@@ -209,7 +210,11 @@ public sealed class DirectService : IDirectTransport
         if (_chat is not { } chat) return;
         chat.Tick(DateTimeOffset.UtcNow);
         // A cada 2 s: quem está online (e por qual servidor).
-        if (++_ticks % 2 == 0) UpdatePresence();
+        if (++_ticks % 2 == 0)
+        {
+            UpdatePresence();
+            UpdateFriendPresence();
+        }
     }
 
     // ───────────────────────── Conversas ─────────────────────────
@@ -445,6 +450,7 @@ public sealed class DirectService : IDirectTransport
 
     private void OnMessageChanged(Guid peer, DirectRecord record)
     {
+        if (record.Friend != FriendAction.None) return;
         if (_current?.Id == peer && Find(peer) is { } current) AddRow(record, current);
         if (record.State != DirectState.Received) return;
         if (record.Image is { } image && !AppServices.Blobs.Has(image.BlobId)) Fetch(peer, new RoomBlobRef(image.BlobId, image.Size));
@@ -466,6 +472,9 @@ public sealed class DirectService : IDirectTransport
         if (_chat is not { } chat) return;
         var contact = chat.Store.Find(peer);
         var row = Find(peer);
+        SyncFriend(peer);
+        // (1.7.0) Quem só pediu amizade ainda não é conversa: fica na lista de amigos, não nas mensagens diretas.
+        if (contact is not null && IsRequestOnly(contact)) contact = null;
         if (contact is null)
         {
             if (row is not null)
@@ -497,10 +506,12 @@ public sealed class DirectService : IDirectTransport
         Conversations.Clear();
         foreach (var contact in chat.Store.Contacts)
         {
+            if (IsRequestOnly(contact)) continue;
             var row = new DirectConversationRow(contact.Id);
             Fill(row, contact);
             Conversations.Add(row);
         }
+        SyncFriends();
         UpdatePresence();
         ConversationsChanged?.Invoke();
         UnreadChanged?.Invoke();
@@ -562,7 +573,7 @@ public sealed class DirectService : IDirectTransport
             return;
         }
         if (_chat is not { } chat) return;
-        foreach (var record in chat.Store.Load(row.Id, ShownMessages)) AddRow(record, row);
+        foreach (var record in chat.Store.Load(row.Id, ShownMessages).Where(r => r.Friend == FriendAction.None)) AddRow(record, row);
     }
 
     /// <summary>Põe a mensagem na conversa aberta (ou atualiza o estado de uma que já está).</summary>
@@ -689,6 +700,7 @@ public sealed class DirectService : IDirectTransport
         foreach (var row in rows.OrderByDescending(r => r.LastActivity)) Conversations.Add(row);
         ConversationsChanged?.Invoke();
         UnreadChanged?.Invoke();
+        LoadDemoFriends();
     }
 }
 
