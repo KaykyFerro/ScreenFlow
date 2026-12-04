@@ -135,7 +135,14 @@ public partial class CallView : UserControl
         foreach (var member in Room.VoiceMembers.ToList())
         {
             present.Add(member.Id);
-            if (_tiles.ContainsKey(member.Id)) continue;
+            if (_tiles.TryGetValue(member.Id, out var existing))
+            {
+                // A mesma pessoa noutra linha (trocou de servidor ou de canal com alguém em comum, ou você saiu e entrou):
+                // o quadro antigo ficaria preso à linha velha (sem o anel de quem fala nem o microfone).
+                if (existing.Member == member) continue;
+                _pane.RemoveTile(existing);
+                existing.Dispose();
+            }
             var tile = new VoiceTile(member, this);
             _tiles[member.Id] = tile;
             _pane.AddTile(tile);
@@ -530,7 +537,7 @@ public partial class CallView : UserControl
             _watch.Click += (_, e) =>
             {
                 e.Handled = true;
-                if (Room.People.FirstOrDefault(p => p.Id == _member.Id) is { IsLive: true } person) owner._shell.WatchPerson(person);
+                if (Room.FindPerson(_member.Id) is { IsLive: true } person) owner._shell.WatchPerson(person);
             };
             grid.Children.Add(_watch);
             Child = grid;
@@ -546,6 +553,8 @@ public partial class CallView : UserControl
             };
             _member.PropertyChanged += OnMemberChanged;
         }
+
+        public VoiceMemberRow Member => _member;
 
         public bool Speaking => _member.Speaking;
 
@@ -574,7 +583,8 @@ public partial class CallView : UserControl
             _stage.Text = onStage ? "NO PALCO" : "OUVINDO";
             _stage.SetResourceReference(TextBlock.ForegroundProperty, onStage ? "AccentText" : "TextSubtle");
             Opacity = stage && !onStage ? 0.7 : 1;
-            var person = Room.People.FirstOrDefault(p => p.Id == _member.Id);
+            // A pessoa da voz pode estar noutro servidor que não o aberto agora: procura em todos.
+            var person = Room.FindPerson(_member.Id);
             _watch.Visibility = !_member.IsMe && person is { IsLive: true } ? Visibility.Visible : Visibility.Collapsed;
             _watch.Content = person?.ActionText ?? "Assistir";
         }

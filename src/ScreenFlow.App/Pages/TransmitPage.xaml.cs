@@ -730,11 +730,12 @@ public partial class TransmitPage : UserControl, IShellPage
     }
 
     /// <summary>(1.7.0) Barra da chamada: começa a transmitir já no modo escolhido (tela, câmera ou festa), com as escolhas salvas.</summary>
-    public async Task StartQuickAsync(StreamMode mode, bool cameraWithScreen = false)
+    /// <param name="cameraWithScreen">Liga ou tira a câmera junto da tela; null mantém o que está escolhido na tela de transmissão.</param>
+    public async Task StartQuickAsync(StreamMode mode, bool? cameraWithScreen = null)
     {
         if (_session is not null) return;
         Settings.Mode = mode;
-        Settings.CameraWithScreen = mode == StreamMode.Screen && cameraWithScreen;
+        if (cameraWithScreen is { } camera) Settings.CameraWithScreen = camera;
         await StartFromSettingsAsync();
     }
 

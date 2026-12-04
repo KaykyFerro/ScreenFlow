@@ -244,7 +244,9 @@ internal sealed class RemoteInputCapture : IDisposable
             if (_wasKeys && !keys && foreground)
             {
                 // (1.7.0) O foco saiu do player (foi para o chat da chamada): solta no host as teclas que estavam apertadas.
-                await _session.SendControlInputAsync([RemoteInputEvent.ReleaseAll]);
+                // Vai no fim da fila, depois das teclas que já estavam esperando (a repetição de uma tecla segurada que
+                // chegasse depois do "soltar tudo" deixaria a tecla presa no host).
+                _queue.Enqueue(RemoteInputEvent.ReleaseAll);
             }
             _wasKeys = keys;
             if (_wasForeground && !foreground)
