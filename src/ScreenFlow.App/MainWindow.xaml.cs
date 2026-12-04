@@ -15,6 +15,7 @@ using ScreenFlow.App.Windows;
 using ScreenFlow.Core;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Media;
+using ScreenFlow.Core.Presence;
 using ScreenFlow.Core.Room;
 using ScreenFlow.Core.Settings;
 using ScreenFlow.Core.Updates;
@@ -75,6 +76,13 @@ public partial class MainWindow : Window
         room.PersonWentLive += OnPersonWentLive;
         room.ProfileChanged += UpdateProfile;
         room.ArchiveFailed += OnArchiveFailed;
+        // (1.7.0) Status, atividade e atalhos globais (desligados no modo de demonstração das capturas).
+        if (!AppServices.DemoMode)
+        {
+            AppServices.Presence.Changed += UpdateProfile;
+            AppServices.Presence.Feedback += message => Toast(message, ToastKind.Info);
+            AppServices.Presence.Start();
+        }
         UpdateProfile();
         // (1.5.0) Com as mensagens diretas abertas, os canais do servidor não estão na frente (e o contrário também).
         room.IsChatInFront = () => ChatInFront() && !AppServices.Direct.Showing;
@@ -117,6 +125,7 @@ public partial class MainWindow : Window
         Loaded += async (_, _) => await OnLoadedAsync();
         Closed += (_, _) =>
         {
+            AppServices.Presence.Stop();
             _tray?.Dispose();
             _tray = null;
         };
@@ -891,10 +900,32 @@ public partial class MainWindow : Window
         ProfileAvatar.Initial = AvatarColors.Initial(name);
         ProfileAvatar.Photo = room.SelfPhoto;
         ProfileName.Text = name;
-        MachineCard.ToolTip = _compact ? $"{name} · trocar seu nome e sua foto" : "Trocar seu nome e sua foto";
+        // (1.7.0) A bolinha do status na foto e o status (e o que você está usando) no lugar do nome do Windows, que fica na dica.
+        var presence = AppServices.Presence;
+        ProfileAvatar.Status = presence.Effective;
+        MachineText.Text = presence.Summary;
+        MachineText.ToolTip = $"{AppServices.OsName} · {presence.Summary}";
+        MachineCard.ToolTip = _compact ? $"{name} · {presence.Summary} · escolher o status" : "Escolher o status, trocar o nome e a foto";
     }
 
-    private void MachineCard_MouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e) => OpenSettings(SettingsTab.General);
+    /// <summary>(1.7.0) Clicar no seu cartão abre o menu do perfil: status, atividade e avisos, e o nome e a foto.</summary>
+    private void MachineCard_MouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        => StatusMenu.Show(MachineCard, this, () => OpenSettings(SettingsTab.General));
+
+    /// <summary>(1.7.0) Clicar em alguém da voz abre o cartão de perfil (o botão direito segue sendo o volume).</summary>
+    private void VoiceMember_MouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement element || element.DataContext is not VoiceMemberRow member) return;
+        e.Handled = true;
+        if (member.IsMe)
+        {
+            ProfileCard.Show(element, ProfileCardData.Self(), System.Windows.Controls.Primitives.PlacementMode.Right);
+            return;
+        }
+        if (AppServices.Room.FindPerson(member.Id) is not { } person) return;
+        ProfileCard.Show(element, ProfileCardData.From(person, () => OpenDirect(person.Id, person.Name), () => WatchPerson(person)),
+            System.Windows.Controls.Primitives.PlacementMode.Right);
+    }
 
     /// <summary>Botão direito em alguém da voz no menu lateral: o volume dessa pessoa só para você.</summary>
     private void VoiceMember_MouseRightButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -971,11 +1002,14 @@ public partial class MainWindow : Window
     private void OnDirectMessage(DirectArrival arrival)
     {
         var now = DateTimeOffset.UtcNow;
-        if (AppServices.Settings.Current.MessageSounds && now - _lastMessageSound > TimeSpan.FromSeconds(2))
+        // (1.7.0) Não perturbar corta o som e o aviso; cada tipo de aviso também pode ser desligado nas configurações.
+        var decision = AppServices.Presence.Decide(NoticeSource.DirectMessage);
+        if (decision.Sound && now - _lastMessageSound > TimeSpan.FromSeconds(2))
         {
             _lastMessageSound = now;
             AppSoundPlayer.Shared.Play(AppSound.DirectMessage);
         }
+        if (!decision.Toast) return;
         var peer = arrival.Peer;
         var preview = Preview(arrival.Preview, 110);
         if (IsInBackground)
@@ -1014,11 +1048,13 @@ public partial class MainWindow : Window
         if (AppServices.Room.IsChatInFront?.Invoke() == true) return;
         var now = DateTimeOffset.UtcNow;
         // (1.5.0) Som de mensagem nova (no volume "Sons do aplicativo"), no máximo um a cada 2 segundos.
-        if (AppServices.Settings.Current.MessageSounds && now - _lastMessageSound > TimeSpan.FromSeconds(2))
+        var decision = AppServices.Presence.Decide(NoticeSource.ChannelMessage);
+        if (decision.Sound && now - _lastMessageSound > TimeSpan.FromSeconds(2))
         {
             _lastMessageSound = now;
             AppSoundPlayer.Shared.Play(AppSound.Message);
         }
+        if (!decision.Toast) return;
         var preview = row.Transfer is { } file
             ? (row.HasText ? $"📎 {Preview(row.Text, 100)}" : $"📎 mandou {file.Name} ({file.File.SizeText})")
             : row.HasImage
@@ -1060,7 +1096,8 @@ public partial class MainWindow : Window
 
     private void OnPersonWentLive(RoomPersonRow person)
     {
-        var what = person.StatusText.StartsWith("Ao vivo · ", StringComparison.Ordinal) ? person.StatusText["Ao vivo · ".Length..] : "agora";
+        if (!AppServices.Presence.Decide(NoticeSource.PersonLive).Toast) return;
+        var what = person.LiveDescription;
         if (IsInBackground) TrayNotify($"{person.Name} está ao vivo", $"Transmitindo {what}. Clique para {person.ActionText.ToLowerInvariant()}.", () => WatchPerson(person));
         else Toast($"{person.Name} começou a transmitir: {what}.", ToastKind.Info, person.ActionText, () => WatchPerson(person));
     }

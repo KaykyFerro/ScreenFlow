@@ -706,6 +706,16 @@ public sealed class RoomService
         }
     }
 
+    /// <summary>(1.7.0) A pessoa da sala (de qualquer servidor) com este id, ou null.</summary>
+    public RoomPersonRow? FindPerson(Guid id)
+        => AllServers.Select(server => server.People.FirstOrDefault(p => p.Id == id)).FirstOrDefault(p => p is not null);
+
+    /// <summary>(1.7.0) O status ou a atividade mudaram: todos os servidores anunciam o novo estado.</summary>
+    public void RefreshPresence()
+    {
+        foreach (var server in AllServers) server.RefreshPresence();
+    }
+
     // ───────────────────────── Voz ─────────────────────────
 
     /// <summary>Quem está no canal de voz do painel (o seu, ou o que o Entrar escolhe no servidor aberto).</summary>

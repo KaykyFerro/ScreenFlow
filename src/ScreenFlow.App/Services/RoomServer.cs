@@ -211,7 +211,7 @@ public sealed partial class RoomServer
         var stickers = AppServices.Stickers.Library;
         // (1.6.0) Os cargos e o dono do servidor abrem antes da sala (ela manda a certidão para quem chega).
         if (Space is { Secret: { } spaceSecret }) StartGovernance(spaceSecret);
-        var room = new NetworkRoom(SelfId, settings.DiscoveryPort, new RoomLocalState(settings.DeviceName, Avatar: SelfAvatarRef()), hub)
+        var room = new NetworkRoom(SelfId, settings.DiscoveryPort, WithPresence(new RoomLocalState(settings.DeviceName, Avatar: SelfAvatarRef())), hub)
         {
             MicrophoneId = settings.MicrophoneId,
             SpeakerId = settings.SpeakerId,
@@ -470,7 +470,22 @@ public sealed partial class RoomServer
     public void UpdateLocal(RoomLocalState state)
     {
         if (_room is not { } room) return;
-        room.UpdateLocal(state with { Name = SelfName, Avatar = SelfAvatarRef() });
+        room.UpdateLocal(WithPresence(state with { Name = SelfName, Avatar = SelfAvatarRef() }));
+    }
+
+    /// <summary>(1.7.0) O status e a atividade que este PC mostra (de <see cref="PresenceService"/>) entram em todo estado anunciado.</summary>
+    private static RoomLocalState WithPresence(RoomLocalState state)
+    {
+        if (AppServices.DemoMode) return state;
+        var presence = AppServices.Presence;
+        return state with { Status = presence.Effective, Activity = presence.PublishedActivity };
+    }
+
+    /// <summary>(1.7.0) O status ou a atividade mudaram: anuncia agora, sem esperar outra mudança.</summary>
+    public void RefreshPresence()
+    {
+        if (_room is not { } room) return;
+        room.UpdateLocal(WithPresence(room.Local));
     }
 
     // ───────────────────────── Perfil ─────────────────────────
@@ -1786,7 +1801,8 @@ public sealed partial class RoomServer
         }
         // (1.6.0) Quem passou pelo servidor fica anotado (nome e chave de assinatura) para a tela de cargos.
         ObserveMembers(peers);
-        Sync(People, peers.Select(p => (p.Id, p)), id => new RoomPersonRow(id), (row, peer) =>
+        // (1.7.0) Quem está Invisível aparece como desconectado, a não ser que esteja na voz ou ao vivo (aí já se mostrou).
+        Sync(People, peers.Where(p => UserStatuses.AppearsOnline(p.Presence.Status) || p.Presence.Live || p.Presence.InAnyVoice).Select(p => (p.Id, p)), id => new RoomPersonRow(id), (row, peer) =>
         {
             row.Update(peer);
             row.Photo = PhotoFor(peer.Presence.Avatar?.Id);
