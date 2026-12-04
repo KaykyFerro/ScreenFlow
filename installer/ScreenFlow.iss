@@ -1,6 +1,6 @@
 ﻿#define MyAppName "ScreenFlow"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.7.4"
+  #define MyAppVersion "1.7.5"
 #endif
 #define MyAppPublisher "KaykyFerro"
 #define MyAppExeName "ScreenFlow.exe"
@@ -51,6 +51,8 @@ Name: "firewall"; Description: "Liberar as portas do ScreenFlow no Firewall do W
 ; (1.4.1) O ScreenFlow baixa do site oficial, confere a assinatura digital e instala quando abrir (o Windows pede permissão).
 Name: "tailscale"; Description: "Instalar o Tailscale junto: junta os PCs pela internet, sem abrir portas no roteador (cada pessoa entra na própria conta)"; GroupDescription: "VPN para juntar os PCs (opcional; baixada do site oficial e conferida):"; Flags: unchecked
 Name: "radmin"; Description: "Instalar o Radmin VPN junto: rede com nome e senha"; GroupDescription: "VPN para juntar os PCs (opcional; baixada do site oficial e conferida):"; Flags: unchecked
+; (1.7.5) Vem marcado: abrir o ScreenFlow junto com o Windows (só na bandeja). Dá para desligar aqui ou no Perfil, dentro do app.
+Name: "autostart"; Description: "Abrir o ScreenFlow junto com o Windows (fica só na bandeja; dá para desligar no Perfil)"; GroupDescription: "Início:"
 Name: "desktopicon"; Description: "Criar atalho na área de trabalho"; GroupDescription: "Atalhos adicionais:"; Flags: unchecked
 
 [InstallDelete]
@@ -68,6 +70,10 @@ Source: "..\artifacts\publish\*"; DestDir: "{app}"; Flags: ignoreversion recurse
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
+[Registry]
+; Mesmo valor que o app grava (WindowsStartup): o app abre direto na bandeja. Atualização silenciosa não mexe (respeita o que a pessoa escolheu).
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "ScreenFlow"; ValueData: """{app}\{#MyAppExeName}"" --bandeja"; Tasks: autostart; Flags: uninsdeletevalue; Check: ShouldWriteAutostart
+
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Abrir o ScreenFlow"; Flags: postinstall nowait skipifsilent
 ; Atualização silenciosa feita pelo próprio app: reabre o ScreenFlow no fim.
@@ -84,6 +90,14 @@ const
   RuleDiscovery = 'ScreenFlow descoberta (UDP {#DiscoveryPort})';
   RuleFiles = 'ScreenFlow arquivos (TCP {#FilePort})';
   RuleApp = 'ScreenFlow (aplicativo)';
+
+{ Instalação interativa: vale o que a pessoa marcou. Instalação silenciosa: só numa instalação nova (nas atualizações o app
+  preserva o que a pessoa escolheu no Perfil). }
+function ShouldWriteAutostart: Boolean;
+begin
+  Result := (not WizardSilent) or not (RegKeyExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{C67E4FCB-DF9E-4E61-AFC2-8E70F66AA5B0}_is1')
+    or RegKeyExists(HKLM, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{C67E4FCB-DF9E-4E61-AFC2-8E70F66AA5B0}_is1'));
+end;
 
 function Netsh(const Arguments: String): Boolean;
 var
@@ -258,4 +272,7 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
     RemoveFirewall;
+  { O valor que o app grava no Perfil também sai (senão o Windows tentaria abrir um ScreenFlow que não existe mais). }
+  if CurUninstallStep = usPostUninstall then
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'ScreenFlow');
 end;

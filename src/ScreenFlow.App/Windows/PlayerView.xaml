@@ -201,9 +201,10 @@
 
         <!-- Câmera que vai junto com a tela: quadrinho num canto. Com o vídeo na GPU, vai para uma janela sobreposta. -->
         <Border x:Name="CameraPip" Width="320" Height="180" CornerRadius="16" BorderThickness="1" BorderBrush="#4DFFFFFF" Background="#FF0B1224"
-                HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,24,24,0" Visibility="Collapsed" Cursor="Hand"
-                ToolTip="Câmera de quem está transmitindo. Clique para mudar de canto; C esconde e mostra."
-                MouseLeftButtonUp="CameraPip_MouseLeftButtonUp">
+                HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,24,24,0" Visibility="Collapsed" Cursor="SizeAll"
+                ToolTip="Câmera de quem está transmitindo. Arraste para onde quiser, puxe o canto de baixo (ou use a rodinha do mouse) para mudar o tamanho, clique duas vezes para trocar de canto; C esconde e mostra."
+                MouseLeftButtonDown="CameraPip_MouseLeftButtonDown" MouseMove="CameraPip_MouseMove" MouseLeftButtonUp="CameraPip_MouseLeftButtonUp"
+                LostMouseCapture="CameraPip_LostMouseCapture" MouseWheel="CameraPip_MouseWheel">
             <Grid>
                 <Border CornerRadius="15">
                     <Border.Background>
@@ -215,6 +216,16 @@
                         <Ellipse Width="6" Height="6" Fill="{DynamicResource Pink}" Margin="0,0,7,0" VerticalAlignment="Center"/>
                         <TextBlock x:Name="CameraLabel" FontSize="11.5" FontWeight="SemiBold" Text="Câmera" TextTrimming="CharacterEllipsis" MaxWidth="200"/>
                     </StackPanel>
+                </Border>
+                <!-- Canto de baixo à direita: puxar muda o tamanho (a proporção da câmera é mantida). -->
+                <Border x:Name="CameraGrip" Width="26" Height="26" HorizontalAlignment="Right" VerticalAlignment="Bottom" Background="#01000000" Cursor="SizeNWSE"
+                        ToolTip="Puxe para mudar o tamanho"
+                        MouseLeftButtonDown="CameraGrip_MouseLeftButtonDown" MouseMove="CameraGrip_MouseMove" MouseLeftButtonUp="CameraGrip_MouseLeftButtonUp"
+                        LostMouseCapture="CameraPip_LostMouseCapture">
+                    <Path Data="M 18,8 L 8,18 M 18,13 L 13,18" Stroke="#E6FFFFFF" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,3,3">
+                        <Path.Effect><DropShadowEffect BlurRadius="3" ShadowDepth="0" Opacity="0.8"/></Path.Effect>
+                    </Path>
                 </Border>
             </Grid>
         </Border>

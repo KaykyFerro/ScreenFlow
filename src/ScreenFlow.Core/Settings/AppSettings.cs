@@ -151,6 +151,14 @@ public sealed class AppSettings
     /// <summary>Canto do quadrinho da câmera no player: 0 em cima à direita, 1 embaixo à direita, 2 embaixo à esquerda.</summary>
     public int PlayerCameraCorner { get; set; }
     /// <summary>
+    /// (1.7.5) Onde a pessoa deixou o quadrinho da câmera no player: a posição de 0 a 1 sobre o espaço livre (0 = encostado na
+    /// esquerda/em cima, 1 = na direita/embaixo). -1 = ainda não arrastou: vale o canto de <see cref="PlayerCameraCorner"/>.
+    /// </summary>
+    public double PlayerCameraX { get; set; } = -1;
+    public double PlayerCameraY { get; set; } = -1;
+    /// <summary>(1.7.5) Largura do quadrinho da câmera como fração da largura do player (0 = automática, uns 22%).</summary>
+    public double PlayerCameraWidth { get; set; }
+    /// <summary>
     /// O player aparece no Windows como um player de música (1.3.0): nos controles de mídia, nas teclas de mídia do
     /// teclado e nos apps que mostram o que está tocando.
     /// </summary>
@@ -401,6 +409,9 @@ public sealed class AppSettings
         CameraEffect = CameraEffect is "blur" or "image" ? CameraEffect : "none";
         if (string.IsNullOrWhiteSpace(CameraBackgroundImage)) CameraBackgroundImage = null;
         if (PlayerCameraCorner is < 0 or > 2) PlayerCameraCorner = 0;
+        if (!double.IsFinite(PlayerCameraX) || !double.IsFinite(PlayerCameraY) || PlayerCameraX < 0 || PlayerCameraY < 0) PlayerCameraX = PlayerCameraY = -1;
+        else { PlayerCameraX = Math.Clamp(PlayerCameraX, 0, 1); PlayerCameraY = Math.Clamp(PlayerCameraY, 0, 1); }
+        PlayerCameraWidth = double.IsFinite(PlayerCameraWidth) && PlayerCameraWidth > 0 ? Math.Clamp(PlayerCameraWidth, Media.CameraPipLayout.MinFraction, Media.CameraPipLayout.MaxFraction) : 0;
         BitrateKbps = BitrateKbps <= 0 ? 0 : Math.Clamp(BitrateKbps, 1_000, 200_000);
         AudioBitrateKbps = Math.Clamp(AudioBitrateKbps, 64, 256);
         FecGroupSize = Math.Clamp(FecGroupSize, 0, 32);

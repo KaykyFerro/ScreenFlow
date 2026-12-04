@@ -41,6 +41,22 @@ public class ReleaseConsistencyTests
     }
 
     [Fact]
+    public void InstallerTurnsOnStartWithWindowsByDefaultWithTheSameValueTheAppWrites()
+    {
+        var installer = Read("installer/ScreenFlow.iss");
+        // A tarefa vem marcada (sem "unchecked") e grava o mesmo valor do Perfil: o app em si abre na bandeja.
+        var task = Match(installer, @"^(Name: ""autostart"".*)$", "as tarefas do instalador");
+        Assert.DoesNotContain("unchecked", task);
+        var entry = Match(installer, @"^(Root: HKCU; Subkey: ""Software\\Microsoft\\Windows\\CurrentVersion\\Run"".*)$", "o [Registry] do instalador");
+        Assert.Contains($"ValueName: \"{WindowsStartup.ValueName}\"", entry);
+        Assert.Contains("Tasks: autostart", entry);
+        Assert.Contains($"\"\"{{app}}\\{{#MyAppExeName}}\"\" {WindowsStartup.TrayArgument}\"", entry);
+        Assert.Equal(@"Software\Microsoft\Windows\CurrentVersion\Run", WindowsStartup.RunKey);
+        // O mesmo comando que o app grava, com o caminho no lugar de {app}\ScreenFlow.exe.
+        Assert.Equal("\"C:\\Apps\\ScreenFlow\\ScreenFlow.exe\" --bandeja", WindowsStartup.Command(@"C:\Apps\ScreenFlow\ScreenFlow.exe"));
+    }
+
+    [Fact]
     public void DesktopInstallerOpensEveryPortTheAppUses()
     {
         var installer = Read("installer/ScreenFlow.iss");
