@@ -340,6 +340,12 @@ public sealed class AppSettings
 
     /// <summary>(1.7.2) Um id aleatório deste app para o KLIPY (pedido pela API; não diz nada sobre a pessoa).</summary>
     public string? KlipyCustomerId { get; set; }
+
+    /// <summary>(1.7.3) Largura da coluna dos canais escolhida arrastando (null: automática). Ver <see cref="Chat.ChatColumns"/>.</summary>
+    public double? ChatChannelsWidth { get; set; }
+
+    /// <summary>(1.7.3) Largura da coluna dos membros escolhida arrastando (null: automática).</summary>
+    public double? ChatMembersWidth { get; set; }
     /// <summary>
     /// (1.6.0) A rede preferida para a sua transmissão e para a call: "auto" (1.7.3: Tailscale, depois Radmin, depois a rede
     /// local), "radmin", "tailscale" ou "local". Se a escolhida não estiver ligada, volta para o automático.
@@ -377,6 +383,8 @@ public sealed class AppSettings
         ControlPort = ValidPort(ControlPort, AppInfo.DefaultControlPort);
         DiscoveryPort = ValidPort(DiscoveryPort, AppInfo.DefaultDiscoveryPort);
         FilePort = ValidPort(FilePort, AppInfo.DefaultFilePort);
+        ChatChannelsWidth = Chat.ChatColumns.CleanChannels(ChatChannelsWidth);
+        ChatMembersWidth = Chat.ChatColumns.CleanMembers(ChatMembersWidth);
         if (!Quality.FrameRates.Contains(Fps)) Fps = 60;
         if (!Enum.IsDefined(Mode)) Mode = StreamMode.Screen;
         Resolution = Media.Resolution.FromLabel(Resolution).Label;

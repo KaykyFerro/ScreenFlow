@@ -11,6 +11,7 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using ScreenFlow.App.Services;
 using ScreenFlow.App.Windows;
+using ScreenFlow.Core.Chat;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Presence;
 using ScreenFlow.Core.Room;
@@ -396,7 +397,6 @@ public partial class ChatPage : UserControl, IShellPage
         if (!IsInitialized) return;
         var width = ActualWidth;
         var wide = width >= 1400;
-        ChannelsColumn.Width = new GridLength(wide ? 248 : width >= 1040 ? 236 : 216);
         // (1.7.1) Na conversa privada o painel da pessoa fica fechado até você abrir, como na prévia.
         var showPeople = !_embedded && (_peopleWanted ?? (width >= 1040 && !DirectMode));
         // (1.5.0) Nas mensagens diretas, no lugar de quem está no servidor fica quem é a pessoa da conversa.
@@ -404,11 +404,56 @@ public partial class ChatPage : UserControl, IShellPage
         PeopleCard.Visibility = showPeople && !direct ? Visibility.Visible : Visibility.Collapsed;
         DirectProfileCard.Visibility = showPeople && direct ? Visibility.Visible : Visibility.Collapsed;
         PeopleGap.Width = new GridLength(0);
-        PeopleColumn.Width = new GridLength(showPeople ? wide ? 260 : 240 : 0);
+        // (1.7.3) A largura que a pessoa escolheu arrastando (ou a automática), sem deixar a conversa estreita demais.
+        var settings = AppServices.Settings.Current;
+        var channels = ChatColumns.CleanChannels(settings.ChatChannelsWidth) ?? (wide ? 248 : width >= 1040 ? 236 : 216);
+        var members = showPeople ? ChatColumns.CleanMembers(settings.ChatMembersWidth) ?? (wide ? 260 : 240) : 0;
+        var available = ContentGrid.ActualWidth > 0 ? ContentGrid.ActualWidth : width - RailWidth();
+        (channels, members) = ChatColumns.Fit(available, channels, members);
+        ChannelsColumn.Width = new GridLength(channels);
+        PeopleColumn.Width = new GridLength(members);
+        PeopleGrip.Visibility = showPeople ? Visibility.Visible : Visibility.Collapsed;
         PeopleToggle.IsChecked = showPeople;
     }
 
     private bool _embedded;
+
+    /// <summary>A coluna dos servidores (à esquerda de tudo), para calcular o espaço antes do primeiro desenho.</summary>
+    private double RailWidth() => ContentGrid.Parent is Grid root && root.ColumnDefinitions.Count > 0 ? root.ColumnDefinitions[0].ActualWidth : 72;
+
+    // ── (1.7.3) Arrastar a divisa das colunas ──────────────────────────────────────────────────────────────────
+
+    private void ChannelsGrip_DragDelta(object sender, System.Windows.Controls.Primitives.DragDeltaEventArgs e)
+    {
+        // A mudança vem em relação à divisa, que anda junto com a coluna: soma na largura que está valendo agora.
+        AppServices.Settings.Current.ChatChannelsWidth = ChatColumns.CleanChannels(ChannelsColumn.Width.Value + e.HorizontalChange);
+        UpdateColumns();
+    }
+
+    private void PeopleGrip_DragDelta(object sender, System.Windows.Controls.Primitives.DragDeltaEventArgs e)
+    {
+        // A divisa dos membros fica à esquerda deles: puxar para a esquerda deixa a coluna mais larga.
+        AppServices.Settings.Current.ChatMembersWidth = ChatColumns.CleanMembers(PeopleColumn.Width.Value - e.HorizontalChange);
+        UpdateColumns();
+    }
+
+    private void Grip_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e) => AppServices.Settings.Save();
+
+    private void ChannelsGrip_DoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        AppServices.Settings.Current.ChatChannelsWidth = null;
+        AppServices.Settings.Save();
+        UpdateColumns();
+        e.Handled = true;
+    }
+
+    private void PeopleGrip_DoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        AppServices.Settings.Current.ChatMembersWidth = null;
+        AppServices.Settings.Save();
+        UpdateColumns();
+        e.Handled = true;
+    }
 
     /// <summary>
     /// (1.7.0) Escolheu um servidor, um canal de texto ou uma conversa na coluna da esquerda com outra tela (ou a chamada)
