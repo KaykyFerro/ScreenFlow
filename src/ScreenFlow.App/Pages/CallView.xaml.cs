@@ -62,6 +62,7 @@ public partial class CallView : UserControl
     private void Attach()
     {
         Room.Changed += QueueRefresh;
+        Room.StageChanged += QueueRefresh;
         Room.ActiveServerChanged += OnActiveServerChanged;
         Room.CurrentTextChanged += BindChat;
         Room.VoiceMembers.CollectionChanged += OnVoiceMembersChanged;
@@ -74,6 +75,7 @@ public partial class CallView : UserControl
     private void Detach()
     {
         Room.Changed -= QueueRefresh;
+        Room.StageChanged -= QueueRefresh;
         Room.ActiveServerChanged -= OnActiveServerChanged;
         Room.CurrentTextChanged -= BindChat;
         Room.VoiceMembers.CollectionChanged -= OnVoiceMembersChanged;
@@ -209,6 +211,13 @@ public partial class CallView : UserControl
         var off = Room.MicrophoneOff;
         var stageListener = IsStage && !SelfCanSpeak;
         MicButton.IsEnabled = inVoice && !(stageListener && off);
+        // (1.7.0) Ouvinte do Palco: em vez de subir sozinho, levanta a mão e quem modera dá a palavra.
+        var canAsk = inVoice && stageListener && Room.VoiceServer is { IsSpace: true };
+        HandButton.Visibility = canAsk ? Visibility.Visible : Visibility.Collapsed;
+        var raised = Room.VoiceServer?.HandRaised == true;
+        HandButton.Content = raised ? "✋ Baixar a mão" : "✋ Pedir para falar";
+        HandButton.ToolTip = raised ? "Você pediu a palavra: quem modera o Palco vê a sua mão levantada. Clique para baixar a mão." : "Levantar a mão: o dono ou quem pode expulsar neste servidor aceita e você passa a falar";
+        SetState(HandButton, raised ? DockState.On : DockState.Normal);
         SetState(MicButton, inVoice && off ? DockState.Off : DockState.Normal);
         MicButton.Content = off ? "" : "";
         MicButton.ToolTip = stageListener ? "No Palco deste servidor só fala quem modera (o dono, ou quem tem um cargo que pode expulsar)"
@@ -287,6 +296,13 @@ public partial class CallView : UserControl
         if (Room.Deafened) Room.SetDeafened(false);
         else if (IsStage && !SelfCanSpeak && Room.MicrophoneOff) return; // ouvinte do Palco não sobe sem permissão
         else Room.ToggleMute();
+        QueueRefresh();
+    }
+
+    private void Hand_Click(object sender, RoutedEventArgs e)
+    {
+        if (Room.VoiceServer is not { } server) return;
+        if (server.SetHand(!server.HandRaised) is { } problem) _shell.Toast(problem, ToastKind.Info);
         QueueRefresh();
     }
 
@@ -511,6 +527,7 @@ public partial class CallView : UserControl
         private readonly TextBlock _muteIcon = new() { FontFamily = Application.Current.TryFindResource("FontIcons") as FontFamily ?? new FontFamily("Segoe MDL2 Assets"), Text = "", FontSize = 12, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
         private readonly Border _badge = new() { CornerRadius = new CornerRadius(6), Padding = new Thickness(8, 3, 8, 3), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(10), Background = new SolidColorBrush(Color.FromArgb(0xA0, 0, 0, 0)) };
         private readonly TextBlock _stage = new() { FontSize = 11, FontWeight = FontWeights.Bold, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(10), Visibility = Visibility.Collapsed };
+        private readonly Button _give = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 12), Visibility = Visibility.Collapsed, Padding = new Thickness(16, 0, 16, 0), MinHeight = 32 };
         private readonly Button _watch = new() { Content = "Assistir", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 12), Visibility = Visibility.Collapsed, Padding = new Thickness(16, 0, 16, 0), MinHeight = 32 };
         private bool _stageMode;
 
@@ -540,6 +557,14 @@ public partial class CallView : UserControl
                 if (Room.FindPerson(_member.Id) is { IsLive: true } person) owner._shell.WatchPerson(person);
             };
             grid.Children.Add(_watch);
+            _give.SetResourceReference(StyleProperty, "PrimaryButton");
+            _give.Click += (_, e) =>
+            {
+                e.Handled = true;
+                if (Room.VoiceServer is not { } server) return;
+                if (server.GrantFloor(_member.Id, !server.HasStageFloor(_member.Id)) is { } problem) owner._shell.Toast(problem, ToastKind.Info);
+            };
+            grid.Children.Add(_give);
             Child = grid;
             MouseLeftButtonUp += (_, e) =>
             {
@@ -563,6 +588,9 @@ public partial class CallView : UserControl
         /// <summary>No Palco: está de microfone cortado (ouvindo).</summary>
         public bool Silent => _member.Muted || _member.Deafened;
 
+        /// <summary>A pessoa fala no Palco pelo cargo (dono ou quem pode expulsar), sem depender de a palavra ter sido dada.</summary>
+        private static bool CanSpeakByRole(Guid member, RoomServer server) => !server.HasStageFloor(member) && server.CanBeHeard(member);
+
         private void OnMemberChanged(object? sender, PropertyChangedEventArgs e) => Dispatcher.BeginInvoke(() => Refresh(_stageMode));
 
         public void Refresh(bool stage)
@@ -580,12 +608,19 @@ public partial class CallView : UserControl
             ToolTip = _member.Hint;
             var onStage = stage && !Silent && CanSpeak(_member.Id);
             _stage.Visibility = stage ? Visibility.Visible : Visibility.Collapsed;
-            _stage.Text = onStage ? "NO PALCO" : "OUVINDO";
+            var server = Room.VoiceServer;
+            var hand = stage && !onStage && server?.HasHandUp(_member.Id) == true;
+            _stage.Text = onStage ? "NO PALCO" : hand ? "✋ QUER FALAR" : "OUVINDO";
             _stage.SetResourceReference(TextBlock.ForegroundProperty, onStage ? "AccentText" : "TextSubtle");
-            Opacity = stage && !onStage ? 0.7 : 1;
+            Opacity = stage && !onStage && !hand ? 0.7 : 1;
+            // Quem modera aceita o pedido (ou tira do palco quem recebeu a palavra) direto no quadro.
+            var moderate = stage && !_member.IsMe && server is { CanGiveStageFloor: true } && !CanSpeakByRole(_member.Id, server);
+            var granted = moderate && server!.HasStageFloor(_member.Id);
+            _give.Visibility = moderate && (hand || granted) ? Visibility.Visible : Visibility.Collapsed;
+            _give.Content = granted ? "Tirar do palco" : "Dar a palavra";
             // A pessoa da voz pode estar noutro servidor que não o aberto agora: procura em todos.
             var person = Room.FindPerson(_member.Id);
-            _watch.Visibility = !_member.IsMe && person is { IsLive: true } ? Visibility.Visible : Visibility.Collapsed;
+            _watch.Visibility = !_member.IsMe && person is { IsLive: true } && _give.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
             _watch.Content = person?.ActionText ?? "Assistir";
         }
 

@@ -131,7 +131,31 @@ public sealed partial class RoomServer
     /// servidor com dono, só quem modera (<see cref="StageRules"/>).
     /// </summary>
     public bool CanBeHeard(Guid member)
-        => _room is not { VoiceChannel: { } channel } room || !StageRules.IsStage(VoiceChannelName(channel)) || StageRules.CanSpeak(room.Governance?.State, member);
+        => _room is not { VoiceChannel: { } channel } room || !StageRules.IsStage(VoiceChannelName(channel)) || StageRules.CanSpeak(room.Governance?.State, member)
+           || room.Stage.IsGranted(member, channel, DateTimeOffset.UtcNow);
+
+    /// <summary>(1.7.0) Os cargos ou as mãos do Palco mudaram (para a chamada se redesenhar).</summary>
+    public event Action? StageChanged;
+
+    /// <summary>(1.7.0) Você pode dar a palavra no Palco (dono, ou cargo que pode expulsar).</summary>
+    public bool CanGiveStageFloor => _room is { } room && room.CanGiveStageFloor;
+
+    /// <summary>(1.7.0) Você está com a mão levantada no Palco.</summary>
+    public bool HandRaised => _room is { HandRaised: true };
+
+    /// <summary>(1.7.0) <paramref name="member"/> está com a mão levantada no canal de voz atual.</summary>
+    public bool HasHandUp(Guid member)
+        => _room is { VoiceChannel: { } channel } room && room.Stage.HasHand(member, channel, DateTimeOffset.UtcNow);
+
+    /// <summary>(1.7.0) A palavra de <paramref name="member"/> foi dada por quem modera (convidado ao palco).</summary>
+    public bool HasStageFloor(Guid member)
+        => _room is { VoiceChannel: { } channel } room && room.Stage.IsGranted(member, channel, DateTimeOffset.UtcNow);
+
+    /// <summary>(1.7.0) Levanta ou baixa a mão. Devolve por que não deu, ou null.</summary>
+    public string? SetHand(bool raised) => _room is { } room ? room.SetHand(raised) : "Entre numa sala primeiro.";
+
+    /// <summary>(1.7.0) Dá ou tira a palavra de alguém no Palco. Devolve por que não deu, ou null.</summary>
+    public string? GrantFloor(Guid member, bool allowed) => _room is { } room ? room.GrantFloor(member, allowed) : "Entre numa sala primeiro.";
 
     /// <summary>(1.5.0) O nome que aparece de um canal de texto.</summary>
     public string TextChannelName(string? channel)
@@ -249,7 +273,8 @@ public sealed partial class RoomServer
             SpaceTag = Space?.Tag,
         };
         // (1.7.0) Palco: num servidor com dono, só toca a voz de quem modera (StageRules).
-        room.VoiceSpeakerAllowed = sender => !StageRules.IsStage(VoiceChannelName(room.VoiceChannel)) || StageRules.CanSpeak(room.Governance?.State, sender);
+        room.VoiceSpeakerAllowed = sender => !StageRules.IsStage(VoiceChannelName(room.VoiceChannel)) || StageRules.CanSpeak(room.Governance?.State, sender)
+            || (room.VoiceChannel is { } stageChannel && room.Stage.IsGranted(sender, stageChannel, DateTimeOffset.UtcNow));
         // O volume de cada pessoa que você ajustou continua o mesmo nas próximas vezes.
         foreach (var (key, volume) in settings.PeerVolumes)
             if (Guid.TryParseExact(key, "N", out var peer)) room.SetPeerVolume(peer, (float)volume);

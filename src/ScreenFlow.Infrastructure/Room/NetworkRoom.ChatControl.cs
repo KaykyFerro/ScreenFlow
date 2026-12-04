@@ -231,6 +231,12 @@ public sealed partial class NetworkRoom
                 if (Reactions.Set(reaction.Author, reaction.MessageId, reaction.Emoji, sender, reaction.Add, reaction.Time))
                     ReactionsChanged?.Invoke(reaction.Author, reaction.MessageId);
                 break;
+            case StageHandNotice hand:
+                OnStageHand(sender, peer, hand, now);
+                break;
+            case StageGrantNotice grant:
+                OnStageGrant(sender, peer, grant, now);
+                break;
             case PollStartNotice start when Governance is { } governance:
                 if (!KickPolls.VerifyStart(governance.Tag, governance.State, sender, start)) return;
                 Polls.Start(governance.State, sender, start.PollId, start.Target, start.Started, start.Eligible, now);
@@ -254,5 +260,6 @@ public sealed partial class NetworkRoom
             if (item.Left > 1) _repeats.Enqueue((item.Packet, item.Left - 1, now + DeleteRepeatInterval));
         }
         if (Typing.Expire(now)) TypingChanged?.Invoke();
+        StageTick(now);
     }
 }

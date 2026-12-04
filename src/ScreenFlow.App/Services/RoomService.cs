@@ -100,6 +100,7 @@ public sealed class RoomService
         };
         // (1.6.0) Transmissões só para membros chegam pela sala de cada servidor.
         server.HostsChanged += () => HostsChanged?.Invoke();
+        server.StageChanged += () => { if (server == VoiceServer) StageChanged?.Invoke(); };
         server.Excluded += message => ServerExcluded?.Invoke(server, message);
         if (space is null)
         {
@@ -566,6 +567,9 @@ public sealed class RoomService
     /// <summary>Pessoas, canais, voz ou mudo mudaram no servidor aberto ou no da voz: o painel da voz e a bandeja se atualizam.</summary>
     public event Action? Changed;
     public event Action? UnreadChanged;
+
+    /// <summary>(1.7.0) Mão levantada ou palavra dada no Palco do servidor em que você está na voz.</summary>
+    public event Action? StageChanged;
 
     /// <summary>Mensagem nova de outra pessoa, de qualquer servidor (<see cref="ChatRow.ServerId"/> diz de qual).</summary>
     public event Action<ChatRow>? MessageArrived;

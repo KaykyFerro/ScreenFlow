@@ -111,6 +111,7 @@
             <Border Grid.Row="2" Padding="10,10" BorderBrush="{DynamicResource Border}" BorderThickness="0,1,0,0">
                 <StackPanel x:Name="Dock" Orientation="Horizontal" HorizontalAlignment="Center">
                     <Button x:Name="MicButton" Style="{StaticResource DockButton}" Content="&#xE720;" ToolTip="Desligar o microfone" Click="Mic_Click" AutomationProperties.Name="Microfone"/>
+                    <Button x:Name="HandButton" Style="{StaticResource DockButton}" Width="auto" MinWidth="64" Padding="14,0" Visibility="Collapsed" Content="✋ Pedir para falar" FontFamily="Segoe UI Emoji, Segoe UI" FontSize="13" Click="Hand_Click" AutomationProperties.Name="Pedir para falar no Palco"/>
                     <Button x:Name="CameraButton" Style="{StaticResource DockButton}" Content="&#xE8B8;" ToolTip="Ligar a câmera" Click="Camera_Click" AutomationProperties.Name="Câmera"/>
                     <Button x:Name="ScreenButton" Style="{StaticResource DockButton}" Content="&#xE7F4;" ToolTip="Transmitir a tela" Click="Screen_Click" AutomationProperties.Name="Transmitir a tela"/>
                     <Button x:Name="PartyButton" Style="{StaticResource DockButton}" Content="&#xE8D6;" ToolTip="Começar uma festa de música" Click="Party_Click" AutomationProperties.Name="Festa de música"/>

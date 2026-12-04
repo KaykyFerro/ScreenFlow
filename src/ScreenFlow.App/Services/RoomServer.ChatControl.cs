@@ -26,6 +26,7 @@ public sealed partial class RoomServer
         room.TypingChanged += () => _dispatcher.BeginInvoke(DispatcherPriority.Background, () => TypingChanged?.Invoke());
         room.MessageDeleted += (author, id) => _dispatcher.BeginInvoke(() => OnMessageDeleted(author, id));
         room.ReactionsChanged += (author, id) => _dispatcher.BeginInvoke(() => RefreshReactions(author, id));
+        room.StageChanged += () => _dispatcher.BeginInvoke(() => StageChanged?.Invoke());
         room.Polls.Changed += poll => _dispatcher.BeginInvoke(() => OnPollChanged(poll));
     }
 

@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using ScreenFlow.App.Pages;
 using ScreenFlow.App.Services;
+using ScreenFlow.Core.Room;
 
 namespace ScreenFlow.App.Windows;
 
@@ -60,6 +61,19 @@ internal static class VoiceMemberMenu
         menu.Items.Add(new MenuItem { Header = panel, Style = (Style)app.FindResource("MenuPanel") });
         menu.Items.Add(new Separator());
 
+        // (1.7.0) Palco: quem modera dá ou tira a palavra.
+        if (room.VoiceServer is { CanGiveStageFloor: true } stageServer && StageRules.IsStage(stageServer.VoiceChannelName(stageServer.VoiceChannel)))
+        {
+            var floor = stageServer.HasStageFloor(member.Id);
+            if (floor || !stageServer.CanBeHeard(member.Id))
+            {
+                menu.Items.Add(Item(floor ? "Tirar do palco" : "Dar a palavra", "\uE720", () =>
+                {
+                    if (stageServer.GrantFloor(member.Id, !floor) is { } problem) shell.Toast(problem, ToastKind.Info);
+                }));
+                menu.Items.Add(new Separator());
+            }
+        }
         // (1.5.0) Conversa privada com a pessoa (cifrada só para ela).
         menu.Items.Add(Item("Mandar mensagem", "\uE8BD", () => shell.OpenDirect(member.Id, member.Name)));
         var mute = Item("Silenciar para mim", "", () => room.SetPeerMuted(member.Id, !member.LocallyMuted), member.LocallyMuted);
