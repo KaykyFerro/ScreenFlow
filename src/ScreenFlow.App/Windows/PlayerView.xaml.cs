@@ -189,10 +189,19 @@ public partial class PlayerView : UserControl
 
     internal void RaiseAudioFocus() => AudioFocusRequested?.Invoke(this);
 
+    /// <summary>O clique foi num botão, barra ou janelinha do player (não no vídeo): não é para pôr em foco.</summary>
+    private static bool IsControlClick(object source)
+    {
+        for (var node = source as DependencyObject; node is not null; node = node is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D ? System.Windows.Media.VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node))
+            if (node is System.Windows.Controls.Primitives.ButtonBase or System.Windows.Controls.Primitives.RangeBase or System.Windows.Controls.Primitives.Popup or System.Windows.Controls.Primitives.TextBoxBase) return true;
+        return false;
+    }
+
     private void View_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (!IsKeyboardFocusWithin) Focus();
         if (Embedded && _gridSilent) AudioFocusRequested?.Invoke(this);
+        if (Embedded && e.ClickCount == 1 && !IsControlClick(e.OriginalSource)) Clicked?.Invoke(this);
     }
 
     // ───────────────────────── Janela que hospeda o player ─────────────────────────
@@ -904,6 +913,15 @@ public partial class PlayerView : UserControl
         if (note == ControlGrantMessage.NoteNotAllowed) _controlAsked = false;
         RefreshControl();
     }
+
+    /// <summary>(1.7.0) O botão de controle remoto da barra da chamada: este player tem controle para pedir, usar ou largar.</summary>
+    public bool CanRemoteControl => ControlButton.Visibility == Visibility.Visible;
+
+    /// <summary>(1.7.0) O mesmo que clicar no botão de controle remoto do player (pede, controla ou larga).</summary>
+    public void ToggleRemoteControl() => Control_Click(this, new RoutedEventArgs());
+
+    /// <summary>(1.7.0) Os cliques e as teclas desta transmissão: avisa quando o player foi clicado (para a chamada pôr em foco).</summary>
+    public event Action<PlayerView>? Clicked;
 
     private async void Control_Click(object sender, RoutedEventArgs e)
     {
