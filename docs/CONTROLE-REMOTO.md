@@ -3,9 +3,24 @@
 Quem transmite pode deixar uma pessoa que assiste mexer no PC dele: mouse, teclado e um controle de jogo virtual
 (ex.: os dois jogam o mesmo jogo, cada um com o seu controle).
 
+## O que mudou na 1.7.5
+- **Controle de jogo sempre ligado**: quem assiste (direto, com cargo que deixa pedir controle remoto) não precisa pedir. O
+  player liga sozinho a captura só do controle (XInput) quando há um controle plugado e o player está na frente; o
+  controle virtual só nasce no PC do host quando a pessoa mexe no dela. **Mouse e teclado continuam só com o "sim" de quem
+  transmite.** Cortar (botão ou Ctrl+Alt+F12) tira mouse e teclado; o controle de jogo segue ligado. Quem perde o cargo,
+  sai ou vê a própria tela fica sem nada.
+- **Uma seta por pessoa**: o ponteiro real do host não é mais usado para mostrar o mouse de quem controla. Cada pessoa
+  ganha uma seta própria (cor sorteada, sem repetir, e o nome do lado), desenhada por cima da tela (`RemotePointerOverlay`,
+  janelinha que não pega clique nem foco). Ela fica na tela, então aparece também na transmissão **do monitor**
+  (em transmissão de uma janela só, quem assiste não vê as setas dos outros).
+- **Como o clique chega ao Windows**: o Windows só tem um ponteiro, então o clique de uma seta leva o ponteiro real até ela,
+  clica e devolve o ponteiro onde o host o deixou (`RemoteControlHost`). Só uma pessoa segura um botão por vez (quem
+  segura também arrasta o ponteiro real); enquanto isso, os cliques e a rolagem das outras esperam e são descartados.
+  Sem seta (ainda não mexeu o mouse) ou sem área transmitida, o clique não vale. Soltar sempre vale.
+
 ## Regras de segurança
-- Nada vem ligado. Só quem transmite libera, na janela **Controle remoto** (botão no cartão "Quem está assistindo"),
-  escolhendo a pessoa e o que vale (mouse, teclado, controle). Quem assiste só pode *pedir*.
+- Mouse e teclado não vêm ligados. Só quem transmite libera, na janela **Controle remoto** (botão no cartão "Quem está assistindo"),
+  escolhendo a pessoa e o que vale (mouse, teclado). Quem assiste só pode *pedir*.
 - Corta na hora: botão **Cortar**/**Cortar tudo agora** ou a tecla de pânico global **Ctrl+Alt+F12** (vale com jogo em
   tela cheia). Cortar solta tudo que estava pressionado. O controle também cai quando a pessoa sai ou a transmissão acaba.
 - Os eventos vão **selados** (AES-GCM, chave HKDF derivada da chave da sessão, número crescente: sem repetição nem

@@ -255,7 +255,10 @@ internal sealed class RemoteInputCapture : IDisposable
         var batch = new List<RemoteInputEvent>(RemoteInputCodec.MaxEventsPerPacket);
         while (!token.IsCancellationRequested)
         {
-            try { await Task.Delay(8, token); } catch (OperationCanceledException) { return; }
+            // (1.7.5) O controle de jogo sozinho fica ligado enquanto se assiste: sem controle plugado (ou com o player atrás de outra janela)
+            // não precisa acordar 125 vezes por segundo; com controle e player na frente, o ritmo é o de sempre.
+            var idle = GamepadOnly && (_padIndex < 0 || !InForeground(_geometry));
+            try { await Task.Delay(idle ? 250 : 8, token); } catch (OperationCanceledException) { return; }
             var foreground = InForeground(_geometry);
             var keys = KeysToHost(_geometry);
             if (_wasKeys && !keys && foreground)
