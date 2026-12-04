@@ -13,6 +13,8 @@ public sealed partial class NetworkRoom
 {
     private static readonly TimeSpan DeleteRepeatInterval = TimeSpan.FromMilliseconds(700);
     private const int DeleteRepeats = 3;
+    /// <summary>(1.7.0) Uma reação vale até 5 minutos depois de assinada (relógios um pouco fora também passam).</summary>
+    private static readonly TimeSpan ReactionMaxAge = TimeSpan.FromMinutes(5);
 
     private readonly RateLimiter<Guid> _controlLimit = new(burst: 30, perSecond: 6);
     private readonly TypingSender _typingSender = new();
@@ -117,9 +119,14 @@ public sealed partial class NetworkRoom
     public string? ToggleReaction(Guid author, ulong messageId, int emoji)
     {
         if (!ChatReactionSet.IsValid(emoji)) return "Esta reação não existe.";
+        if (ControlSigner is not { } signer) return "A identidade de assinatura ainda não está disponível.";
+        if (!_history.Contains(author, messageId)) return "Esta mensagem já não está no histórico.";
         var add = !Reactions.Has(author, messageId, emoji, SelfId);
-        if (!Reactions.Set(author, messageId, emoji, SelfId, add)) return "Esta mensagem já tem reações demais deste tipo.";
-        SendToMany(RoomPacket.ChatControl(SelfId, new ReactionNotice(author, messageId, (byte)emoji, add)), _peers.All().ToList());
+        // A hora vai assinada e sempre cresce: quem recebe ignora um pacote igual ou mais velho (repetido por alguém).
+        var time = Math.Max(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Reactions.LastStamp(author, messageId, emoji, SelfId) + 1);
+        if (!Reactions.Set(author, messageId, emoji, SelfId, add, time)) return "Esta mensagem já tem reações demais deste tipo.";
+        var signature = signer.Sign(ChatControlSigning.ReactionStatement(SelfId, author, messageId, (byte)emoji, add, time));
+        SendToMany(RoomPacket.ChatControl(SelfId, new ReactionNotice(author, messageId, (byte)emoji, add, time, signature)), _peers.All().ToList());
         ReactionsChanged?.Invoke(author, messageId);
         return null;
     }
@@ -214,7 +221,14 @@ public sealed partial class NetworkRoom
                 MessageDeleted?.Invoke(delete.Author, delete.MessageId);
                 break;
             case ReactionNotice reaction:
-                if (Reactions.Set(reaction.Author, reaction.MessageId, reaction.Emoji, sender, reaction.Add))
+                // (1.7.0) Assinada por quem reagiu (com a chave fixada do membro, nos servidores), recente e numa mensagem que existe.
+                if (SpaceSigner.DecodePublicKey(peer.Presence.SigningKey) is not { } reactorKey) return;
+                if (Governance is not null && (KnownMemberKey?.Invoke(sender) is not { } pinnedKey || !pinnedKey.AsSpan().SequenceEqual(reactorKey))) return;
+                if (Math.Abs(now.ToUnixTimeMilliseconds() - reaction.Time) > (long)ReactionMaxAge.TotalMilliseconds) return;
+                if (!_history.Contains(reaction.Author, reaction.MessageId)) return;
+                if (!SpaceSigner.Verify(reactorKey, ChatControlSigning.ReactionStatement(sender, reaction.Author, reaction.MessageId, reaction.Emoji, reaction.Add, reaction.Time),
+                        reaction.Signature)) return;
+                if (Reactions.Set(reaction.Author, reaction.MessageId, reaction.Emoji, sender, reaction.Add, reaction.Time))
                     ReactionsChanged?.Invoke(reaction.Author, reaction.MessageId);
                 break;
             case PollStartNotice start when Governance is { } governance:

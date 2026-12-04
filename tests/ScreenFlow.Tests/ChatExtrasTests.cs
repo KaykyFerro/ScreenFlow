@@ -12,13 +12,68 @@ public sealed class ChatExtrasTests
     [Fact]
     public void ReactionPacketSurvivesTheWire()
     {
-        var notice = new ReactionNotice(Ana, 42, 5, true);
+        var notice = new ReactionNotice(Ana, 42, 5, true, 1_700_000_000_123, Signature());
         var packet = RoomPacket.ChatControl(Beto, notice);
         Assert.True(RoomPacket.TryReadChatControl(RoomPacket.Body(packet), out var read));
         var back = Assert.IsType<ReactionNotice>(read);
         Assert.Equal(notice, back);
         var removal = Assert.IsType<ReactionNotice>(Read(RoomPacket.ChatControl(Beto, notice with { Add = false })));
         Assert.False(removal.Add);
+    }
+
+    private static byte[] Signature()
+    {
+        var signature = new byte[SpaceSigner.SignatureBytes];
+        for (var i = 0; i < signature.Length; i++) signature[i] = (byte)(i * 7 + 1);
+        return signature;
+    }
+
+    [Fact]
+    public void ReactionSignatureBindsReactorMessageEmojiAndTime()
+    {
+        using var signer = SpaceSigner.Create();
+        var statement = ChatControlSigning.ReactionStatement(Beto, Ana, 42, 3, true, 1000);
+        var signature = signer.Sign(statement);
+        Assert.True(SpaceSigner.Verify(signer.PublicKey, statement, signature));
+        // Outra pessoa, outra mensagem, outro emoji, tirar em vez de colocar ou outra hora: a assinatura não serve.
+        Assert.False(SpaceSigner.Verify(signer.PublicKey, ChatControlSigning.ReactionStatement(Ana, Ana, 42, 3, true, 1000), signature));
+        Assert.False(SpaceSigner.Verify(signer.PublicKey, ChatControlSigning.ReactionStatement(Beto, Ana, 43, 3, true, 1000), signature));
+        Assert.False(SpaceSigner.Verify(signer.PublicKey, ChatControlSigning.ReactionStatement(Beto, Ana, 42, 4, true, 1000), signature));
+        Assert.False(SpaceSigner.Verify(signer.PublicKey, ChatControlSigning.ReactionStatement(Beto, Ana, 42, 3, false, 1000), signature));
+        Assert.False(SpaceSigner.Verify(signer.PublicKey, ChatControlSigning.ReactionStatement(Beto, Ana, 42, 3, true, 1001), signature));
+        // Também não vale como exclusão.
+        Assert.False(SpaceSigner.Verify(signer.PublicKey, ChatControlSigning.DeleteStatement(Beto, Ana, 42), signature));
+    }
+
+    [Fact]
+    public void ReactionBookIgnoresReplayedOldPackets()
+    {
+        var book = new ReactionBook();
+        Assert.True(book.Set(Ana, 1, 0, Beto, add: true, stamp: 100));
+        Assert.True(book.Set(Ana, 1, 0, Beto, add: false, stamp: 200));
+        // Alguém repete o pacote de "colocar" antigo: não volta.
+        Assert.False(book.Set(Ana, 1, 0, Beto, add: true, stamp: 100));
+        Assert.False(book.Set(Ana, 1, 0, Beto, add: true, stamp: 200));
+        Assert.Empty(book.For(Ana, 1, Beto));
+        Assert.True(book.Set(Ana, 1, 0, Beto, add: true, stamp: 300));
+        Assert.Equal(300, book.LastStamp(Ana, 1, 0, Beto));
+        // A hora de um emoji não trava os outros.
+        Assert.True(book.Set(Ana, 1, 2, Beto, add: true, stamp: 150));
+    }
+
+    [Fact]
+    public void ReactionBookForgetDoesNotEvictARecreatedMessageEarly()
+    {
+        var book = new ReactionBook();
+        Assert.True(book.Set(Ana, 1, 0, Beto, add: true));
+        Assert.True(book.Set(Ana, 2, 0, Beto, add: true));
+        book.Forget(Ana, 1);
+        Assert.True(book.Set(Ana, 1, 0, Beto, add: true)); // a mesma mensagem volta a ter reação (fica no fim da fila)
+        for (ulong id = 3; id <= ReactionBook.MaxMessages + 1; id++) book.Set(Ana, id, 0, Beto, add: true);
+        // Encheu: sai a mais antiga de verdade (a 2); a cópia velha da chave 1 na fila não tira a entrada nova.
+        Assert.Empty(book.For(Ana, 2, Beto));
+        Assert.Single(book.For(Ana, 1, Beto));
+        Assert.Single(book.For(Ana, ReactionBook.MaxMessages + 1, Beto));
     }
 
     private static ChatControlMessage Read(byte[] packet)
@@ -30,13 +85,17 @@ public sealed class ChatExtrasTests
     [Fact]
     public void ReactionPacketRejectsEmojisOutsideTheFixedList()
     {
-        Assert.Throws<ArgumentException>(() => RoomPacket.ChatControl(Beto, new ReactionNotice(Ana, 1, (byte)ChatReactionSet.Emojis.Count, true)));
-        var good = RoomPacket.Body(RoomPacket.ChatControl(Beto, new ReactionNotice(Ana, 1, 0, true))).ToArray();
-        good[^2] = 200; // emoji fora da lista
+        Assert.Throws<ArgumentException>(() => RoomPacket.ChatControl(Beto, new ReactionNotice(Ana, 1, (byte)ChatReactionSet.Emojis.Count, true, 1, Signature())));
+        Assert.Throws<ArgumentException>(() => RoomPacket.ChatControl(Beto, new ReactionNotice(Ana, 1, 0, true, 1, new byte[10]))); // sem assinatura
+        var good = RoomPacket.Body(RoomPacket.ChatControl(Beto, new ReactionNotice(Ana, 1, 0, true, 1, Signature()))).ToArray();
+        var emojiAt = good.Length - SpaceSigner.SignatureBytes - 8 - 2;
+        good[emojiAt] = 200; // emoji fora da lista
         Assert.False(RoomPacket.TryReadChatControl(good, out _));
-        good[^2] = 0;
-        good[^1] = 2; // marca de "colocar/tirar" inválida
+        good[emojiAt] = 0;
+        good[emojiAt + 1] = 2; // marca de "colocar/tirar" inválida
         Assert.False(RoomPacket.TryReadChatControl(good, out _));
+        good[emojiAt + 1] = 1;
+        Assert.True(RoomPacket.TryReadChatControl(good, out _));
         Assert.False(RoomPacket.TryReadChatControl(good[..^1], out _)); // curto demais
     }
 
