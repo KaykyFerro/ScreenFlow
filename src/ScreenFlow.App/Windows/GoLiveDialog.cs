@@ -324,7 +324,7 @@ public static class GoLiveDialog
         };
         frame.SetResourceReference(Border.BackgroundProperty, "Background");
         var name = target.Kind == CaptureKind.Monitor
-            ? (monitor?.FriendlyName is { Length: > 0 } friendly ? friendly : target.Label.Replace("Monitor · ", string.Empty)) + (monitor?.IsPrimary == true ? " (principal)" : string.Empty)
+            ? (monitor?.FriendlyName is { Length: > 0 } friendly ? friendly : target.Label.Replace("Monitor · ", string.Empty)) + (monitor?.IsPrimary == true && monitor.FriendlyName?.Contains("principal", StringComparison.OrdinalIgnoreCase) != true ? " (principal)" : string.Empty)
             : target.Label.Replace("Janela · ", string.Empty);
         var detail = target.Kind == CaptureKind.Monitor
             ? $"{target.Width} × {target.Height}" + (target.RefreshRateHz > 0 ? $" · {target.RefreshRateHz} Hz" : string.Empty)
