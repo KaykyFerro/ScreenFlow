@@ -82,6 +82,7 @@ public partial class SettingsPage : UserControl, IShellPage
         AppServices.Server.HostedChanged += UpdateServerStatus;
         AppServices.Room.ServerChanged += UpdateServerStatus;
         AppServices.Tailscale.Changed += UpdateTailscaleCard;
+        AppServices.RadminSetup.Changed += UpdateRadminCard;
         ThemeManager.Changed += UpdateColorSwatches;
         _micTimer.Tick += (_, _) => UpdateMicMeter();
         AppServices.Room.ArchiveChanged += UpdateArchiveCard;
@@ -242,6 +243,8 @@ public partial class SettingsPage : UserControl, IShellPage
         PinBox.Text = s.Pin ?? string.Empty;
         ApproveToggle.IsChecked = s.ApproveEachViewer;
         TrayToggle.IsChecked = s.MinimizeToTray;
+        // (1.7.3) Vale o que está no registro do Windows (a pessoa pode ter desligado pelo Gerenciador de Tarefas).
+        StartWithWindowsToggle.IsChecked = StartWithWindows.IsEnabled();
         ReopenToggle.IsChecked = s.ShowWindowWhenSessionEnds;
         SingleWindowToggle.IsChecked = s.PlayerInOwnWindow;
         LiveOverlayToggle.IsChecked = s.LiveOverlay;
@@ -351,6 +354,12 @@ public partial class SettingsPage : UserControl, IShellPage
         s.Pin = pinText.Length == 0 ? null : pinText;
         s.ApproveEachViewer = ApproveToggle.IsChecked == true;
         s.MinimizeToTray = TrayToggle.IsChecked == true;
+        var startWithWindows = StartWithWindowsToggle.IsChecked == true;
+        if (startWithWindows != StartWithWindows.IsEnabled() && StartWithWindows.Set(startWithWindows) is { } startProblem)
+        {
+            _shell.Toast(startProblem, ToastKind.Warning);
+            StartWithWindowsToggle.IsChecked = !startWithWindows;
+        }
         s.ShowWindowWhenSessionEnds = ReopenToggle.IsChecked == true;
         s.PlayerInOwnWindow = SingleWindowToggle.IsChecked == true;
         s.LiveOverlay = LiveOverlayToggle.IsChecked == true;
@@ -509,6 +518,7 @@ public partial class SettingsPage : UserControl, IShellPage
         UpdateAddressHint();
         UpdateServerStatus();
         UpdateTailscaleCard();
+        UpdateRadminCard();
         _ = AppServices.Tailscale.RefreshAsync();
     }
 
@@ -631,6 +641,43 @@ public partial class SettingsPage : UserControl, IShellPage
     {
         if (!TailscaleSetup.OpenApp()) _shell.Toast("Abra o Tailscale pelo menu Iniciar.", ToastKind.Info);
     }
+
+    // ───────────────────────── Radmin VPN (1.7.3) ─────────────────────────
+
+    private void UpdateRadminCard()
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(UpdateRadminCard);
+            return;
+        }
+        if (RadminText is null) return;
+        var setup = AppServices.RadminSetup;
+        var installed = RadminSetup.IsInstalled();
+        var connected = AppServices.DemoMode || RadminNetwork.FindRadmin() is not null;
+        RadminText.Text = setup.Busy || (setup.Status is not null && !installed) ? setup.Status
+            : connected ? "Ligado. Ele só é usado quando o Tailscale não está ligado (ou para falar com quem só tem o Radmin VPN)."
+            : installed ? "Instalado, mas sem rede ativa. Abra o Radmin VPN e entre na mesma rede dos seus amigos."
+            : "Não está instalado. O ScreenFlow baixa do site oficial, confere a assinatura digital da Famatech e instala para você (o Windows vai pedir permissão).";
+        RadminProgress.Visibility = setup.Progress is null ? Visibility.Collapsed : Visibility.Visible;
+        RadminProgress.Value = setup.Progress ?? 0;
+        RadminButton.Content = installed ? "Abrir o Radmin VPN" : "Instalar o Radmin VPN";
+        RadminButton.IsEnabled = !setup.Busy && !AppServices.DemoMode;
+        RadminCancelButton.Visibility = setup.Busy ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void Radmin_Click(object sender, RoutedEventArgs e)
+    {
+        if (RadminSetup.IsInstalled())
+        {
+            if (!RadminSetup.OpenApp()) _shell.Toast("Abra o Radmin VPN pelo menu Iniciar e entre na mesma rede que os outros.", ToastKind.Info);
+            return;
+        }
+        if (await AppServices.RadminSetup.InstallAsync(_shell)) RefreshServerTab();
+        UpdateRadminCard();
+    }
+
+    private void RadminCancel_Click(object sender, RoutedEventArgs e) => AppServices.RadminSetup.Cancel();
 
     /// <summary>Um endereço deste PC na lista "Redes deste PC".</summary>
     public sealed record AddressRow(string Network, string Address);

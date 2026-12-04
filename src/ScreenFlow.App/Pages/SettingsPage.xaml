@@ -184,6 +184,8 @@
                         <UniformGrid x:Name="ColorSwatches" Columns="5" HorizontalAlignment="Left" Margin="-5,0,0,4"/>
                         <TextBlock Style="{StaticResource Caption}" Margin="0,0,0,16" TextWrapping="Wrap"
                                    Text="O tema e a cor valem na hora e só neste PC: cada pessoa escolhe os seus."/>
+                        <CheckBox x:Name="StartWithWindowsToggle" Style="{StaticResource Switch}" Margin="0,0,0,14"
+                                  Content="Abrir o ScreenFlow junto com o Windows quando ligar o PC (ele começa escondido na bandeja, perto do relógio)"/>
                         <CheckBox x:Name="TrayToggle" Style="{StaticResource Switch}" Margin="0,0,0,14"
                                   Content="Fechar (X) leva o ScreenFlow para a bandeja, perto do relógio (a transmissão, a voz e o chat continuam). Minimizar deixa na barra de tarefas"/>
                         <CheckBox x:Name="ReopenToggle" Style="{StaticResource Switch}" Margin="0,0,0,14"
@@ -811,6 +813,29 @@
                                         Click="TailscaleOpen_Click"/>
                                 <Button Style="{StaticResource GhostButton}" Content="Guia do servidor" MinHeight="34" Padding="12,0" Margin="0,0,0,8" Click="ServerGuide_Click"
                                         ToolTip="Como montar um PC servidor (Linux ou Windows) com o programa do servidor"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Radmin VPN (1.7.3): a reserva do Tailscale, instalada pelo próprio app como o Tailscale -->
+                    <Border Style="{StaticResource Card}">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,14">
+                                <Border Style="{StaticResource IconTileAmber}" Width="38" Height="38" CornerRadius="11" TextElement.FontSize="16">
+                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE701;"/>
+                                </Border>
+                                <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Style="{StaticResource Heading}" Text="Radmin VPN"/>
+                                    <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap"
+                                               Text="A reserva: o chat e as transmissões vão pelo Tailscale e só usam o Radmin VPN quando o Tailscale não está ligado."/>
+                                </StackPanel>
+                            </DockPanel>
+                            <TextBlock x:Name="RadminText" Style="{StaticResource Body}" FontSize="13.5" TextWrapping="Wrap"/>
+                            <ProgressBar x:Name="RadminProgress" Height="6" Maximum="1" Margin="0,10,0,0" Visibility="Collapsed"/>
+                            <WrapPanel Margin="0,12,0,0">
+                                <Button x:Name="RadminButton" Content="Instalar o Radmin VPN" MinHeight="34" Padding="14,0" Margin="0,0,8,8" Click="Radmin_Click"/>
+                                <Button x:Name="RadminCancelButton" Style="{StaticResource GhostButton}" Content="Cancelar" MinHeight="34" Padding="12,0" Margin="0,0,8,8"
+                                        Click="RadminCancel_Click" Visibility="Collapsed"/>
                             </WrapPanel>
                         </StackPanel>
                     </Border>

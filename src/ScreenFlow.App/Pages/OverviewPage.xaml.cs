@@ -144,7 +144,8 @@ public partial class OverviewPage : UserControl, IShellPage
         }
         SaveChoices();
         _shell.Navigate(_shell.TransmitPage);
-        await _shell.TransmitPage.StartFromSettingsAsync();
+        // (1.7.3) Antes de entrar ao vivo aparece "O que transmitir", já com o que foi escolhido aqui.
+        await _shell.TransmitPage.StartWithPickerAsync(AppServices.Settings.Current.Mode);
     }
 
     private void SaveChoices()

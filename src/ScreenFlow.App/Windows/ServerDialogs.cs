@@ -21,7 +21,7 @@ public static class ServerDialogs
         Create,
     }
 
-    /// <summary>Uma opção de "Rede usada": null é o Radmin VPN (automático), "*" todas as redes, o resto o nome do adaptador.</summary>
+    /// <summary>Uma opção de "Rede usada": null é o automático (Tailscale e Radmin VPN, 1.7.3), "*" todas as redes, o resto o nome do adaptador.</summary>
     public sealed record AdapterChoice(string? Value, string Text);
 
     // ───────────────────────── Adicionar ─────────────────────────
@@ -429,10 +429,10 @@ public static class ServerDialogs
         return panel;
     }
 
-    /// <summary>As redes que dá para escolher: o Radmin (automático), todas, e cada adaptador ligado agora.</summary>
+    /// <summary>As redes que dá para escolher: o automático (Tailscale e Radmin, 1.7.3), todas, e cada adaptador ligado agora.</summary>
     public static List<AdapterChoice> AdapterChoices(string? current)
     {
-        var choices = new List<AdapterChoice> { new(null, "Radmin VPN (automático)"), new("*", "Todas as redes ligadas deste PC") };
+        var choices = new List<AdapterChoice> { new(null, "Automático: Tailscale e, se faltar, Radmin VPN"), new("*", "Todas as redes ligadas deste PC") };
         try
         {
             foreach (var adapter in RadminNetwork.GetIPv4Adapters())

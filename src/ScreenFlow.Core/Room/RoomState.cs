@@ -98,12 +98,19 @@ public sealed class RoomPeerTable
     private static void Touch(RoomPeer peer, IPEndPoint from, DateTimeOffset now)
     {
         if (peer.EndPoint.Equals(from)) peer.EndPointSeen = now;
-        else if (now - peer.EndPointSeen > TimeSpan.FromSeconds(5))
+        // (1.7.3) O Tailscale vale mais que o Radmin VPN: se a mesma pessoa chega pelos dois, a sala fica no Tailscale
+        // e só volta para o Radmin quando o Tailscale parar de responder.
+        else if (now - peer.EndPointSeen > TimeSpan.FromSeconds(5) || Prefers(from.Address, peer.EndPoint.Address))
         {
             peer.EndPoint = from;
             peer.EndPointSeen = now;
         }
     }
+
+    /// <summary>(1.7.3) O caminho novo é do Tailscale e o atual é do Radmin VPN.</summary>
+    internal static bool Prefers(IPAddress candidate, IPAddress current)
+        => Network.LocalNetworks.Classify(null, null, candidate) == Network.NetworkKind.Tailscale
+           && Network.LocalNetworks.Classify(null, null, current) == Network.NetworkKind.Radmin;
 
     public RoomPeer? Find(Guid id)
     {

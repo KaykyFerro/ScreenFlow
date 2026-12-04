@@ -387,6 +387,27 @@
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
+        <!-- (1.7.3) A divisa que dá para arrastar entre as colunas: some até o mouse passar por cima -->
+        <Style x:Key="ColumnGrip" TargetType="Thumb">
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Thumb">
+                        <Border Background="Transparent">
+                            <Rectangle x:Name="Line" Width="2" HorizontalAlignment="Center" Fill="{DynamicResource Accent}" Opacity="0"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Line" Property="Opacity" Value="0.55"/>
+                            </Trigger>
+                            <Trigger Property="IsDragging" Value="True">
+                                <Setter TargetName="Line" Property="Opacity" Value="1"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </UserControl.Resources>
 
     <!-- Como no Discord: os servidores na barra da esquerda (1.5.0), os canais do servidor aberto, a conversa do canal no
@@ -1715,6 +1736,14 @@
                     </StackPanel>
                 </ScrollViewer>
             </Border>
+
+            <!-- (1.7.3) Arraste a divisa para mudar a largura dos canais e dos membros (duplo clique volta ao automático) -->
+            <Thumb x:Name="ChannelsGrip" Grid.Column="0" HorizontalAlignment="Right" Margin="0,0,-4,0" Width="8" Panel.ZIndex="20"
+                   Cursor="SizeWE" Style="{StaticResource ColumnGrip}" ToolTip="Arraste para mudar a largura (duplo clique volta ao padrão)"
+                   DragDelta="ChannelsGrip_DragDelta" DragCompleted="Grip_DragCompleted" MouseDoubleClick="ChannelsGrip_DoubleClick"/>
+            <Thumb x:Name="PeopleGrip" Grid.Column="4" HorizontalAlignment="Left" Margin="-4,0,0,0" Width="8" Panel.ZIndex="20"
+                   Cursor="SizeWE" Style="{StaticResource ColumnGrip}" ToolTip="Arraste para mudar a largura (duplo clique volta ao padrão)"
+                   DragDelta="PeopleGrip_DragDelta" DragCompleted="Grip_DragCompleted" MouseDoubleClick="PeopleGrip_DoubleClick"/>
         </Grid>
 
         <!-- Sala desligada (porta ocupada) ou (1.5.0) servidor desconectado ou sem a chave -->

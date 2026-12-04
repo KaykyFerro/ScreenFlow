@@ -109,6 +109,13 @@ public partial class App : Application
         var window = new MainWindow();
         MainWindow = window;
         SessionEnding += (_, _) => window.PrepareForSessionEnd();
+        // (1.7.3) Aberto junto com o Windows: começa minimizado e vai para a bandeja assim que o ícone estiver lá.
+        AppServices.StartInTray = Core.Settings.WindowsStartup.StartsInTray(e.Args);
+        if (AppServices.StartInTray)
+        {
+            window.ShowActivated = false;
+            window.WindowState = WindowState.Minimized;
+        }
         window.Show();
     }
 

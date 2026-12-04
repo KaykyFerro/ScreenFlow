@@ -117,9 +117,55 @@ public static partial class SelfTest
         var soundOk = await PcSoundTestAsync(Line);
         var cropOk = CaptureCropTest(Line);
         var mouseOk = SendInputMouseTest(Line);
-        var all = ok && followOk && selfViewOk && roomOk && serverOk && spacesOk && voiceNoteOk && stickerOk && governanceOk && chatOk && soundOk && cropOk && mouseOk;
+        // Janela e atalho (COM) precisam da thread da interface.
+        var taskbarOk = System.Windows.Application.Current?.Dispatcher is { } ui ? ui.Invoke(() => TaskbarIconTest(Line)) : TaskbarIconTest(Line);
+        var all = ok && followOk && selfViewOk && roomOk && serverOk && spacesOk && voiceNoteOk && stickerOk && governanceOk && chatOk && soundOk && cropOk && mouseOk && taskbarOk;
         Line(all ? "PASSOU: tudo certo." : "FALHOU: veja as linhas acima.");
         return (all, report.ToString());
+    }
+
+    /// <summary>
+    /// (1.7.3) O ícone da barra de tarefas na cor do tema: a janela recebe o ícone (WM_SETICON), o .ico do tema abre no
+    /// Windows com os 8 tamanhos, e um atalho que abre o ScreenFlow passa a usar esse .ico.
+    /// </summary>
+    private static bool TaskbarIconTest(Action<string> line)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "screenflow-autoteste-icone-" + Guid.NewGuid().ToString("N")[..8]);
+        System.Windows.Window? window = null;
+        try
+        {
+            window = new System.Windows.Window { Width = 120, Height = 80, ShowInTaskbar = false, WindowStyle = System.Windows.WindowStyle.None, Left = -4000, Top = -4000, ShowActivated = false };
+            var hwnd = new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+            TaskbarIcon.ApplyToWindow(window);
+            var windowIcon = TaskbarIcon.WindowIcon(hwnd);
+
+            var ico = TaskbarIcon.WriteThemeIco(folder);
+            int frames;
+            using (var stream = File.OpenRead(ico))
+                frames = new System.Windows.Media.Imaging.IconBitmapDecoder(stream, System.Windows.Media.Imaging.BitmapCreateOptions.None, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad).Frames.Count;
+
+            var shortcut = Path.Combine(folder, "ScreenFlow.lnk");
+            var exe = Environment.ProcessPath!;
+            TaskbarIcon.CreateShortcut(shortcut, exe);
+            var points = TaskbarIcon.PointsTo(shortcut, exe);
+            TaskbarIcon.SetIcon(shortcut, ico);
+            var iconOf = TaskbarIcon.IconOf(shortcut);
+            var ok = windowIcon != 0 && frames == 8 && points && string.Equals(iconOf, ico, StringComparison.OrdinalIgnoreCase);
+            line(ok
+                ? $"Ícone da barra de tarefas: OK (janela com ícone, .ico com {frames} tamanhos, atalho usando {Path.GetFileName(ico)})."
+                : $"Ícone da barra de tarefas: FALHOU (ícone da janela {(windowIcon != 0 ? "sim" : "não")}, {frames} tamanhos, atalho aponta para o app: {points}, ícone do atalho: {iconOf ?? "nenhum"}).");
+            return ok;
+        }
+        catch (Exception exception)
+        {
+            line($"Ícone da barra de tarefas: FALHOU ({exception.GetType().Name}: {exception.Message}).");
+            return false;
+        }
+        finally
+        {
+            window?.Close();
+            try { Directory.Delete(folder, recursive: true); } catch (Exception) { }
+        }
     }
 
     /// <summary>Uma festa de música no 127.0.0.1 com um tom de teste no lugar do som do PC.</summary>

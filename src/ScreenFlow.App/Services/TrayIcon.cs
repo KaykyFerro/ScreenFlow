@@ -241,6 +241,9 @@ public sealed class TrayIcon : IDisposable
         return pixels;
     }
 
+    /// <summary>(1.7.3) O ícone do app (sem bolinha) num HICON do tamanho pedido, para a janela. Quem chama destrói.</summary>
+    internal static nint CreateAppIcon(int size) => CreateIconFromBgra(RenderIcon(TrayBadge.None, size), size);
+
     private static nint CreateIconFromBgra(byte[] pixels, int size)
     {
         var header = new BitmapInfoHeader

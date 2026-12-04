@@ -369,8 +369,13 @@ public partial class TransmitPage : UserControl, IShellPage
 
     /// <summary>Como separar o som do PC para a transmissão neste modo (a festa pode ir com o som de um app só).</summary>
     private SystemAudioOptions AudioOptions(StreamMode mode)
-        => new(Settings.SeparateAppAudio, Settings.MutedApps, mode == StreamMode.AudioOnly ? Settings.PartyApp : null,
-            Settings.KeepStreamVolume);
+        => new(Settings.SeparateAppAudio, Settings.MutedApps, OnlyAppFor(mode), Settings.KeepStreamVolume);
+
+    /// <summary>
+    /// O app que vai sozinho no som: na festa, o escolhido em "O que toca"; (1.7.3) na tela e na câmera, o app escolhido
+    /// em "Som" antes de entrar ao vivo. Null: vai o som do PC.
+    /// </summary>
+    private MutedApp? OnlyAppFor(StreamMode mode) => mode == StreamMode.AudioOnly ? Settings.PartyApp : Settings.StreamAudioApp;
 
     // ───────────────────────── Fundo da câmera (1.7.0) ─────────────────────────
 
@@ -596,7 +601,8 @@ public partial class TransmitPage : UserControl, IShellPage
         var radmin = adapters.FirstOrDefault(a => a.IsRadmin && Core.Network.RadminAddress.IsRadmin(a.Address));
         var tailscale = adapters.FirstOrDefault(a => a.IsTailscale);
         var previous = AdapterCombo.Value<NetworkAdapterInfo>();
-        // (1.4.1) A rede que chega no servidor em uso vem primeiro; depois o Radmin VPN, o Tailscale e a rede local.
+        // (1.4.1) A rede que chega no servidor em uso vem primeiro. (1.7.3) Depois o Tailscale; o Radmin VPN só quando o
+        // Tailscale não está ligado; por fim a rede local.
         var toServer = AppServices.Server.Target is { ThisPc: false } server && Core.Network.LocalNetworks.RouteTo(server.Address) is { } route
             ? adapters.FirstOrDefault(a => a.Address.Equals(route))
             : null;
@@ -605,7 +611,7 @@ public partial class TransmitPage : UserControl, IShellPage
         var preferred = Core.Network.NetworkPreference.KindOf(Settings.PreferredNetwork) is { } wanted
             ? adapters.FirstOrDefault(a => a.Kind == wanted)
             : null;
-        AdapterCombo.SelectValue(adapters.FirstOrDefault(a => a.Address.Equals(previous?.Address)) ?? preferred ?? toServer ?? radmin ?? tailscale ?? adapters.FirstOrDefault()!);
+        AdapterCombo.SelectValue(adapters.FirstOrDefault(a => a.Address.Equals(previous?.Address)) ?? preferred ?? toServer ?? tailscale ?? radmin ?? adapters.FirstOrDefault()!);
         RadminMissing.Visibility = radmin is null && tailscale is null && AppServices.Server.Target is null ? Visibility.Visible : Visibility.Collapsed;
         UpdateIp();
         UpdateRadminPanel();
@@ -816,7 +822,7 @@ public partial class TransmitPage : UserControl, IShellPage
         await StartAsync();
     }
 
-    /// <summary>(1.7.0) Barra da chamada: começa a transmitir já no modo escolhido (tela, câmera ou festa), com as escolhas salvas.</summary>
+    /// <summary>(1.7.0) Começa a transmitir já no modo escolhido (tela, câmera ou festa), com as escolhas salvas. (1.7.3) A barra da chamada usa <see cref="StartWithPickerAsync"/>.</summary>
     /// <param name="cameraWithScreen">Liga ou tira a câmera junto da tela; null mantém o que está escolhido na tela de transmissão.</param>
     public async Task StartQuickAsync(StreamMode mode, bool? cameraWithScreen = null)
     {
@@ -835,7 +841,72 @@ public partial class TransmitPage : UserControl, IShellPage
         await StartQuickAsync(StreamMode.Screen, wanted);
     }
 
-    private async void Start_Click(object sender, RoutedEventArgs e) => await StartAsync();
+    // (1.7.3) O botão Iniciar também mostra "O que transmitir" antes de entrar ao vivo (já com o que está marcado aqui).
+    private async void Start_Click(object sender, RoutedEventArgs e) => await StartWithPickerAsync(SelectedMode);
+
+    /// <summary>
+    /// (1.7.3) "O que transmitir": a escolha aparece antes de qualquer pessoa ver ou ouvir (tela ou janela, som, qualidade,
+    /// câmera, o que toca na festa). Null quando a pessoa cancelou ou já está no ar.
+    /// </summary>
+    public GoLiveDialog.Choice? Pick(StreamMode mode)
+    {
+        if (_starting) return null;
+        var current = (_session?.Options.Target ?? SourceCombo.SelectedItem as CaptureTarget)?.Id;
+        return GoLiveDialog.Ask(Window.GetWindow(this) is { IsVisible: true } owner ? owner : _shell, mode, current);
+    }
+
+    /// <summary>(1.7.3) Mostra "O que transmitir" e começa com o que a pessoa escolheu. false: cancelou ou não deu para começar.</summary>
+    public async Task<bool> StartWithPickerAsync(StreamMode mode)
+    {
+        if (_session is not null || _starting) return false;
+        if (Pick(mode) is not { } choice) return false;
+        await StartWithChoiceAsync(choice);
+        return _session is not null;
+    }
+
+    /// <summary>(1.7.3) Começa com a escolha de "O que transmitir" (guardada para a próxima vez, como as outras escolhas).</summary>
+    public async Task StartWithChoiceAsync(GoLiveDialog.Choice choice)
+    {
+        if (_session is not null || _starting) return;
+        Settings.Mode = choice.Mode;
+        switch (choice.Mode)
+        {
+            case StreamMode.AudioOnly:
+                Settings.PartyApp = choice.Sound.OnlyApp;
+                break;
+            case StreamMode.Camera:
+                if (choice.Camera is { } camera) Settings.CameraId = camera.Id;
+                Settings.CameraResolution = choice.Resolution.Label;
+                Settings.CameraFps = choice.Fps;
+                Settings.AudioEnabled = choice.Sound.On;
+                Settings.StreamAudioApp = choice.Sound.OnlyApp;
+                break;
+            default:
+                Settings.Resolution = choice.Resolution.Label;
+                Settings.Fps = choice.Fps;
+                Settings.AudioEnabled = choice.Sound.On;
+                Settings.StreamAudioApp = choice.Sound.OnlyApp;
+                break;
+        }
+        Settings.Normalize();
+        AppServices.Settings.Save();
+        LoadFromSettings();
+        if (choice.Mode == StreamMode.Camera || Settings.CameraWithScreen) await LoadCamerasAsync();
+        if (choice.Mode == StreamMode.Screen && choice.Source is { } source)
+        {
+            var sources = (SourceCombo.ItemsSource as IEnumerable<CaptureTarget> ?? []).ToList();
+            var match = sources.FirstOrDefault(s => s.Id == source.Id);
+            if (match is null)
+            {
+                // A janela abriu depois da lista daqui: entra na lista para poder ser escolhida.
+                sources.Add(source);
+                SourceCombo.ItemsSource = sources;
+                match = source;
+            }
+            SourceCombo.SelectedItem = match;
+        }
+        await StartAsync();
+    }
 
     /// <summary>(1.7.0) Começa pelo atalho global. false: a tela ainda não carregou as escolhas (ou já está no ar) e a pessoa precisa clicar em Iniciar.</summary>
     public async Task<bool> StartFromHotkeyAsync()
@@ -1193,7 +1264,7 @@ public partial class TransmitPage : UserControl, IShellPage
     }
 
     /// <summary>O app que está sendo transmitido: o dono da janela ou o app da festa (para mostrar a mídia dele).</summary>
-    private string? SharedAppExe() => _session?.Mode == StreamMode.AudioOnly ? Settings.PartyApp?.Exe : _liveWindowExe;
+    private string? SharedAppExe() => _session is { } session && OnlyAppFor(session.Mode) is { } only ? only.Exe : _liveWindowExe;
 
     private void UpdateMedia()
     {
@@ -1634,12 +1705,16 @@ public partial class TransmitPage : UserControl, IShellPage
         var names = Settings.MutedApps.Select(a => a.Name).ToList();
         var live = _session?.AudioSeparated;
         // Festa com o som de um app só: tirar apps não faz diferença.
-        var partyApp = (_session?.Mode ?? SelectedMode) == StreamMode.AudioOnly ? Settings.PartyApp : null;
+        var partyApp = OnlyAppFor(_session?.Mode ?? SelectedMode);
         ChooseAppsButton.IsEnabled = partyApp is null;
         if (_session?.AudioOnlyApp is { } only)
-            MutedAppsText.Text = $"Tudo menos {only}: a festa toca só o som dele.";
+            MutedAppsText.Text = _session.Mode == StreamMode.AudioOnly
+                ? $"Tudo menos {only}: a festa toca só o som dele."
+                : $"Tudo menos {only}: a transmissão leva só o som dele.";
         else if (_session is null && partyApp is not null)
-            MutedAppsText.Text = $"Tudo menos {partyApp.Name}: a festa toca só o som dele.";
+            MutedAppsText.Text = SelectedMode == StreamMode.AudioOnly
+                ? $"Tudo menos {partyApp.Name}: a festa toca só o som dele."
+                : $"Tudo menos {partyApp.Name}: a transmissão leva só o som dele.";
         else if (live == true)
             MutedAppsText.Text = $"Agora vai o som do PC {_session!.AudioSeparation}.";
         else if (live == false)
@@ -1744,7 +1819,7 @@ public partial class TransmitPage : UserControl, IShellPage
     /// <summary>Tirar apps só faz sentido com o som do PC indo junto e separado por app (e a festa tocando todo o som).</summary>
     private bool CanViewersChooseApps(HostSession session)
         => Settings.ViewerControls && session.AudioEnabled && Settings.SeparateAppAudio && ProcessLoopbackSupported
-           && !(session.Mode == StreamMode.AudioOnly && Settings.PartyApp is not null);
+           && OnlyAppFor(session.Mode) is null;
 
     /// <summary>
     /// O que está tocando vai para quem assiste só se o som dele vai junto: um app tirado do som (ou fora da festa de um
@@ -1757,7 +1832,7 @@ public partial class TransmitPage : UserControl, IShellPage
     {
         if (!session.AudioEnabled) return false;
         if (Settings.MutedApps.Any(app => MediaApps.Matches(info.AppId, app.Exe))) return false;
-        return !(session.Mode == StreamMode.AudioOnly && Settings.PartyApp is { } party && !MediaApps.Matches(info.AppId, party.Exe));
+        return !(OnlyAppFor(session.Mode) is { } only && !MediaApps.Matches(info.AppId, only.Exe));
     }
 
     /// <summary>Publica o que está tocando quando algo muda (a posição anda sozinha do lado de quem assiste).</summary>

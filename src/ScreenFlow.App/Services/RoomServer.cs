@@ -335,6 +335,11 @@ public sealed partial class RoomServer : IEmojiSource
             foreach (var text in joined.ManualPeers)
                 if (ParsePeer(text) is { } endpoint) room.AddManualPeer(endpoint.Address, endpoint.Port);
             if (joined.LastTextChannel is { } lastText) SelectText(lastText);
+            // (1.7.3) O Tailscale não repassa broadcast: o servidor chama os PCs do Tailscale direto, como a sala.
+            _tailscaleTimer.Tick -= OnTailscaleTick;
+            _tailscaleTimer.Tick += OnTailscaleTick;
+            _tailscaleTimer.Start();
+            FindTailscalePeers();
         }
         else
         {
@@ -344,7 +349,8 @@ public sealed partial class RoomServer : IEmojiSource
             AppServices.Server.Changed += ApplyServer;
             ApplyServer();
             // Tailscale (1.4.1): sem servidor, a presença vai direto para os PCs da rede do Tailscale.
-            _tailscaleTimer.Tick += (_, _) => FindTailscalePeers();
+            _tailscaleTimer.Tick -= OnTailscaleTick;
+            _tailscaleTimer.Tick += OnTailscaleTick;
             _tailscaleTimer.Start();
             FindTailscalePeers();
             if (settings.LastTextChannel is { } last) SelectText(last);
@@ -361,6 +367,8 @@ public sealed partial class RoomServer : IEmojiSource
         if (!IsSpace) AppServices.Server.Changed -= ApplyServer;
         _speakingTimer.Stop();
         _tailscaleTimer.Stop();
+        // A sala nova chama os PCs do Tailscale de novo (sem isto, os já conhecidos ficavam de fora depois de reabrir).
+        _tailscalePeers.Clear();
         StopGovernance();
         var room = _room;
         _room = null;
@@ -374,7 +382,7 @@ public sealed partial class RoomServer : IEmojiSource
         UpdateRow();
     }
 
-    /// <summary>(1.5.0) Por qual adaptador o servidor fala: os do Radmin (padrão), todos, ou um escolhido.</summary>
+    /// <summary>(1.5.0) Por qual adaptador o servidor fala: o Tailscale e o Radmin (padrão, 1.7.3), todos, ou um escolhido.</summary>
     private IReadOnlyList<IPAddress> SpaceBroadcasts()
     {
         try { return SpaceAdapters(Space?.Adapter).Select(a => a.Broadcast).Distinct().ToArray(); }
@@ -413,7 +421,8 @@ public sealed partial class RoomServer : IEmojiSource
         var up = UpAdapters();
         return adapter switch
         {
-            null => up.Where(a => a.IsRadmin).ToList(),
+            // (1.7.3) Automático: o Tailscale e o Radmin VPN (o Tailscale vale mais quando a pessoa chega pelos dois).
+            null => up.Where(a => a.IsTailscale || a.IsRadmin).OrderBy(a => a.IsTailscale ? 0 : 1).ToList(),
             "*" => up.ToList(),
             _ => up.Where(a => string.Equals(a.Name, adapter, StringComparison.OrdinalIgnoreCase) || string.Equals(a.Description, adapter, StringComparison.OrdinalIgnoreCase)).ToList(),
         };
@@ -970,7 +979,14 @@ public sealed partial class RoomServer : IEmojiSource
     /// </summary>
     private async void FindTailscalePeers()
     {
-        if (_readingTailscale || _demo || IsSpace || _room is not { } room) return;
+        if (_readingTailscale || _demo || _room is not { } room) return;
+        // (1.7.3) Os servidores por rede também chamam os PCs do Tailscale (quando a rede escolhida inclui o Tailscale): o
+        // Tailscale vem antes do Radmin VPN. Quem não é do servidor não abre os pacotes (são cifrados com a chave dele).
+        if (IsSpace && !SpaceUsesTailscale(Space?.Adapter))
+        {
+            ForgetTailscalePeers(room);
+            return;
+        }
         if (room.ViaServer || AppServices.FindTailscale() is null)
         {
             ForgetTailscalePeers(room);
@@ -979,7 +995,7 @@ public sealed partial class RoomServer : IEmojiSource
         _readingTailscale = true;
         try
         {
-            var status = await AppServices.Tailscale.RefreshAsync();
+            var status = await AppServices.Tailscale.RefreshAsync(TimeSpan.FromSeconds(20));
             if (!ReferenceEquals(_room, room) || room.ViaServer) return;
             var online = status is { Running: true }
                 ? status.Peers.Where(p => p.Online && (p.Os.Length == 0 || p.Os.Equals("windows", StringComparison.OrdinalIgnoreCase)))
@@ -993,6 +1009,20 @@ public sealed partial class RoomServer : IEmojiSource
         finally { _readingTailscale = false; }
     }
 
+    private void OnTailscaleTick(object? sender, EventArgs e) => FindTailscalePeers();
+
+    /// <summary>(1.7.3) A rede do servidor inclui o Tailscale: o automático, todas as redes ou o adaptador do Tailscale.</summary>
+    private static bool SpaceUsesTailscale(string? adapter)
+    {
+        if (adapter is null or "*") return true;
+        try { return SpaceAdapters(adapter).Any(a => a.IsTailscale); }
+        catch (Exception exception)
+        {
+            Log.Debug($"Rede do servidor: {exception.Message}");
+            return false;
+        }
+    }
+
     private void ForgetTailscalePeers(NetworkRoom room)
     {
         foreach (var address in _tailscalePeers.ToList()) Forget(room, address);
@@ -1002,7 +1032,10 @@ public sealed partial class RoomServer : IEmojiSource
     private void Forget(NetworkRoom room, IPAddress address)
     {
         _tailscalePeers.Remove(address);
-        if (!AppServices.Settings.Current.RoomPeers.Contains(address.ToString(), StringComparer.OrdinalIgnoreCase)) room.RemoveManualPeer(address);
+        var typed = Space is { } space
+            ? space.ManualPeers.Any(text => ParsePeer(text) is { } peer && peer.Address.Equals(address))
+            : AppServices.Settings.Current.RoomPeers.Contains(address.ToString(), StringComparer.OrdinalIgnoreCase);
+        if (!typed) room.RemoveManualPeer(address);
     }
 
     private void OnRoomServerChanged()

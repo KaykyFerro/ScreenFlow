@@ -59,12 +59,21 @@ public sealed class TailscaleSetup
     }
 
     /// <summary>Lê o estado de novo (sem travar a interface). Quem pedir enquanto lê espera a mesma leitura.</summary>
-    public Task<TailscaleStatus?> RefreshAsync()
+    public Task<TailscaleStatus?> RefreshAsync() => RefreshAsync(TimeSpan.Zero);
+
+    /// <summary>
+    /// (1.7.3) Com <paramref name="maxAge"/>, uma leitura recente serve: a sala e cada servidor por rede perguntam a cada
+    /// 30 segundos, e assim o "tailscale status" roda uma vez para todos.
+    /// </summary>
+    public Task<TailscaleStatus?> RefreshAsync(TimeSpan maxAge)
     {
         if (AppServices.DemoMode) return Task.FromResult<TailscaleStatus?>(null);
         if (_refreshing is { IsCompleted: false } running) return running;
+        if (maxAge > TimeSpan.Zero && _refreshing is { IsCompletedSuccessfully: true } done && DateTimeOffset.UtcNow - _readAt < maxAge) return done;
         return _refreshing = ReadAsync();
     }
+
+    private DateTimeOffset _readAt;
 
     private async Task<TailscaleStatus?> ReadAsync()
     {
@@ -72,6 +81,7 @@ public sealed class TailscaleSetup
         try { status = await Task.Run(() => TailscaleCli.StatusAsync()); }
         catch (Exception exception) { Log.Debug($"Estado do Tailscale: {exception.Message}"); }
         Current = status;
+        _readAt = DateTimeOffset.UtcNow;
         Changed?.Invoke();
         return status;
     }

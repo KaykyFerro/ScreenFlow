@@ -15,7 +15,7 @@ public static class ConnectionCandidates
 
     /// <summary>
     /// A ordem de tentativa: o que funcionou da última vez, depois os endereços de uma rede que este PC também tem
-    /// ligada (Radmin com Radmin, Tailscale com Tailscale, a mesma rede local), depois o resto, sem repetir.
+    /// ligada (Tailscale com Tailscale, depois Radmin com Radmin, depois a mesma rede local), depois o resto, sem repetir.
     /// </summary>
     public static IReadOnlyList<IPAddress> Order(IEnumerable<IPAddress> hostAddresses, IReadOnlyList<LocalNetworkAddress> local, IPAddress? lastWorked = null)
     {
@@ -27,10 +27,12 @@ public static class ConnectionCandidates
             if (lastWorked is not null && address.Equals(lastWorked)) return 0;
             if (IPAddress.IsLoopback(address)) return 1;
             var kind = LocalNetworks.Classify(null, null, address);
-            if (kind is NetworkKind.Radmin or NetworkKind.Tailscale && up.Any(l => l.Kind == kind)) return 2;
-            if (kind == NetworkKind.Local && up.Any(l => l.Kind == NetworkKind.Local && SameSubnet24(l.Address, address))) return 3;
-            if (kind == NetworkKind.Local && up.Any(l => l.Kind == NetworkKind.Local)) return 4;
-            return kind == NetworkKind.Other ? 6 : 5;
+            // (1.7.3) Tailscale antes do Radmin VPN quando os dois PCs têm os dois.
+            if (kind == NetworkKind.Tailscale && up.Any(l => l.Kind == kind)) return 2;
+            if (kind == NetworkKind.Radmin && up.Any(l => l.Kind == kind)) return 3;
+            if (kind == NetworkKind.Local && up.Any(l => l.Kind == NetworkKind.Local && SameSubnet24(l.Address, address))) return 4;
+            if (kind == NetworkKind.Local && up.Any(l => l.Kind == NetworkKind.Local)) return 5;
+            return kind == NetworkKind.Other ? 7 : 6;
         }
         // OrderBy é estável: no empate fica a ordem de quem anunciou (o endereço principal dele primeiro).
         return candidates.OrderBy(Score).ToList();

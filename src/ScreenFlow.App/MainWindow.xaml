@@ -247,11 +247,10 @@
                     <Border Background="{DynamicResource Sidebar}" BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,1,0" CornerRadius="12,0,0,12">
                         <ScrollViewer Style="{StaticResource PageScroll}">
                             <StackPanel x:Name="SettingsNav" Margin="10,14,10,14">
-                                <RadioButton GroupName="settingsNav" Style="{StaticResource SettingsNavItem}" Content="Minha conta" Tag="account" Click="SettingsNav_Click"/>
                                 <RadioButton GroupName="settingsNav" Style="{StaticResource SettingsNavItem}" Content="Perfil" Tag="profile" Click="SettingsNav_Click"/>
                                 <RadioButton GroupName="settingsNav" Style="{StaticResource SettingsNavItem}" Content="Voz e áudio" Tag="voice" Click="SettingsNav_Click"/>
                                 <RadioButton GroupName="settingsNav" Style="{StaticResource SettingsNavItem}" Content="Vídeo e transmissão" Tag="stream" Click="SettingsNav_Click"/>
-                                <RadioButton GroupName="settingsNav" Style="{StaticResource SettingsNavItem}" Content="Rede (Radmin / Tailscale)" Tag="network" Click="SettingsNav_Click"/>
+                                <RadioButton GroupName="settingsNav" Style="{StaticResource SettingsNavItem}" Content="Rede (Tailscale / Radmin)" Tag="network" Click="SettingsNav_Click"/>
                                 <RadioButton GroupName="settingsNav" Style="{StaticResource SettingsNavItem}" Content="Temas" Tag="themes" Click="SettingsNav_Click"/>
                                 <RadioButton GroupName="settingsNav" Style="{StaticResource SettingsNavItem}" Content="Atualizações" Tag="updates" Click="SettingsNav_Click"/>
                                 <RadioButton GroupName="settingsNav" Style="{StaticResource SettingsNavItem}" Content="Atalhos" Tag="shortcuts" Click="SettingsNav_Click"/>
