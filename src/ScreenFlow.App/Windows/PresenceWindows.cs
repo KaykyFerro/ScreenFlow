@@ -189,10 +189,11 @@ public static class ProfileCard
             panel.Children.Add(Fact("Na sala desde", local.Date == DateTime.Today ? $"hoje, {local:HH:mm}" : $"{local:dd/MM HH:mm}"));
         }
 
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 16, 0, 0) };
+        // WrapPanel: com Mensagem, Assistir e Fechar juntos o último botão ficava cortado na largura do cartão.
+        var actions = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 16, 0, 0) };
         if (data.Message is { } message)
         {
-            var button = new Button { Content = "Mensagem", Style = PresenceUi.Style("PrimaryButton"), MinWidth = 110, Margin = new Thickness(0, 0, 8, 0) };
+            var button = new Button { Content = "Mensagem", Style = PresenceUi.Style("PrimaryButton"), MinWidth = 100, Margin = new Thickness(0, 0, 8, 0) };
             button.Click += (_, _) => { popup!.IsOpen = false; message(); };
             actions.Children.Add(button);
         }
@@ -202,7 +203,7 @@ public static class ProfileCard
             button.Click += (_, _) => { popup!.IsOpen = false; watch(); };
             actions.Children.Add(button);
         }
-        var close = new Button { Content = "Fechar", MinWidth = 80 };
+        var close = new Button { Content = "Fechar", MinWidth = 72 };
         close.Click += (_, _) => popup!.IsOpen = false;
         actions.Children.Add(close);
         panel.Children.Add(actions);
