@@ -189,10 +189,19 @@ public partial class PlayerView : UserControl
 
     internal void RaiseAudioFocus() => AudioFocusRequested?.Invoke(this);
 
+    /// <summary>O clique foi num botão, barra ou janelinha do player (não no vídeo): não é para pôr em foco.</summary>
+    private static bool IsControlClick(object source)
+    {
+        for (var node = source as DependencyObject; node is not null; node = node is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D ? System.Windows.Media.VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node))
+            if (node is System.Windows.Controls.Primitives.ButtonBase or System.Windows.Controls.Primitives.RangeBase or System.Windows.Controls.Primitives.Popup or System.Windows.Controls.Primitives.TextBoxBase) return true;
+        return false;
+    }
+
     private void View_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (!IsKeyboardFocusWithin) Focus();
         if (Embedded && _gridSilent) AudioFocusRequested?.Invoke(this);
+        if (Embedded && e.ClickCount == 1 && !IsControlClick(e.OriginalSource)) Clicked?.Invoke(this);
     }
 
     // ───────────────────────── Janela que hospeda o player ─────────────────────────
@@ -833,7 +842,8 @@ public partial class PlayerView : UserControl
         foreach (var popup in new[] { RemoteQualityPopup, RemoteAppsPopup })
             if (popup.IsOpen && popup.Child is FrameworkElement child && ScreenRectOf(child) is { } open) passThrough.Add(open);
         var config = Session.Config;
-        return new CaptureGeometry(handle, area, config?.Width ?? 0, config?.Height ?? 0, [.. passThrough]);
+        // (1.7.0) O teclado só vai para o host com o foco no player: na chamada, o chat e os outros quadros ficam na mesma janela.
+        return new CaptureGeometry(handle, area, config?.Width ?? 0, config?.Height ?? 0, [.. passThrough], KeysToHost: IsKeyboardFocusWithin);
     }
 
     private static ScreenRect? ScreenRectOf(FrameworkElement element)
@@ -905,6 +915,15 @@ public partial class PlayerView : UserControl
         RefreshControl();
     }
 
+    /// <summary>(1.7.0) O botão de controle remoto da barra da chamada: este player tem controle para pedir, usar ou largar.</summary>
+    public bool CanRemoteControl => ControlButton.Visibility == Visibility.Visible;
+
+    /// <summary>(1.7.0) O mesmo que clicar no botão de controle remoto do player (pede, controla ou larga).</summary>
+    public void ToggleRemoteControl() => Control_Click(this, new RoutedEventArgs());
+
+    /// <summary>(1.7.0) Os cliques e as teclas desta transmissão: avisa quando o player foi clicado (para a chamada pôr em foco).</summary>
+    public event Action<PlayerView>? Clicked;
+
     private async void Control_Click(object sender, RoutedEventArgs e)
     {
         if (_capture is { Running: true }) { StopControl(); return; }
@@ -924,6 +943,8 @@ public partial class PlayerView : UserControl
         // O teclado só vai para o host com o player na frente.
         HostWindow?.Activate();
         Focus();
+        // (1.7.0) Com o foco no player, o teclado já vai para o host (sem esperar a próxima conferência da posição).
+        UpdateControlGeometry();
         RefreshControl();
     }
 
@@ -931,6 +952,11 @@ public partial class PlayerView : UserControl
     {
         var capture = new RemoteInputCapture(Session, Dispatcher, () => Dispatcher.BeginInvoke(RefreshControl));
         capture.ExitPressed += ShowControls;
+        capture.VideoClicked += () =>
+        {
+            if (!IsKeyboardFocusWithin) Focus();
+            UpdateControlGeometry();
+        };
         return capture;
     }
 

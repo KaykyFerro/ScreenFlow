@@ -121,6 +121,7 @@ public partial class MainWindow : Window
             _tray = null;
         };
         Navigate(OverviewPage);
+        WatchVoiceForCall();
     }
 
     // ───────────────────────── Páginas ─────────────────────────
@@ -168,7 +169,7 @@ public partial class MainWindow : Window
 
     public void Navigate(UserControl page)
     {
-        if (_page == page) return;
+        if (_page == page && !PlayersShown) return;
         HidePlayers();
         _page = page;
         // (1.7.0) A Sala da rede é a moldura da janela (servidores, canais e pessoas à esquerda); as outras telas abrem no centro dela.

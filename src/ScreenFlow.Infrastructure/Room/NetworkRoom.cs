@@ -265,6 +265,12 @@ public sealed partial class NetworkRoom : IAsyncDisposable
     /// <summary>O canal de voz em que você está (null fora da voz).</summary>
     public string? VoiceChannel => _inVoice ? _voiceChannel : null;
 
+    /// <summary>
+    /// (1.7.0) Quem pode ser ouvido no canal de voz em que você está (null: todo mundo). Chamado na thread da rede, a cada
+    /// pacote de voz: tem de ser rápido. O RoomServer liga aqui a regra do Palco (<see cref="StageRules"/>).
+    /// </summary>
+    public Func<Guid, bool>? VoiceSpeakerAllowed { get; set; }
+
     /// <summary>Os canais que você criou (aparecem para todo mundo da sala enquanto você estiver nela).</summary>
     public IReadOnlyList<RoomChannel> CreatedChannels
     {
@@ -1143,6 +1149,8 @@ public sealed partial class NetworkRoom : IAsyncDisposable
         var peer = _peers.Touch(sender, from, now);
         // Só toca a voz de quem está no mesmo canal (uma versão antiga na "Geral" manda para todo mundo na voz dela).
         if (peer is null || !peer.Presence.InVoiceChannel(VoiceChannel)) return;
+        // (1.7.0) No Palco de um servidor, a voz de quem não pode falar não toca (nem acende como "falando").
+        if (VoiceSpeakerAllowed is { } allowed && !allowed(sender)) return;
         peer.RecordVoice(level, now);
         if (!_deafened) _voice?.Receive(sender, sequence, current, previous);
     }
