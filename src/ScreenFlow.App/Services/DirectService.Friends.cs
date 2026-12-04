@@ -85,6 +85,9 @@ public sealed partial class DirectService
     {
         var where = contact.IdentityKey is { } key ? Route(row.Id, key) : null;
         var person = where?.People.FirstOrDefault(p => p.Id == row.Id);
+        // Quem está Invisível não aparece na lista de pessoas do servidor: na lista de amigos e no Ativo agora também é offline
+        // (mesma regra das conversas privadas; a mensagem e o pedido continuam indo pela mesma rota).
+        if (person is null) where = null;
         return row.SetPresence(where is not null, person, where is null ? null : where.IsSpace ? where.DisplayName : "sala da rede");
     }
 
