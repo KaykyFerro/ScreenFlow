@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using ScreenFlow.App.Services;
+using ScreenFlow.Core.Room;
 
 namespace ScreenFlow.App.Controls;
 
@@ -18,7 +19,12 @@ public sealed class AvatarView : Grid
     public static readonly DependencyProperty PhotoProperty = DependencyProperty.Register(
         nameof(Photo), typeof(ImageSource), typeof(AvatarView), new PropertyMetadata(null, Changed));
 
+    /// <summary>(1.7.0) O status da pessoa: uma bolinha colorida no canto da foto. Null: sem bolinha.</summary>
+    public static readonly DependencyProperty StatusProperty = DependencyProperty.Register(
+        nameof(Status), typeof(UserStatus?), typeof(AvatarView), new PropertyMetadata(null, (d, _) => ((AvatarView)d).UpdateStatus()));
+
     private readonly Ellipse _circle = new();
+    private readonly Ellipse _dot = new() { Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, StrokeThickness = 2.5 };
     private readonly TextBlock _initial = new()
     {
         HorizontalAlignment = HorizontalAlignment.Center,
@@ -35,6 +41,38 @@ public sealed class AvatarView : Grid
         Children.Add(_circle);
         Children.Add(_initial);
         Children.Add(_photo);
+        Children.Add(_dot);
+        _dot.SetResourceReference(Shape.StrokeProperty, "Sidebar");
+        SizeChanged += (_, _) => UpdateStatus();
+    }
+
+    public UserStatus? Status
+    {
+        get => (UserStatus?)GetValue(StatusProperty);
+        set => SetValue(StatusProperty, value);
+    }
+
+    /// <summary>A cor de cada status (as mesmas da bolinha em qualquer lugar do app).</summary>
+    public static string StatusBrushKey(UserStatus status) => status switch
+    {
+        UserStatus.Idle => "Warning",
+        UserStatus.DoNotDisturb => "Danger",
+        UserStatus.Invisible => "TextSubtle",
+        _ => "Success",
+    };
+
+    private void UpdateStatus()
+    {
+        if (Status is not { } status)
+        {
+            _dot.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var size = Math.Clamp(Math.Max(ActualWidth, Width is double.NaN ? 0 : Width) * 0.36, 9, 16);
+        _dot.Width = _dot.Height = size;
+        _dot.Margin = new Thickness(0, 0, -size * 0.12, -size * 0.12);
+        _dot.SetResourceReference(Shape.FillProperty, StatusBrushKey(status));
+        _dot.Visibility = Visibility.Visible;
     }
 
     public AvatarColors? Colors

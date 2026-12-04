@@ -35,7 +35,9 @@ public sealed record RoomLocalState(
     RoomBlobRef? Avatar = null,
     bool LiveViaServer = false,
     IReadOnlyList<IPAddress>? LiveAddresses = null,
-    bool MembersOnly = false);
+    bool MembersOnly = false,
+    UserStatus Status = UserStatus.Available,
+    string? Activity = null);
 
 /// <summary>
 /// Sala da rede: todo mundo com o ScreenFlow aberto na mesma rede do Radmin se vê, conversa no chat e pode entrar na
@@ -728,7 +730,7 @@ public sealed partial class NetworkRoom : IAsyncDisposable
             _inVoice && !defaultVoice ? channel : null, _createdChannels,
             Keys.Active ? _exchange.PublicKey : null, IdentityKey,
             local.Live && local.LiveAddresses is { Count: > 0 } others ? new ValueList<IPAddress>(others) : null,
-            SigningKey);
+            SigningKey, local.Status, local.Status == UserStatus.Invisible ? null : local.Activity);
     }
 
     private byte[] PresencePacket(bool wantsReply) => RoomPacket.Presence(SelfId, LocalPresence(wantsReply));
