@@ -481,6 +481,33 @@ public static class Screenshots
         }, () => WindowRoot(dialog!));
         dialog?.Close();
 
+        // (1.7.3) "O que transmitir": aparece antes de entrar ao vivo, na tela, na câmera e na festa.
+        foreach (var (mode, name) in new[] { (StreamMode.Screen, "56-o-que-transmitir-tela.png"), (StreamMode.Camera, "57-o-que-transmitir-camera.png"), (StreamMode.AudioOnly, "58-o-que-transmitir-festa.png") })
+        {
+            dialog = null;
+            await Shot(name, async () =>
+            {
+                dialog = GoLiveDialog.ShowDemo(window, mode);
+                await Task.Delay(700);
+            }, () => WindowRoot(dialog!));
+            dialog?.Close();
+        }
+        dialog = null;
+
+        // (1.7.3) Colunas do chat mais largas (arrastando a divisa): canais e membros com 320.
+        await Shot("59-chat-colunas-ajustadas.png", () =>
+        {
+            AppServices.Settings.Current.ChatChannelsWidth = 320;
+            AppServices.Settings.Current.ChatMembersWidth = 320;
+            AppServices.Room.ShowServer(AppServices.Room.AllServers[1]);
+            window.ChatPage.RefreshColumns();
+            return Go(window, window.ChatPage, 500);
+        });
+        AppServices.Settings.Current.ChatChannelsWidth = null;
+        AppServices.Settings.Current.ChatMembersWidth = null;
+        window.ChatPage.RefreshColumns();
+        AppServices.Room.ShowServer(AppServices.Room.Open);
+
         // Janela no tamanho mínimo: o menu vira ícones e as colunas se empilham.
         Resize(window, new Size(window.MinWidth, window.MinHeight));
         await Shot("12-transmissao-janela-pequena.png", () => Go(window, window.TransmitPage, 600));

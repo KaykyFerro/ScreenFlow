@@ -418,6 +418,9 @@ public partial class ChatPage : UserControl, IShellPage
 
     private bool _embedded;
 
+    /// <summary>(1.7.3) Aplica de novo as larguras guardadas (as capturas do CI usam).</summary>
+    internal void RefreshColumns() => UpdateColumns();
+
     /// <summary>A coluna dos servidores (à esquerda de tudo), para calcular o espaço antes do primeiro desenho.</summary>
     private double RailWidth() => ContentGrid.Parent is Grid root && root.ColumnDefinitions.Count > 0 ? root.ColumnDefinitions[0].ActualWidth : 72;
 

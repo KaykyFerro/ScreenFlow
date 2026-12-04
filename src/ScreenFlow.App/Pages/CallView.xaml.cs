@@ -367,7 +367,7 @@ public partial class CallView : UserControl
         var transmit = _shell.TransmitPage;
         if (transmit.IsRunning && transmit.LiveMode == StreamMode.Screen) await transmit.StopAsync(Pages.TransmitPage.StopKind.Ended);
         else if (transmit.IsRunning) await SwitchTo(StreamMode.Screen);
-        else await transmit.StartQuickAsync(StreamMode.Screen);
+        else await transmit.StartWithPickerAsync(StreamMode.Screen);
         _shell.NotifyLiveStateChanged();
         QueueRefresh();
     }
@@ -378,7 +378,7 @@ public partial class CallView : UserControl
         if (transmit.IsRunning && transmit.LiveMode == StreamMode.Camera) await transmit.StopAsync(Pages.TransmitPage.StopKind.Ended);
         else if (transmit.IsRunning && transmit.LiveMode == StreamMode.Screen) await transmit.ToggleCameraWithScreenAsync();
         else if (transmit.IsRunning) await SwitchTo(StreamMode.Camera);
-        else await transmit.StartQuickAsync(StreamMode.Camera);
+        else await transmit.StartWithPickerAsync(StreamMode.Camera);
         _shell.NotifyLiveStateChanged();
         QueueRefresh();
     }
@@ -388,17 +388,21 @@ public partial class CallView : UserControl
         var transmit = _shell.TransmitPage;
         if (transmit.IsRunning && transmit.LiveMode == StreamMode.AudioOnly) await transmit.StopAsync(Pages.TransmitPage.StopKind.Ended);
         else if (transmit.IsRunning) await SwitchTo(StreamMode.AudioOnly);
-        else await transmit.StartQuickAsync(StreamMode.AudioOnly);
+        else await transmit.StartWithPickerAsync(StreamMode.AudioOnly);
         _shell.NotifyLiveStateChanged();
         QueueRefresh();
     }
 
-    /// <summary>Troca o que está sendo transmitido sem derrubar quem assiste (eles esperam alguns segundos).</summary>
+    /// <summary>
+    /// Troca o que está sendo transmitido sem derrubar quem assiste (eles esperam alguns segundos). (1.7.3) Primeiro a
+    /// pessoa escolhe o que vai no lugar; cancelando, nada muda.
+    /// </summary>
     private async Task SwitchTo(StreamMode mode)
     {
         var transmit = _shell.TransmitPage;
+        if (transmit.Pick(mode) is not { } choice) return;
         await transmit.StopAsync(Pages.TransmitPage.StopKind.Switching, mode);
-        await transmit.StartQuickAsync(mode);
+        await transmit.StartWithChoiceAsync(choice);
     }
 
     private void Remote_Click(object sender, RoutedEventArgs e)

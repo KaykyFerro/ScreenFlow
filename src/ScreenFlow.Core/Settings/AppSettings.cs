@@ -112,6 +112,12 @@ public sealed class AppSettings
     public List<MutedApp> MutedApps { get; set; } = [];
     /// <summary>Festa de música com o som de um app só (o Spotify, por exemplo). Null: todo o som do PC.</summary>
     public MutedApp? PartyApp { get; set; }
+
+    /// <summary>
+    /// (1.7.3) Na tela e na câmera: o app cujo som vai sozinho na transmissão (escolhido em "Som" antes de entrar ao vivo).
+    /// Null: o som do PC (sem os apps de <see cref="MutedApps"/>).
+    /// </summary>
+    public MutedApp? StreamAudioApp { get; set; }
     /// <summary>
     /// Desfaz o volume geral do PC de quem transmite no som que vai para quem assiste (1.3.0): cada um controla só o
     /// próprio volume. Desligado, quem assiste ouve o som como ele sai na caixa de quem transmite.
@@ -433,6 +439,7 @@ public sealed class AppSettings
         RoomPeers = (RoomPeers ?? []).Select(p => p.Trim()).Where(p => p.Length is > 0 and <= 64).Distinct(StringComparer.OrdinalIgnoreCase).Take(16).ToList();
         MutedApps = MutedApp.Normalize(MutedApps);
         PartyApp = MutedApp.Normalize([PartyApp]).FirstOrDefault();
+        StreamAudioApp = MutedApp.Normalize([StreamAudioApp]).FirstOrDefault();
         MyChannels = RoomChannels.Normalize(MyChannels);
         LastTextChannel = RoomChannels.CleanName(RoomChannelKind.Text, LastTextChannel) is { Length: > 0 } text ? text : null;
         LastVoiceChannel = RoomChannels.CleanName(RoomChannelKind.Voice, LastVoiceChannel) is { Length: > 0 } voice ? voice : null;
