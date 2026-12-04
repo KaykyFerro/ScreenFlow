@@ -238,6 +238,30 @@
             </StackPanel>
         </Border>
 
+        <!-- (1.7.1) Na chamada, como na prévia: AO VIVO, a qualidade e a bitrate no canto de cima; o nome embaixo. Com o vídeo
+             na GPU, cada um vai para uma janela sobreposta (o WPF não desenha por cima do vídeo nativo). -->
+        <StackPanel x:Name="TileBadges" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10"
+                    Visibility="Collapsed" IsHitTestVisible="False">
+            <Border Background="{DynamicResource Live}" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
+                <TextBlock Text="AO VIVO" FontSize="10" FontWeight="Bold" Foreground="#FFFFFF"/>
+            </Border>
+            <Border x:Name="TileQualityChip" Background="#99000000" CornerRadius="6" Padding="8,2" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                <TextBlock x:Name="TileQualityText" FontSize="11.5" Foreground="#FFFFFF"/>
+            </Border>
+            <Border x:Name="TileRateChip" Background="#99000000" CornerRadius="6" Padding="8,2" Margin="6,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                <TextBlock x:Name="TileRateText" FontSize="11.5" Foreground="#FFFFFF"/>
+            </Border>
+        </StackPanel>
+        <Border x:Name="TileName" Background="#99000000" CornerRadius="6" Padding="8,3" Margin="10" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                Visibility="Collapsed" IsHitTestVisible="False">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="TileNameText" FontSize="12.5" FontWeight="SemiBold" Foreground="#FFFFFF" VerticalAlignment="Center" MaxWidth="260" TextTrimming="CharacterEllipsis"/>
+                <Border x:Name="TileViewersChip" Background="#33FFFFFF" CornerRadius="5" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center" Visibility="Collapsed">
+                    <TextBlock x:Name="TileViewersText" FontSize="11" Foreground="#FFFFFF"/>
+                </Border>
+            </StackPanel>
+        </Border>
+
         <!-- Estatísticas (F3). Com o vídeo na GPU, vai para uma janela sobreposta. -->
         <Border x:Name="StatsPanel" Background="#E60B1224" BorderBrush="#26FFFFFF" BorderThickness="1" CornerRadius="14" Padding="16,12"
                 HorizontalAlignment="Left" VerticalAlignment="Top" Margin="18" Visibility="Collapsed" IsHitTestVisible="False">
@@ -363,6 +387,9 @@
                         Margin="0,0,4,0" Visibility="Collapsed"/>
                 <Button x:Name="StatsButton" Style="{StaticResource IconButton}" Content="&#xE9D9;" ToolTip="Estatísticas (F3)" Click="Stats_Click"/>
                 <Button x:Name="FullscreenButton" Style="{StaticResource IconButton}" Content="&#xE740;" ToolTip="Tela cheia (F ou duplo clique)" Click="Fullscreen_Click" Margin="4,0,0,0"/>
+                <!-- (1.7.1) Na chamada: levar esta transmissão para uma janela separada -->
+                <Button x:Name="PopOutButton" Style="{StaticResource IconButton}" Content="&#xE8A7;" ToolTip="Abrir numa janela separada" Click="PopOut_Click"
+                        Margin="4,0,0,0" Visibility="Collapsed" AutomationProperties.Name="Abrir numa janela separada"/>
                 <Border Width="1" Height="22" Background="#26FFFFFF" Margin="8,0,8,0"/>
                 <Button Style="{StaticResource IconButton}" Foreground="{DynamicResource Danger}" Content="&#xE711;" ToolTip="Sair da transmissão" Click="Close_Click"/>
             </StackPanel>

@@ -184,11 +184,20 @@ public partial class MainWindow : Window
 
     public void Navigate(UserControl page)
     {
+        // (1.7.1) Configurações, Atualizações, Monitoramento e Visão geral abrem na janela de configurações, como na prévia.
+        if (page is Pages.SettingsPage or Pages.UpdatesPage or Pages.MonitorPage or Pages.OverviewPage)
+        {
+            ShowSettingsOverlay(page);
+            return;
+        }
+        CloseSettingsOverlay();
         if (_page == page && !PlayersShown) return;
         HidePlayers();
         _page = page;
         // (1.7.0) A Sala da rede é a moldura da janela (servidores, canais e pessoas à esquerda); as outras telas abrem no centro dela.
         if (Host.Content != ChatPage) Host.Content = ChatPage;
+        // (1.7.1) O Início usa a coluna das mensagens diretas, como na prévia.
+        if (page is Pages.HomePage) AppServices.Direct.Showing = true;
         ChatPage.ShowEmbedded(page is Pages.ChatPage ? null : page);
         var (nav, title) = NavOf(page);
         _navigating = true;
@@ -242,6 +251,98 @@ public partial class MainWindow : Window
     {
         SettingsPage.ShowTab(tab);
         Navigate(SettingsPage);
+        MarkSettingsNav(tab switch
+        {
+            SettingsTab.Voice => "voice",
+            SettingsTab.Stream => "stream",
+            SettingsTab.Network => "network",
+            SettingsTab.Player => "player",
+            SettingsTab.Server => "server",
+            _ => "account",
+        });
+    }
+
+    // ───────────────────────── Janela de configurações (1.7.1) ─────────────────────────
+
+    /// <summary>A janela de configurações está aberta por cima de tudo.</summary>
+    public bool SettingsOpen => SettingsOverlay.Visibility == Visibility.Visible;
+
+    private void ShowSettingsOverlay(UserControl page)
+    {
+        // O vídeo da chamada é uma janela nativa por cima do WPF: a chamada sai do centro enquanto a janela está aberta.
+        if (PlayersShown) HidePlayers();
+        if (page.Parent is ContentControl holder && holder != SettingsHost) holder.Content = null;
+        if (page is Pages.SettingsPage settings) settings.InOverlay = true;
+        SettingsHost.Content = page;
+        SettingsOverlay.Visibility = Visibility.Visible;
+        MarkSettingsNav(page switch
+        {
+            Pages.UpdatesPage => "updates",
+            Pages.MonitorPage => "monitor",
+            Pages.OverviewPage => "overview",
+            // Abrir as Configurações sem aba marca "Minha conta" (o OpenSettings marca a aba certa logo depois).
+            _ => "account",
+        });
+        (page as IShellPage)?.OnShown();
+    }
+
+    private void CloseSettingsOverlay()
+    {
+        if (!SettingsOpen) return;
+        SettingsOverlay.Visibility = Visibility.Collapsed;
+        SettingsHost.Content = null;
+    }
+
+    private void MarkSettingsNav(string? tag)
+    {
+        if (tag is null) return;
+        foreach (var item in SettingsNav.Children.OfType<RadioButton>()) item.IsChecked = (string?)item.Tag == tag;
+    }
+
+    private void SettingsClose_Click(object sender, RoutedEventArgs e) => CloseSettingsOverlay();
+
+    protected override void OnPreviewKeyDown(System.Windows.Input.KeyEventArgs e)
+    {
+        // Esc fecha a janela de configurações (a não ser que um menu ou caixa dela esteja usando o Esc).
+        if (e.Key == System.Windows.Input.Key.Escape && SettingsOpen && !e.Handled && System.Windows.Input.Keyboard.FocusedElement is not ComboBox { IsDropDownOpen: true })
+        {
+            CloseSettingsOverlay();
+            e.Handled = true;
+            return;
+        }
+        base.OnPreviewKeyDown(e);
+    }
+
+    private void SettingsBackdrop_MouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e) => CloseSettingsOverlay();
+
+    private void SettingsNav_Click(object sender, RoutedEventArgs e)
+    {
+        var tag = (sender as FrameworkElement)?.Tag as string;
+        void Settings(SettingsTab tab, string? section = null)
+        {
+            SettingsPage.ShowTab(tab);
+            ShowSettingsOverlay(SettingsPage);
+            if (section is not null) SettingsPage.ScrollToSection(section);
+        }
+        switch (tag)
+        {
+            case "account": Settings(SettingsTab.General); break;
+            case "profile": Settings(SettingsTab.General, "Seu perfil"); break;
+            case "themes": Settings(SettingsTab.General, "Aparência e janela"); break;
+            case "voice": Settings(SettingsTab.Voice); break;
+            case "stream": Settings(SettingsTab.Stream); break;
+            case "network": Settings(SettingsTab.Network); break;
+            case "player": Settings(SettingsTab.Player); break;
+            case "server": Settings(SettingsTab.Server); break;
+            case "shortcuts": Settings(SettingsTab.Player, "Atalhos do player"); break;
+            // Status, atividade, atalhos globais e avisos ficam juntos na janela de presença (1.7.0).
+            case "notifications" or "privacy": PresenceSettingsDialog.Show(this); break;
+            case "updates": ShowSettingsOverlay(UpdatesPage); break;
+            case "monitor": ShowSettingsOverlay(MonitorPage); break;
+            case "overview": ShowSettingsOverlay(OverviewPage); break;
+            case "transmit": Navigate(TransmitPage); break;
+        }
+        MarkSettingsNav(tag);
     }
 
     private void Nav_Checked(object sender, RoutedEventArgs e)
@@ -630,7 +731,8 @@ public partial class MainWindow : Window
     private void SetCompact(bool compact)
     {
         _compact = compact;
-        SidebarColumn.Width = new GridLength(_compact ? 86 : 260);
+        // (1.7.1) O menu antigo da esquerda não aparece mais (a navegação está na coluna de servidores, como na prévia).
+        SidebarColumn.Width = new GridLength(0);
         BrandText.Visibility = MachinePanel.Visibility = _compact ? Visibility.Collapsed : Visibility.Visible;
         MachineCard.Padding = new Thickness(_compact ? 6 : 12); // só o ícone cabe no menu recolhido
         UpdateProfile();
@@ -893,7 +995,11 @@ public partial class MainWindow : Window
         }
         else menu.Items.Add(TrayItem($"Entrar na voz ({room.SuggestedVoiceChannel})", "\uE7F6", () => _ = JoinVoiceAsync()));
         var chat = room.Unread switch { 0 => "Abrir a sala da rede", 1 => "Abrir a sala da rede (1 nova)", var n => $"Abrir a sala da rede ({n} novas)" };
-        menu.Items.Add(TrayItem(chat, "\uE8BD", () => ShowFromTray(ChatPage)));
+        menu.Items.Add(TrayItem(chat, "\uE8BD", () =>
+        {
+            AppServices.Direct.Showing = false;
+            ShowFromTray(ChatPage);
+        }));
     }
 
     // ───────────────────────── Voz e chat da rede ─────────────────────────
@@ -962,11 +1068,11 @@ public partial class MainWindow : Window
 
     /// <summary>Para as capturas: abre o menu de status do canto do menu e devolve o que ficou aberto.</summary>
     internal System.Windows.Controls.Primitives.Popup ShowStatusMenuForCapture()
-        => StatusMenu.Show(MachineCard, this, () => { });
+        => StatusMenu.Show(ChatPage.UserCardAnchor, this, () => { });
 
     /// <summary>Para as capturas: abre o cartão de perfil de alguém da sala e devolve o que ficou aberto.</summary>
     internal System.Windows.Controls.Primitives.Popup? ShowProfileCardForCapture(RoomPersonRow person)
-        => ProfileCard.Show(MachineCard, ProfileCardData.From(person, () => { }, () => { }), System.Windows.Controls.Primitives.PlacementMode.Right);
+        => ProfileCard.Show(ChatPage.MembersAnchor, ProfileCardData.From(person, () => { }, () => { }));
 
     /// <summary>Para as capturas: abre o chat ao lado da chamada.</summary>
     internal void ShowCallChatForCapture() => Call.ShowChatForCapture();
@@ -1085,6 +1191,19 @@ public partial class MainWindow : Window
 
     // ───────────────────────── Mixer rápido (1.5.0) ─────────────────────────
 
+    /// <summary>(1.7.1) O mixer rápido aberto pelo botão do seu cartão, embaixo dos canais.</summary>
+    internal void ToggleMixer(UIElement target)
+    {
+        MixerPopup.PlacementTarget = target;
+        MixerPopup.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
+        MixerPopup.HorizontalOffset = 0;
+        MixerPopup.VerticalOffset = 0;
+        MixerButton_Click(target, new RoutedEventArgs());
+    }
+
+    /// <summary>(1.7.1) Clicar no seu cartão (embaixo dos canais) abre o menu do status.</summary>
+    internal void ShowStatusMenu(FrameworkElement target) => StatusMenu.Show(target, this, () => OpenSettings(SettingsTab.General));
+
     private void MixerButton_Click(object sender, RoutedEventArgs e)
     {
         MixerHost.Content ??= new MixerPanel(compact: true);
@@ -1173,13 +1292,27 @@ public partial class MainWindow : Window
                     "Configurações", () => OpenSettings(SettingsTab.Server));
                 return;
             }
-            ShowFromTray(WatchPage);
+            ShowForWatching();
             WatchPage.ConnectToServer(server, person.Id, person.Name, person.LiveMode);
             return;
         }
         if (person.WatchAddress is not { } address) return;
-        ShowFromTray(WatchPage);
-        WatchPage.ConnectTo(address, person.LiveMode, person.WatchPort);
+        ShowForWatching();
+        WatchPage.ConnectTo(address, person.LiveMode, person.WatchPort, person.Id);
+    }
+
+    /// <summary>
+    /// (1.7.1) Assistir não tira você da chamada: a transmissão entra no quadro da pessoa. Fora da chamada (e com o player
+    /// numa janela própria), a tela Assistir mostra o andamento da conexão.
+    /// </summary>
+    private void ShowForWatching()
+    {
+        if (PlayersShown || (AppServices.Room.InVoice && !AppServices.Settings.Current.PlayerInOwnWindow))
+        {
+            ShowFromTray();
+            if (!AppServices.Settings.Current.PlayerInOwnWindow) OpenCall();
+        }
+        else ShowFromTray(WatchPage);
     }
 
     /// <summary>O servidor em uso mudou: a linha da rede, a pílula e o que a sala sabe da transmissão.</summary>

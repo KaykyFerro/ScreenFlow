@@ -324,8 +324,13 @@ public sealed class AppSettings
 
     /// <summary>(1.6.0) Mostra "AO VIVO" e as fotos de quem assiste por cima da tela que você transmite (fica fora da captura).</summary>
     public bool LiveOverlay { get; set; } = true;
-    /// <summary>(1.6.0) Modo janela única: o player (e as grades) abrem dentro da janela do ScreenFlow, sem outras janelas.</summary>
+    /// <summary>(1.6.0) Modo janela única (antigo). (1.7.1) Não é mais lido: o padrão agora é o player dentro da chamada; veja <see cref="PlayerInOwnWindow"/>.</summary>
     public bool SingleWindow { get; set; }
+    /// <summary>
+    /// (1.7.1) Abrir as transmissões numa janela própria, fora do ScreenFlow. Desligado (o padrão): a transmissão aparece
+    /// dentro da chamada, no quadro de quem transmite, como na prévia do layout novo.
+    /// </summary>
+    public bool PlayerInOwnWindow { get; set; }
     /// <summary>
     /// (1.6.0) A rede preferida para a sua transmissão e para a call: "auto" (Radmin, depois Tailscale, depois a rede
     /// local), "radmin", "tailscale" ou "local". Se a escolhida não estiver ligada, volta para o automático.

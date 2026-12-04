@@ -228,7 +228,7 @@ public partial class ChatPage
     private void ShowVoiceBar(bool recording)
     {
         VoiceBar.Visibility = Visibility.Visible;
-        ComposerRow.Visibility = Visibility.Collapsed;
+        ComposerBox.Visibility = Visibility.Collapsed;
         if (!recording) NotifyRecording(false);
         VoiceRecordingButtons.Visibility = recording ? Visibility.Visible : Visibility.Collapsed;
         VoiceLivePanel.Visibility = recording ? Visibility.Visible : Visibility.Collapsed;
@@ -243,7 +243,7 @@ public partial class ChatPage
     {
         NotifyRecording(false);
         VoiceBar.Visibility = Visibility.Collapsed;
-        ComposerRow.Visibility = Visibility.Visible;
+        ComposerBox.Visibility = Visibility.Visible;
         VoicePreview.Content = null;
         VoiceLiveWave.Levels = null;
         UpdateComposerHint();
@@ -282,7 +282,7 @@ public partial class ChatPage
             Voices.ClosePreview();
             _voiceDraft = null;
             VoiceBar.Visibility = Visibility.Collapsed;
-            ComposerRow.Visibility = Visibility.Visible;
+            ComposerBox.Visibility = Visibility.Visible;
             VoicePreview.Content = null;
         }
         return draft;

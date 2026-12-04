@@ -102,6 +102,42 @@ public partial class SettingsPage : UserControl, IShellPage
 
     public SettingsTab Tab => _tab;
 
+    /// <summary>
+    /// (1.7.1) Dentro da janela de configurações (como na prévia), a lista da esquerda escolhe a aba: as abas e o texto
+    /// de cima somem.
+    /// </summary>
+    public bool InOverlay
+    {
+        set
+        {
+            TabsBar.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+            SettingsSubtitle.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+        }
+    }
+
+    /// <summary>(1.7.1) Rola até a seção com este título (Seu perfil, Aparência e janela, Atalhos do player...).</summary>
+    public void ScrollToSection(string heading)
+    {
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () =>
+        {
+            var target = FindText(PageScroller, heading);
+            if (target is null) { PageScroller.ScrollToTop(); return; }
+            var offset = target.TransformToAncestor(PageScroller).Transform(new Point(0, 0)).Y + PageScroller.VerticalOffset - 16;
+            PageScroller.ScrollToVerticalOffset(Math.Max(0, offset));
+        });
+    }
+
+    private static TextBlock? FindText(DependencyObject root, string text)
+    {
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is TextBlock { Text: var t, IsVisible: true } block && t == text) return block;
+            if (FindText(child, text) is { } found) return found;
+        }
+        return null;
+    }
+
     /// <summary>Abre uma aba (as outras telas usam para ir direto ao assunto, como a voz ou o perfil).</summary>
     public void ShowTab(SettingsTab tab)
     {
@@ -207,7 +243,7 @@ public partial class SettingsPage : UserControl, IShellPage
         ApproveToggle.IsChecked = s.ApproveEachViewer;
         TrayToggle.IsChecked = s.MinimizeToTray;
         ReopenToggle.IsChecked = s.ShowWindowWhenSessionEnds;
-        SingleWindowToggle.IsChecked = s.SingleWindow;
+        SingleWindowToggle.IsChecked = s.PlayerInOwnWindow;
         LiveOverlayToggle.IsChecked = s.LiveOverlay;
         NetworkPrefCombo.SelectValue(Core.Network.NetworkPreference.Clean(s.PreferredNetwork));
         UpdateNetworkPreferenceNote();
@@ -316,7 +352,7 @@ public partial class SettingsPage : UserControl, IShellPage
         s.ApproveEachViewer = ApproveToggle.IsChecked == true;
         s.MinimizeToTray = TrayToggle.IsChecked == true;
         s.ShowWindowWhenSessionEnds = ReopenToggle.IsChecked == true;
-        s.SingleWindow = SingleWindowToggle.IsChecked == true;
+        s.PlayerInOwnWindow = SingleWindowToggle.IsChecked == true;
         s.LiveOverlay = LiveOverlayToggle.IsChecked == true;
         s.PreferredNetwork = Core.Network.NetworkPreference.Clean(NetworkPrefCombo.Value<string>());
         s.MicrophoneId = MicrophoneCombo.Value<string?>();

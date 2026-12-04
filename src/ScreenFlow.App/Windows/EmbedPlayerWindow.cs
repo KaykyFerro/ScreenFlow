@@ -28,7 +28,7 @@ public sealed class EmbedPlayerWindow : Window
         MinHeight = 320;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         UseLayoutRounding = true;
-        if (AppServices.Settings.Current.SingleWindow) ShowInTaskbar = false;
+        if (!AppServices.Settings.Current.PlayerInOwnWindow) ShowInTaskbar = false;
         SetResourceReference(BackgroundProperty, "VideoBackground");
         SetResourceReference(ForegroundProperty, "VideoText");
         SetResourceReference(FontFamilyProperty, "FontUi");

@@ -108,7 +108,6 @@ public partial class ChatPage : UserControl, IShellPage
         var room = AppServices.Room;
         TextChannelList.ItemsSource = room.TextChannels;
         VoiceChannelList.ItemsSource = room.VoiceChannels;
-        PeopleList.ItemsSource = room.People;
         // (1.6.0) Quem está digitando e as enquetes são as do servidor aberto.
         BindSocial();
     }
@@ -230,7 +229,13 @@ public partial class ChatPage : UserControl, IShellPage
         ServerTitle.Text = server.DisplayName;
         NetworkTile.Visibility = space ? Visibility.Collapsed : Visibility.Visible;
         ServerTile.Visibility = space ? Visibility.Visible : Visibility.Collapsed;
-        ServerMenuButton.Visibility = space ? Visibility.Visible : Visibility.Collapsed;
+        ServerMenuButton.Visibility = Visibility.Visible;
+        // (1.7.1) O selo da rede (RADMIN, TAILSCALE, REDE LOCAL) ao lado do nome, como na prévia.
+        NetworkBadgeText.Text = server.Row.NetworkLabel;
+        var tail = server.Row.IsTailscale;
+        NetworkBadgeText.SetResourceReference(TextBlock.ForegroundProperty, tail ? "Violet" : "Cyan");
+        NetworkBadge.SetResourceReference(Border.BorderBrushProperty, tail ? "Violet" : "Cyan");
+        NetworkBadge.Visibility = string.IsNullOrEmpty(server.Row.NetworkLabel) ? Visibility.Collapsed : Visibility.Visible;
         if (space)
         {
             var colors = server.Row.Colors;
@@ -242,9 +247,7 @@ public partial class ChatPage : UserControl, IShellPage
             ServerPhoto.Background = photo is null ? null : new System.Windows.Media.ImageBrush(photo) { Stretch = System.Windows.Media.Stretch.UniformToFill };
             ServerPhoto.Visibility = photo is null ? Visibility.Collapsed : Visibility.Visible;
         }
-        PeopleTitle.Text = space ? "No servidor" : "Na rede";
         PeopleToggle.ToolTip = space ? "Mostrar ou esconder quem está no servidor" : "Mostrar ou esconder quem está na rede";
-        PeerHint.Text = space ? "Alguém do servidor não aparece? Adicione pelo IP (fica guardado no servidor)." : "Não está vendo alguém? Adicione pelo IP do Radmin.";
     }
 
     private void Server_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -263,6 +266,22 @@ public partial class ChatPage : UserControl, IShellPage
     }
 
     private void ServerMenu_Click(object sender, RoutedEventArgs e) => OpenServerMenu((FrameworkElement)sender, AppServices.Room.Active);
+
+    /// <summary>(1.7.1) Clicar no nome do servidor abre o menu dele, como no Discord.</summary>
+    private void ServerHeader_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject source && FindAncestor<Button>(source) is not null) return;
+        OpenServerMenu(ServerMenuButton, AppServices.Room.Active);
+    }
+
+    private static T? FindAncestor<T>(DependencyObject? element) where T : DependencyObject
+    {
+        while (element is not null and not T) element = element is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D
+            ? System.Windows.Media.VisualTreeHelper.GetParent(element) : LogicalTreeHelper.GetParent(element);
+        return element as T;
+    }
+
+    private void DiscoverServers_Click(object sender, RoutedEventArgs e) => DiscoverServersWindow.Show(Window.GetWindow(this));
 
     /// <summary>O menu de um servidor: abrir, mudar o nome, editar, convite, conectar, mover e remover.</summary>
     private void OpenServerMenu(FrameworkElement target, RoomServer server)
@@ -377,14 +396,15 @@ public partial class ChatPage : UserControl, IShellPage
         if (!IsInitialized) return;
         var width = ActualWidth;
         var wide = width >= 1400;
-        ChannelsColumn.Width = new GridLength(wide ? 256 : width >= 1040 ? 236 : 216);
-        var showPeople = !_embedded && (_peopleWanted ?? width >= 1040);
+        ChannelsColumn.Width = new GridLength(wide ? 248 : width >= 1040 ? 236 : 216);
+        // (1.7.1) Na conversa privada o painel da pessoa fica fechado até você abrir, como na prévia.
+        var showPeople = !_embedded && (_peopleWanted ?? (width >= 1040 && !DirectMode));
         // (1.5.0) Nas mensagens diretas, no lugar de quem está no servidor fica quem é a pessoa da conversa.
         var direct = DirectMode;
         PeopleCard.Visibility = showPeople && !direct ? Visibility.Visible : Visibility.Collapsed;
         DirectProfileCard.Visibility = showPeople && direct ? Visibility.Visible : Visibility.Collapsed;
-        PeopleGap.Width = new GridLength(showPeople ? 14 : 0);
-        PeopleColumn.Width = new GridLength(showPeople ? wide ? 290 : 256 : 0);
+        PeopleGap.Width = new GridLength(0);
+        PeopleColumn.Width = new GridLength(showPeople ? wide ? 260 : 240 : 0);
         PeopleToggle.IsChecked = showPeople;
     }
 
@@ -407,6 +427,7 @@ public partial class ChatPage : UserControl, IShellPage
         PageHost.Visibility = _embedded ? Visibility.Visible : Visibility.Collapsed;
         ConversationCard.Visibility = _embedded ? Visibility.Collapsed : Visibility.Visible;
         UpdateColumns();
+        UpdateHomeNav();
     }
 
     private void PeopleToggle_Click(object sender, RoutedEventArgs e)
@@ -424,17 +445,7 @@ public partial class ChatPage : UserControl, IShellPage
         }
         var room = AppServices.Room;
         var server = room.Active;
-        var others = room.People.Count;
         var online = Math.Max(1, server.OnlineCount);
-        OnlineText.Text = $"{online} online";
-        NoPeople.Visibility = others == 0 ? Visibility.Visible : Visibility.Collapsed;
-        NoPeopleText.Text = !server.IsSpace
-            ? "Ninguém da rede apareceu ainda. Quem abrir o ScreenFlow 1.1 ou mais novo na mesma rede do Radmin aparece aqui sozinho."
-            : server.Connection == ServerConnection.NoNetwork
-                ? server.Space?.Adapter is null
-                    ? "O Radmin VPN está desligado neste PC. Ligue e entre na rede para achar quem está no servidor."
-                    : "A rede escolhida para este servidor está desligada. Ligue ou escolha outra em Editar a rede e a conexão."
-                : "Ninguém do servidor apareceu ainda. Quem adicionar este servidor (a mesma rede e senha do Radmin, ou o convite) aparece aqui sozinho.";
         var voice = room.VoiceCount;
         RoomInfo.Text = (online, voice) switch
         {
@@ -444,14 +455,11 @@ public partial class ChatPage : UserControl, IShellPage
             _ => $"{online} online · {voice} na voz",
         };
 
-        SelfAvatar.Colors = AvatarColors.For(room.SelfId);
-        SelfAvatar.Initial = AvatarColors.Initial(room.SelfName);
-        SelfAvatar.Photo = room.SelfPhoto;
-        SelfName.Text = $"{room.SelfName} (você)";
-        var status = _shell.IsTransmitting ? $"Ao vivo · {_shell.TransmitPage.LiveSummary}" : _shell.IsWatching ? "Assistindo uma transmissão" : "Online";
+        var status = _shell.IsTransmitting ? $"Ao vivo · {_shell.TransmitPage.LiveSummary}" : _shell.IsWatching ? "Assistindo uma transmissão" : UserStatuses.Label(AppServices.Presence.Effective);
         if (room.VoiceChannel is { } channel)
-            status += room.Deafened ? $" · na voz: {channel}, sem som" : room.MicrophoneOff ? $" · na voz: {channel}, mudo" : $" · na voz: {channel}";
-        SelfStatus.Text = status;
+            status = room.Deafened ? $"Em voz · {channel}, sem som" : room.MicrophoneOff ? $"Em voz · {channel}, mudo" : _shell.IsTransmitting ? status : $"Em voz · {channel}";
+        UpdateMembers(status);
+        UpdateUserDock();
         if (DirectMode)
         {
             UpdateConversationHeader();
@@ -460,6 +468,7 @@ public partial class ChatPage : UserControl, IShellPage
         ChannelTopic.Text = room.CurrentText.Topic;
         ChannelTopic.ToolTip = room.CurrentText.Topic;
         ChannelTitle.Text = room.CurrentText.DisplayName;
+        UpdateNotifyButton();
         UpdateComposerHint();
     }
 
@@ -477,6 +486,9 @@ public partial class ChatPage : UserControl, IShellPage
         }
         var room = AppServices.Room;
         ChannelHash.Text = "#";
+        ChannelHash.Visibility = Visibility.Visible;
+        DmAvatar.Visibility = Visibility.Collapsed;
+        DmLockLine.Visibility = Visibility.Collapsed;
         EmptyGlyph.Text = "#";
         SafetyPill.Visibility = Visibility.Collapsed;
         KeyBanner.Visibility = Visibility.Collapsed;
@@ -488,6 +500,7 @@ public partial class ChatPage : UserControl, IShellPage
         if (_messages is not null) _messages.CollectionChanged -= OnMessagesChanged;
         _messages = room.Messages;
         _messages.CollectionChanged += OnMessagesChanged;
+        ApplyRoles(_messages);
         MessageList.ItemsSource = _messages;
         var channel = room.CurrentText;
         var space = room.Active.IsSpace;
@@ -674,6 +687,7 @@ public partial class ChatPage : UserControl, IShellPage
     private void OnMessagesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         NoMessages.Visibility = _messages is { Count: > 0 } ? Visibility.Collapsed : Visibility.Visible;
+        if (e.NewItems is { } added) ApplyRoles(added.OfType<ChatRow>());
         if (e.Action != NotifyCollectionChangedAction.Add || e.NewItems?[0] is not ChatRow row) return;
         if (row.IsMine) _stickToBottom = true;
         if (_stickToBottom) Dispatcher.BeginInvoke(DispatcherPriority.Loaded, ScrollToEnd);
@@ -867,14 +881,14 @@ public partial class ChatPage : UserControl, IShellPage
         var room = AppServices.Room;
         if (DirectMode)
         {
-            ComposerHint.Text = "Enter envia · Shift+Enter pula linha · arraste arquivos para cá · só a pessoa lê";
+            ComposerHint.Text = string.Empty;
             ComposerHint.SetResourceReference(TextBlock.ForegroundProperty, "TextSubtle");
             return;
         }
         var old = room.CurrentText.IsDefaultText ? 0 : room.OldVersionCount;
         ComposerHint.Text = old switch
         {
-            0 => "Enter envia · Shift+Enter pula linha · Ctrl+V cola uma imagem · arraste arquivos para cá",
+            0 => string.Empty,
             1 => "1 pessoa está numa versão antiga do ScreenFlow e só vê o #geral",
             var n => $"{n} pessoas estão numa versão antiga do ScreenFlow e só veem o #geral",
         };
@@ -1174,7 +1188,6 @@ public partial class ChatPage : UserControl, IShellPage
         else AppServices.Room.RetryImage(row);
     }
 
-    private void SelfAvatar_MouseLeftButtonUp(object sender, MouseButtonEventArgs e) => _shell.OpenSettings(SettingsTab.General);
 
     /// <summary>Capturas do CI: uma imagem anexada esperando para ir, com legenda.</summary>
     internal void ShowAttachmentDemo(PreparedImage? image, string caption)
@@ -1199,12 +1212,48 @@ public partial class ChatPage : UserControl, IShellPage
 
     private void DirectButton_Click(object sender, RoutedEventArgs e)
     {
-        var direct = AppServices.Direct;
-        direct.Showing = true;
-        // Abre a conversa mais recente, como quem volta para onde estava.
-        if (direct.Current is null && direct.Conversations.FirstOrDefault() is { } latest) direct.Show(latest);
+        // (1.7.1) Como na prévia: o logo abre o Início (amigos à direita, a busca e as mensagens diretas na coluna).
+        ShowHome(HomeTab.Available);
+    }
+
+    /// <summary>(1.7.1) O Início: a coluna da esquerda vira a das mensagens diretas e os amigos abrem no centro.</summary>
+    internal void ShowHome(HomeTab tab)
+    {
+        AppServices.Direct.Showing = true;
         DirectButton.IsChecked = true;
-        BringConversationToFront();
+        _shell.Navigate(_shell.HomePage);
+        _shell.HomePage.ShowTab(tab);
+        UpdateHomeNav();
+    }
+
+    /// <summary>Qual item do topo do Início fica marcado (nenhum com uma conversa aberta no centro).</summary>
+    internal void UpdateHomeNav()
+    {
+        var home = PageHost.Content is HomePage page ? page : null;
+        HomeFriends.IsChecked = home is not null && home.Tab != HomeTab.Streams;
+        HomeStreams.IsChecked = home is not null && home.Tab == HomeTab.Streams;
+        HomeStickers.IsChecked = false;
+    }
+
+    private void HomeFriends_Click(object sender, RoutedEventArgs e) => ShowHome(HomeTab.Available);
+
+    private void HomeStreams_Click(object sender, RoutedEventArgs e) => ShowHome(HomeTab.Streams);
+
+    private void HomeStickers_Click(object sender, RoutedEventArgs e)
+    {
+        OpenStickerPacks(HomeStickers);
+        UpdateHomeNav();
+    }
+
+    /// <summary>O + de MENSAGENS DIRETAS: escolhe alguém das suas salas e servidores para conversar.</summary>
+    private void NewConversation_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = sender as UIElement, Placement = System.Windows.Controls.Primitives.PlacementMode.Right };
+        var people = AppServices.Room.AllServers.SelectMany(s => s.People).Where(p => p.CanMessage)
+            .GroupBy(p => p.Id).Select(g => g.First()).OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).Take(30).ToList();
+        foreach (var person in people) menu.Items.Add(MenuItemFor(person.Name, "\uE8BD", () => OpenDirect(person.Id, person.Name)));
+        if (people.Count == 0) menu.Items.Add(new MenuItem { Header = "Ninguém online nas suas salas para conversar agora", IsEnabled = false });
+        menu.IsOpen = true;
     }
 
     /// <summary>Entrou ou saiu das mensagens diretas: a coluna da esquerda, a conversa e a caixa de escrever mudam juntas.</summary>
@@ -1241,6 +1290,7 @@ public partial class ChatPage : UserControl, IShellPage
         if (_messages is not null) _messages.CollectionChanged -= OnMessagesChanged;
         _messages = direct.Messages;
         _messages.CollectionChanged += OnMessagesChanged;
+        ApplyRoles(_messages);
         MessageList.ItemsSource = _messages;
         UpdateConversationHeader();
         NoMessages.Visibility = _messages.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1256,12 +1306,25 @@ public partial class ChatPage : UserControl, IShellPage
         var row = direct.Current;
         ChannelHash.Text = "@";
         EmptyGlyph.Text = "@";
+        // (1.7.1) Como na prévia: a foto da pessoa no lugar do @, e "🔒 cifrada · o que ela está fazendo" ao lado do nome.
+        ChannelHash.Visibility = row is null ? Visibility.Visible : Visibility.Collapsed;
+        DmAvatar.Visibility = row is null ? Visibility.Collapsed : Visibility.Visible;
+        if (row is not null)
+        {
+            DmAvatar.Colors = row.Avatar;
+            DmAvatar.Initial = row.Initial;
+            DmAvatar.Photo = row.Photo;
+            DmAvatar.Status = row.IsOnline ? UserStatus.Available : UserStatus.Invisible;
+        }
         ArchivePill.Visibility = Visibility.Collapsed;
         PeopleToggle.ToolTip = "Mostrar ou esconder quem é a pessoa da conversa";
+        UpdateNotifyButton();
         ChannelTitle.Text = row?.Name ?? "Mensagens diretas";
-        ChannelTopic.Text = row?.StatusText ?? (direct.Problem ?? "Escolha uma conversa na lista, ou comece uma pelo balão ao lado de alguém do servidor.");
+        ChannelTopic.Text = row is null ? direct.Problem ?? "Escolha uma conversa na lista, ou comece uma pelo balão ao lado de alguém do servidor."
+            : row.HasKey ? $"🔒 cifrada · {row.StatusText}" : row.StatusText;
         ChannelTopic.ToolTip = ChannelTopic.Text;
-        SafetyPill.Visibility = row is { HasKey: true } ? Visibility.Visible : Visibility.Collapsed;
+        SafetyPill.Visibility = Visibility.Collapsed;
+        DmLockLine.Visibility = row is { HasKey: true } ? Visibility.Visible : Visibility.Collapsed;
         Composer.IsEnabled = row is not null && direct.IsAvailable;
         AttachButton.IsEnabled = Composer.IsEnabled;
         MicButton.IsEnabled = Composer.IsEnabled;
@@ -1408,10 +1471,8 @@ public partial class ChatPage : UserControl, IShellPage
         if ((sender as FrameworkElement)?.Tag is RoomPersonRow person) OpenDirect(person.Id, person.Name);
     }
 
-    private void Person_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    private void OpenPersonMenu(FrameworkElement element, RoomPersonRow person)
     {
-        if (sender is not FrameworkElement element || element.DataContext is not RoomPersonRow person) return;
-        e.Handled = true;
         var menu = new ContextMenu { PlacementTarget = element };
         var message = MenuItemFor(person.CanMessage ? "Mandar mensagem" : "Mandar mensagem (precisa do ScreenFlow 1.5.0)", "\uE8BD",
             () => OpenDirect(person.Id, person.Name));
@@ -1443,23 +1504,26 @@ public partial class ChatPage : UserControl, IShellPage
         if ((sender as FrameworkElement)?.Tag is RoomPersonRow person) _shell.WatchPerson(person);
     }
 
-    private void AddPeer_Click(object sender, RoutedEventArgs e) => AddPeer();
+    private void AddPeer_Click(object sender, RoutedEventArgs e) => AskPeer();
 
-    private void PeerBox_KeyDown(object sender, KeyEventArgs e)
+    /// <summary>(1.7.1) "Adicionar alguém pelo IP" saiu da coluna de pessoas e foi para o menu do servidor (▾), como na prévia.</summary>
+    private void AskPeer()
     {
-        if (e.Key != Key.Enter) return;
-        e.Handled = true;
-        AddPeer();
+        var space = AppServices.Room.Active.IsSpace;
+        var box = new TextBox { MaxLength = 64, Tag = "ex.: 26.12.34.56" };
+        var window = Dialog.Create(Dialog.Usable(Window.GetWindow(this)), "\uE8FA", "IconTileCyan", "Adicionar alguém pelo IP",
+            space ? "Alguém do servidor não aparece? Digite o IP do Radmin ou do Tailscale dessa pessoa. O IP fica guardado no servidor."
+                : "Não está vendo alguém? Digite o IP do Radmin ou do Tailscale dessa pessoa.",
+            box, "Adicionar", "Cancelar", null, out var ok);
+        ok.Click += (_, _) => window.DialogResult = true;
+        window.Loaded += (_, _) => box.Focus();
+        if (window.ShowDialog() != true) return;
+        AddPeer(box.Text.Trim());
     }
 
-    private void AddPeer()
+    private void AddPeer(string text)
     {
-        var text = PeerBox.Text.Trim();
-        if (text.Length == 0)
-        {
-            PeerBox.Focus();
-            return;
-        }
+        if (text.Length == 0) return;
         if (AppServices.Room.AddPeer(text) is { } error)
         {
             _shell.Toast(error, ToastKind.Warning);
@@ -1468,6 +1532,5 @@ public partial class ChatPage : UserControl, IShellPage
         _shell.Toast(AppServices.Room.Active.IsSpace
             ? $"Chamando {text}. Se a pessoa estiver no servidor, ela aparece em alguns segundos (o IP fica guardado no servidor)."
             : $"Chamando {text}. Se o ScreenFlow estiver aberto lá, a pessoa aparece na lista em alguns segundos.", ToastKind.Success);
-        PeerBox.Clear();
     }
 }

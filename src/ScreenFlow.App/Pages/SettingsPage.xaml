@@ -102,11 +102,11 @@
                 </StackPanel>
                 <TextBlock Style="{StaticResource PageTitle}" Text="Configurações"/>
             </DockPanel>
-            <TextBlock Style="{StaticResource Subtitle}" Margin="0,0,0,18"
+            <TextBlock x:Name="SettingsSubtitle" Style="{StaticResource Subtitle}" Margin="0,0,0,18"
                        Text="Tudo já vem configurado para este PC: mude só o que quiser. Cada aba cuida de um assunto."/>
 
-            <!-- Abas -->
-            <Border HorizontalAlignment="Left" Background="{DynamicResource SurfaceSunken}" BorderBrush="{DynamicResource Border}" BorderThickness="1"
+            <!-- Abas (1.7.1: na janela de configurações, a lista da esquerda faz o papel delas) -->
+            <Border x:Name="TabsBar" HorizontalAlignment="Left" Background="{DynamicResource SurfaceSunken}" BorderBrush="{DynamicResource Border}" BorderThickness="1"
                     CornerRadius="21" Padding="4" Margin="0,0,0,22">
                 <WrapPanel>
                     <RadioButton x:Name="TabGeneral" GroupName="settingsTab" Style="{StaticResource TabButton}" Tag="&#xE77B;" Content="Geral" IsChecked="True"
@@ -189,7 +189,7 @@
                         <CheckBox x:Name="ReopenToggle" Style="{StaticResource Switch}" Margin="0,0,0,14"
                                   Content="Abrir o ScreenFlow de novo quando a transmissão acabar ou o player fechar (se ele estiver na bandeja)"/>
                         <CheckBox x:Name="SingleWindowToggle" Style="{StaticResource Switch}" Margin="0,0,0,14"
-                                  Content="Janela única: o player e as grades de transmissões abrem dentro do ScreenFlow, sem outras janelas (vale para as próximas transmissões que você abrir)"/>
+                                  Content="Abrir as transmissões numa janela separada. Desligado, elas aparecem dentro da chamada, no quadro de quem transmite (o botão do player também abre numa janela)"/>
                         <CheckBox x:Name="LiveOverlayToggle" Style="{StaticResource Switch}"
                                   Content="Mostrar &quot;AO VIVO&quot; e as fotos de quem assiste, quase transparentes, por cima da tela que eu transmito (não aparece na transmissão)"/>
                     </StackPanel>

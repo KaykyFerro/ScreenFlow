@@ -182,7 +182,48 @@ public partial class PlayerView : UserControl
     public event Action? ShuttingDown;
 
     /// <summary>Verdadeiro quando o player mora dentro da janela do ScreenFlow (modo janela única) e não numa janela própria.</summary>
-    public bool Embedded { get; set; }
+    public bool Embedded
+    {
+        get => _embedded;
+        set
+        {
+            _embedded = value;
+            PopOutButton.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+            UpdateTileChrome();
+        }
+    }
+
+    private bool _embedded;
+    private OverlayWindow? _badgesOverlay;
+    private OverlayWindow? _nameOverlay;
+
+    /// <summary>(1.7.1) Quem está transmitindo (a pessoa da sala), quando se sabe: na chamada, o quadro dela vira este player.</summary>
+    public Guid? PersonId { get; set; }
+
+    /// <summary>(1.7.1) Pediu para sair da chamada e abrir numa janela separada.</summary>
+    public event Action? PopOutRequested;
+
+    private void PopOut_Click(object sender, RoutedEventArgs e) => PopOutRequested?.Invoke();
+
+    /// <summary>(1.7.1) O nome no quadro da chamada ("Ana · tela") e quantos assistem.</summary>
+    public void SetTileInfo(string name, int viewers)
+    {
+        TileNameText.Text = name;
+        TileViewersText.Text = viewers == 1 ? "1 assistindo" : $"{viewers} assistindo";
+        TileViewersChip.Visibility = viewers > 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateTileChrome();
+    }
+
+    /// <summary>As etiquetas do quadro só aparecem dentro da chamada e com a transmissão chegando.</summary>
+    private void UpdateTileChrome()
+    {
+        var show = _embedded && !_shuttingDown && (_demo || Session.State == ConnectionState.Connected);
+        var named = show && TileNameText.Text.Length > 0;
+        if (_badgesOverlay is not null) _badgesOverlay.Visibility = show && IsVisible ? Visibility.Visible : Visibility.Hidden;
+        else TileBadges.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (_nameOverlay is not null) _nameOverlay.Visibility = named && IsVisible ? Visibility.Visible : Visibility.Hidden;
+        else TileName.Visibility = named ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     /// <summary>A janela onde o player está agora (a própria ou a do ScreenFlow).</summary>
     public Window? HostWindow => Window.GetWindow(this);
@@ -235,6 +276,7 @@ public partial class PlayerView : UserControl
         var visible = IsVisible && !_shuttingDown;
         foreach (var overlay in new[] { _controlsOverlay, _statsOverlay })
             if (overlay is not null) overlay.Visibility = visible ? Visibility.Visible : Visibility.Hidden;
+        UpdateTileChrome();
         UpdateCameraPip();
         if (visible) RepositionOverlays();
     }
@@ -319,6 +361,12 @@ public partial class PlayerView : UserControl
             // O WPF não desenha por cima da janela nativa: controles e estatísticas vão para janelas sobrepostas.
             _controlsOverlay = MoveToOverlay(ControlBar, HorizontalAlignment.Center, VerticalAlignment.Bottom, new Thickness(0, 0, 0, 26));
             _statsOverlay = MoveToOverlay(StatsPanel, HorizontalAlignment.Left, VerticalAlignment.Top, new Thickness(18));
+            if (_embedded)
+            {
+                _badgesOverlay = MoveToOverlay(TileBadges, HorizontalAlignment.Right, VerticalAlignment.Top, new Thickness(10));
+                _nameOverlay = MoveToOverlay(TileName, HorizontalAlignment.Left, VerticalAlignment.Bottom, new Thickness(10));
+                UpdateTileChrome();
+            }
             UpdateStatsVisibility();
             UpdateLayers();
             UpdateCameraPip();
@@ -353,6 +401,8 @@ public partial class PlayerView : UserControl
         _controlsOverlay?.Reposition();
         _statsOverlay?.Reposition();
         _cameraOverlay?.Reposition();
+        _badgesOverlay?.Reposition();
+        _nameOverlay?.Reposition();
     }
 
     /// <summary>O que aparece: vídeo pela GPU, vídeo pela CPU ou a festa de música.</summary>
@@ -644,6 +694,7 @@ public partial class PlayerView : UserControl
         StateButtons.Visibility = state is ConnectionState.Error or ConnectionState.Closed || following ? Visibility.Visible : Visibility.Collapsed;
         StateOverlay.Visibility = state == ConnectionState.Connected ? Visibility.Collapsed : Visibility.Visible;
         UpdateLayers();
+        UpdateTileChrome();
         if (state == ConnectionState.Connected) _hideControls.Start();
         else ShowControls();
         UpdateSystemMedia();
@@ -653,7 +704,13 @@ public partial class PlayerView : UserControl
 
     private void ShowStatistics(ViewerStatistics s)
     {
-        if (s.Mode == StreamMode.AudioOnly || s.Width == 0)
+        // (1.7.1) As etiquetas do quadro da chamada: "1440p · 165 FPS" e "12 Mbps" (na festa, a qualidade do som).
+        var partyStats = s.Mode == StreamMode.AudioOnly || s.Width == 0;
+        TileQualityText.Text = partyStats ? $"Festa de música · {Math.Max(0, s.AudioKbps / 2):0} kbps" : $"{s.Height}p · {s.Fps:0} FPS";
+        TileQualityChip.Visibility = partyStats ? (s.AudioKbps > 0 ? Visibility.Visible : Visibility.Collapsed) : Visibility.Visible;
+        TileRateText.Text = $"{s.BitrateMbps:0.#} Mbps";
+        TileRateChip.Visibility = !partyStats && s.BitrateMbps > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (partyStats)
         {
             PartyQuality.Text = s.AudioKbps > 0 ? $"{s.AudioKbps / 2:0} kbps" : "—";
             PartyBuffer.Text = $"{s.AudioBufferMs:0} ms";
@@ -1396,7 +1453,9 @@ public partial class PlayerView : UserControl
         _controlsOverlay?.Close();
         _statsOverlay?.Close();
         _cameraOverlay?.Close();
-        _controlsOverlay = _statsOverlay = _cameraOverlay = null;
+        _badgesOverlay?.Close();
+        _nameOverlay?.Close();
+        _controlsOverlay = _statsOverlay = _cameraOverlay = _badgesOverlay = _nameOverlay = null;
         DetachFromWindow();
         Visibility = Visibility.Collapsed;
         AppServices.Settings.Save();

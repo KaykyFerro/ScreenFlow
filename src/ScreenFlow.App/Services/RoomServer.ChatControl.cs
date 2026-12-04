@@ -98,6 +98,14 @@ public sealed partial class RoomServer
     public IReadOnlyList<ChatRow> RepliesTo(ChatRow row)
         => AllMessages().Where(m => m.Reply is { } reply && reply.AuthorId == row.AuthorId && reply.MessageId == row.MessageId).OrderBy(m => m.Time).ToList();
 
+    /// <summary>(1.7.1) Os tópicos: as mensagens que têm respostas, da conversa mais recente para a mais antiga.</summary>
+    public IReadOnlyList<ChatRow> Threads(int limit = 60)
+    {
+        var all = AllMessages().ToList();
+        var answered = all.Where(m => m.Reply is not null).Select(m => (m.Reply!.AuthorId, m.Reply.MessageId)).ToHashSet();
+        return all.Where(m => answered.Contains((m.AuthorId, m.MessageId))).OrderByDescending(m => m.Time).Take(limit).ToList();
+    }
+
     // ───────────────────────── Excluir e cancelar o envio ─────────────────────────
 
     /// <summary>Você pode excluir esta mensagem: é sua, ou você tem a permissão de apagar mensagens neste servidor.</summary>

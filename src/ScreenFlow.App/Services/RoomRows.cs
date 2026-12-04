@@ -126,6 +126,8 @@ public sealed class RoomPersonRow(Guid id) : RoomRowBase, IRoomRow
     public DateTimeOffset Since { get; private set; }
     /// <summary>(1.7.0) O canal de voz em que está (null fora da voz).</summary>
     public string? VoiceChannel { get; private set; }
+    /// <summary>(1.7.1) Quantas pessoas assistem a transmissão desta pessoa (0 fora do ar).</summary>
+    public int Viewers { get; private set; }
     /// <summary>(1.7.0) O que está transmitindo, sem o "Ao vivo · " ("agora" se não está ao vivo).</summary>
     public string LiveDescription { get; private set; } = "agora";
     public string Name { get => _name; private set => Set(ref _name, value, nameof(Name), nameof(Initial)); }
@@ -171,6 +173,7 @@ public sealed class RoomPersonRow(Guid id) : RoomRowBase, IRoomRow
         CustomStatus = presence.CustomStatus;
         Since = peer.FirstSeen;
         VoiceChannel = presence.CurrentVoiceChannel;
+        Viewers = presence.Live ? presence.Viewers : 0;
         StatusText = Decorate(status, presence.Status, presence.CustomStatus ?? presence.Activity);
     }
 
@@ -207,7 +210,8 @@ public sealed class VoiceMemberRow(Guid id) : RoomRowBase, IRoomRow
     public string Name { get => _name; private set => Set(ref _name, value, nameof(Name), nameof(Initial), nameof(DisplayName), nameof(Hint)); }
     public string Initial => AvatarColors.Initial(_name);
     public ImageSource? Photo { get => _photo; set => Set(ref _photo, value, nameof(Photo)); }
-    public string DisplayName => _isMe ? $"{_name} (você)" : _name;
+    // (1.7.1) Só o nome, como na prévia (a dica diz que é você).
+    public string DisplayName => _name;
     public bool IsMe { get => _isMe; private set => Set(ref _isMe, value, nameof(IsMe), nameof(DisplayName), nameof(LocallyMuted), nameof(Hint)); }
     public bool Muted { get => _muted; private set => Set(ref _muted, value, nameof(Muted), nameof(ShowMuted)); }
     public bool Deafened { get => _deafened; private set => Set(ref _deafened, value, nameof(Deafened), nameof(ShowMuted)); }
@@ -228,6 +232,23 @@ public sealed class VoiceMemberRow(Guid id) : RoomRowBase, IRoomRow
     public string Hint => _isMe ? "Você" : LocallyMuted ? $"{_name} · silenciado só para você (botão direito para mudar)"
         : VolumeChanged ? $"{_name} · volume {_volume * 100:0}% para você (botão direito para mudar)"
         : $"{_name} · botão direito para mudar o volume só para você";
+
+    private bool _live;
+    private bool _party;
+    private string _time = string.Empty;
+
+    /// <summary>(1.7.1) Transmitindo tela ou câmera (a etiqueta AO VIVO no canal de voz).</summary>
+    public bool IsLive => _live;
+    /// <summary>(1.7.1) Numa festa de música (o 🎵 no canal de voz).</summary>
+    public bool IsParty => _party;
+    /// <summary>(1.7.1) Há quanto tempo você está no canal (só na sua linha).</summary>
+    public string TimeText { get => _time; set => Set(ref _time, value, nameof(TimeText)); }
+
+    public void SetLive(bool live, bool party)
+    {
+        Set(ref _live, live, nameof(IsLive));
+        Set(ref _party, party, nameof(IsParty));
+    }
 
     public void Update(VoiceMemberState state)
     {
@@ -257,11 +278,14 @@ public sealed class TextChannelRow(RoomChannel channel) : RoomRowBase
     public string Name => Channel.Name;
 
     /// <summary>(1.5.0) O nome que aparece (num servidor por rede, o nome guardado no servidor; nas outras salas, o próprio nome).</summary>
-    public string DisplayName { get => _displayName ?? Name; set => Set(ref _displayName, value, nameof(DisplayName)); }
+    public string DisplayName { get => _displayName ?? Name; set => Set(ref _displayName, value, nameof(DisplayName), nameof(IsAnnouncements)); }
 
     /// <summary>(1.5.0) O nome do servidor por rede deste canal (null na sala da rede).</summary>
     public string? SpaceName { get => _spaceName; set => Set(ref _spaceName, value, nameof(SpaceName), nameof(Topic), nameof(CanEdit), nameof(CanDelete)); }
     public bool IsDefaultText => RoomChannels.IsDefaultText(Channel.Name);
+
+    /// <summary>(1.7.1) Canal de anúncios/avisos com o 📢 no lugar do #, como na prévia.</summary>
+    public bool IsAnnouncements => VoiceChannelRow.ContainsAny(DisplayName, "anúncio", "anuncio", "aviso", "novidade");
     public ObservableCollection<ChatRow> Messages { get; } = [];
 
     /// <summary>Está na lista de canais agora.</summary>
@@ -335,12 +359,24 @@ public sealed class VoiceChannelRow : RoomRowBase
     public string Name => Channel.Name;
 
     /// <summary>(1.5.0) O nome que aparece.</summary>
-    public string DisplayName { get => _displayName ?? Name; set => Set(ref _displayName, value, nameof(DisplayName), nameof(Hint)); }
+    public string DisplayName { get => _displayName ?? Name; set => Set(ref _displayName, value, nameof(DisplayName), nameof(Hint), nameof(Glyph), nameof(IsStage)); }
 
     /// <summary>(1.5.0) O nome do servidor por rede deste canal (null na sala da rede).</summary>
     public string? SpaceName { get => _spaceName; set => Set(ref _spaceName, value, nameof(SpaceName), nameof(Hint), nameof(CanEdit), nameof(CanDelete)); }
 
     public ObservableCollection<VoiceMemberRow> Members { get; } = [];
+
+    /// <summary>(1.7.1) O Palco (um fala, todos ouvem) tem o microfone no lugar do alto-falante, como na prévia.</summary>
+    public bool IsStage => StageRules.IsStage(Name) || StageRules.IsStage(DisplayName);
+
+    /// <summary>(1.7.1) O ícone do canal: Palco 🎙, música 🎵, afk 💤, os outros 🔊.</summary>
+    public string Glyph => IsStage ? "\uE720"
+        : ContainsAny(DisplayName, "músic", "music", "rádio", "radio", "festa") ? "\uE8D6"
+        : ContainsAny(DisplayName, "afk", "ausente") ? "\uE708" : "\uE767";
+
+    internal static bool ContainsAny(string text, params string[] parts)
+        => parts.Any(p => text.Contains(p, StringComparison.CurrentCultureIgnoreCase));
+
     public bool HasMembers => Members.Count > 0;
     public string CountText => Members.Count == 0 ? string.Empty : Members.Count.ToString(CultureInfo.InvariantCulture);
 
@@ -383,9 +419,15 @@ public sealed class VoiceChannelRow : RoomRowBase
     {
         _clock?.Stop();
         Notify(nameof(TimeText));
+        foreach (var member in Members) member.TimeText = string.Empty;
     }
 
-    private void OnClockTick(object? sender, EventArgs e) => Notify(nameof(TimeText));
+    private void OnClockTick(object? sender, EventArgs e)
+    {
+        Notify(nameof(TimeText));
+        // (1.7.1) O seu tempo também aparece na sua linha, como na prévia.
+        foreach (var member in Members) member.TimeText = member.IsMe ? TimeText : string.Empty;
+    }
 
     public bool IsMine { get => _mine; set => Set(ref _mine, value, nameof(IsMine), nameof(Hint), nameof(CanEdit)); }
     /// <summary>(1.4.1) É um canal do servidor (qualquer pessoa nele muda o nome ou apaga).</summary>
@@ -466,7 +508,8 @@ public sealed class ChatRow : RoomRowBase
     public ulong MessageId { get; }
     public string Author { get; }
     public string Initial => AvatarColors.Initial(Author);
-    public string AuthorText => IsMine ? $"{Author} (você)" : Author;
+    // (1.7.1) Só o nome, como na prévia (o seu aparece na cor de destaque ou na do seu cargo).
+    public string AuthorText => Author;
     /// <summary>O texto (a legenda, quando tem imagem; vazio quando a imagem foi sozinha).</summary>
     public string Text { get; }
     public bool HasText => Text.Length > 0;
@@ -718,6 +761,23 @@ public sealed class ChatRow : RoomRowBase
     /// <summary>Primeira de um grupo: mostra foto, nome e hora.</summary>
     public bool ShowHeader { get => _showHeader; set => Set(ref _showHeader, value, nameof(ShowHeader)); }
 
+    private bool _showDay;
+    private string? _roleTag;
+    private Brush? _nameBrush;
+
+    /// <summary>(1.7.1) Primeira mensagem do dia: a linha "3 de dezembro de 2026" aparece em cima, como na prévia.</summary>
+    public bool ShowDay { get => _showDay; set => Set(ref _showDay, value, nameof(ShowDay)); }
+
+    public string DayText => Time.ToLocalTime().ToString("d 'de' MMMM 'de' yyyy", CultureInfo.GetCultureInfo("pt-BR"));
+
+    /// <summary>(1.7.1) O cargo ao lado do nome (DONO, ADMIN...), null sem cargo.</summary>
+    public string? RoleTag { get => _roleTag; set => Set(ref _roleTag, value, nameof(RoleTag), nameof(HasRoleTag)); }
+    public bool HasRoleTag => !string.IsNullOrEmpty(_roleTag);
+
+    /// <summary>(1.7.1) A cor do nome (a do cargo; o dono em âmbar), null para a cor normal.</summary>
+    public Brush? NameBrush { get => _nameBrush; set => Set(ref _nameBrush, value, nameof(NameBrush), nameof(HasNameBrush)); }
+    public bool HasNameBrush => _nameBrush is not null;
+
     // ───────────── Mensagens diretas (1.5.0) ─────────────
 
     /// <summary>A conversa privada da mensagem (null: mensagem de um canal).</summary>
@@ -813,6 +873,26 @@ public sealed class ServerRailRow(RoomServer server) : RoomRowBase
 
     public AvatarColors Colors => SpaceColors[Math.Abs(Server.Space?.Color ?? 0) % SpaceColors.Length];
 
+    /// <summary>(1.7.1) O selo da rede no ícone, como na prévia: "RD" (Radmin), "TS" (Tailscale), "LAN" (outra rede).</summary>
+    public string NetworkBadge => NetworkLabel switch { "RADMIN" => "RD", "TAILSCALE" => "TS", "REDE LOCAL" => "LAN", _ => string.Empty };
+
+    /// <summary>(1.7.1) O selo da rede no cabeçalho dos canais: RADMIN, TAILSCALE ou REDE LOCAL (vazio na sala da rede).</summary>
+    public string NetworkLabel => NetworkLabelOf(Server);
+
+    public bool HasNetworkBadge => NetworkBadge.Length > 0;
+    public bool IsTailscale => NetworkLabel == "TAILSCALE";
+
+    /// <summary>Qual rede o servidor usa: o adaptador escolhido (null ou "*" é o Radmin VPN).</summary>
+    public static string NetworkLabelOf(RoomServer server)
+    {
+        if (server.Space is not { } space) return string.Empty;
+        var adapter = space.Adapter;
+        if (adapter is null or "*") return "RADMIN";
+        if (adapter.Contains("tailscale", StringComparison.OrdinalIgnoreCase)) return "TAILSCALE";
+        if (adapter.Contains("radmin", StringComparison.OrdinalIgnoreCase)) return "RADMIN";
+        return "REDE LOCAL";
+    }
+
     /// <summary>(1.6.0) A foto do servidor (a mesma para todos), ou null para mostrar as iniciais.</summary>
     public System.Windows.Media.ImageSource? Photo => Server.Icon;
     public bool HasPhoto => Server.Icon is not null;
@@ -867,6 +947,7 @@ public sealed class ServerRailRow(RoomServer server) : RoomRowBase
         Notify(nameof(Colors));
         Notify(nameof(Photo));
         Notify(nameof(HasPhoto));
+        Notify(nameof(NetworkBadge), nameof(NetworkLabel), nameof(HasNetworkBadge), nameof(IsTailscale));
     }
 }
 
@@ -909,4 +990,21 @@ public sealed class PollRow : RoomRowBase
         CanVote = IsOpen && canVote && !Poll.HasVoted(self);
         Status = Poll.Resolved ? $"{TargetName} foi expulso por {KickPolls.Duration.TotalHours:0} hora." : IsOpen ? string.Empty : "A enquete acabou sem votos suficientes.";
     }
+}
+
+/// <summary>(1.7.1) O título de um grupo na lista de membros (DONO — 1, ADMIN — 2, MEMBRO — 3, OFFLINE — 2).</summary>
+public sealed record MemberHeader(string Text);
+
+/// <summary>
+/// (1.7.1) Uma pessoa na lista de membros, agrupada pelo cargo mais alto como na prévia: a cor do nome é a do cargo (o
+/// dono em âmbar com a coroa), e quem já passou pelo servidor mas está fora aparece apagado em OFFLINE.
+/// </summary>
+public sealed record MemberItem(Guid Id, string Name, AvatarColors Colors, ImageSource? Photo, UserStatus? Status, string Subtitle, bool SubtitleAccent,
+    Brush? NameBrush, bool Crown, bool Offline, bool IsSelf, RoomPersonRow? Person, string? Role)
+{
+    public string Initial => AvatarColors.Initial(Name);
+    public bool HasNameBrush => NameBrush is not null;
+    public bool HasSubtitle => Subtitle.Length > 0;
+    public bool CanMessage => Person is { CanMessage: true };
+    public string Display => Crown ? $"{Name} 👑" : Name;
 }

@@ -44,6 +44,9 @@ public partial class HomePage : UserControl, IShellPage
 
     public void OnShown() => Refresh();
 
+    /// <summary>(1.7.1) A aba aberta (o Início marca "Assistir transmissões" na coluna quando é a de transmissões).</summary>
+    public HomeTab Tab => _tab;
+
     /// <summary>Abre numa aba (o aviso de pedido de amizade abre em Pendente).</summary>
     public void ShowTab(HomeTab tab)
     {
@@ -66,6 +69,7 @@ public partial class HomePage : UserControl, IShellPage
         SearchBox.Text = string.Empty;
         SearchBox.Tag = _tab == HomeTab.Add ? "Buscar pelo nome" : "Buscar";
         Refresh();
+        _shell.ChatPage.UpdateHomeNav();
     }
 
     private void Search_TextChanged(object sender, TextChangedEventArgs e)
@@ -168,6 +172,10 @@ public partial class HomePage : UserControl, IShellPage
         }
 
         var active = friends.Where(f => f.IsActive).OrderByDescending(f => f.IsLive).ThenBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        // (1.7.1) Quem está no mesmo canal de voz aparece em bolinhas no cartão, como na prévia.
+        foreach (var friend in active)
+            friend.VoiceMates = AppServices.Room.AllServers.SelectMany(s => s.VoiceChannels)
+                .FirstOrDefault(c => c.Members.Any(m => m.Id == friend.Id))?.Members.Take(8).ToList() ?? [];
         ActiveList.ItemsSource = active;
         ActiveEmpty.Visibility = active.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }

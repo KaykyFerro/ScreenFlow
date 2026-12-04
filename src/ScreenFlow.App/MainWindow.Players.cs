@@ -24,7 +24,10 @@ public partial class MainWindow
     public int EmbeddedPlayerCount => PlayerPaneHost.Count;
 
     /// <summary>A chamada (a grade de transmissões e voz, o chat e a barra de botões), criada na primeira vez que abre.</summary>
-    private CallView Call
+    /// <summary>(1.7.1) A chamada, só se já foi criada (a "Voz conectada" embaixo dos canais pergunta sem criar).</summary>
+    internal CallView? CallIfCreated => _call;
+
+    internal CallView Call
     {
         get
         {
@@ -154,7 +157,7 @@ public partial class MainWindow
             ResizeMode = ResizeMode.CanResize;
             chrome.CaptionHeight = _playerPreviousCaption;
             chrome.ResizeBorderThickness = new Thickness(_playerPreviousBorder);
-            SidebarColumn.Width = _playerPreviousSidebar;
+            SidebarColumn.Width = new GridLength(0);
             HeaderBar.Visibility = Visibility.Visible;
             WindowState = _playerPreviousState;
             Root.Margin = WindowState == WindowState.Maximized ? SystemParameters.WindowResizeBorderThickness : new Thickness(0);

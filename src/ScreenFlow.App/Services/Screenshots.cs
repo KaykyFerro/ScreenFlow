@@ -173,6 +173,8 @@ public static class Screenshots
         // Voz conectada no menu lateral e o chat da rede aberto.
         await Shot("15-chat-da-rede.png", () =>
         {
+            // (1.7.1) O Início abre na coluna das mensagens diretas: o chat do servidor volta para os canais.
+            AppServices.Direct.Showing = false;
             AppServices.Room.LoadDemo(inVoice: true, unread: 0);
             return Go(window, window.ChatPage, 500);
         });

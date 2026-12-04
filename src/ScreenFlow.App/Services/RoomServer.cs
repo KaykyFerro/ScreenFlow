@@ -506,6 +506,9 @@ public sealed partial class RoomServer : IEmojiSource
     /// <summary>O que este PC mostra para a sala (transmissão, assistindo). O nome e a foto vêm sempre das configurações.</summary>
     public void UpdateLocal(RoomLocalState state)
     {
+        // (1.7.1) Para o AO VIVO e o 🎵 ao lado do seu nome no canal de voz.
+        _selfLive = state.Live;
+        _selfLiveMode = state.LiveMode;
         if (_room is not { } room) return;
         room.UpdateLocal(WithPresence(state with { Name = SelfName, Avatar = SelfAvatarRef() }));
     }
@@ -1422,6 +1425,9 @@ public sealed partial class RoomServer : IEmojiSource
         Sync(VoiceMembers, (byChannel.GetValueOrDefault(focus) ?? []).Select(s => (s.Id, s)), MemberRow, UpdateMember);
     }
 
+    private bool _selfLive;
+    private StreamMode _selfLiveMode;
+
     private VoiceMemberRow MemberRow(Guid id)
     {
         if (!_memberRows.TryGetValue(id, out var row)) _memberRows[id] = row = new VoiceMemberRow(id);
@@ -1432,6 +1438,10 @@ public sealed partial class RoomServer : IEmojiSource
     {
         row.Update(state);
         row.Photo = PhotoOf(state.Id);
+        // (1.7.1) AO VIVO ou 🎵 (festa de música) ao lado do nome no canal de voz, como na prévia.
+        var (live, mode) = state.IsMe ? (_selfLive, _selfLiveMode)
+            : _peers.TryGetValue(state.Id, out var peer) ? (peer.Presence.Live, peer.Presence.LiveMode) : (false, StreamMode.Screen);
+        row.SetLive(live && mode != StreamMode.AudioOnly, live && mode == StreamMode.AudioOnly);
         row.Volume = state.IsMe ? 1 : PeerVolume(state.Id);
     }
 
@@ -1701,12 +1711,19 @@ public sealed partial class RoomServer : IEmojiSource
     /// <summary>Mensagens seguidas da mesma pessoa (até 5 minutos) ficam juntas, sem repetir nome e foto.</summary>
     internal static void Regroup(ObservableCollection<ChatRow> messages, int index)
     {
+        // A primeira da lista sempre abre o dia e o grupo (mesmo depois de a mais antiga sair do limite do canal).
+        if (messages.Count > 0)
+        {
+            messages[0].ShowDay = true;
+            messages[0].ShowHeader = true;
+        }
         for (var i = Math.Max(0, index); i <= Math.Min(messages.Count - 1, index + 1); i++)
         {
             var previous = i > 0 ? messages[i - 1] : null;
             var current = messages[i];
+            current.ShowDay = previous is null || previous.Time.ToLocalTime().Date != current.Time.ToLocalTime().Date;
             current.ShowHeader = previous is null || previous.AuthorId != current.AuthorId || current.Time - previous.Time > GroupWindow
-                || previous.Time.ToLocalTime().Date != current.Time.ToLocalTime().Date;
+                || current.ShowDay;
         }
     }
 
@@ -2168,6 +2185,15 @@ public sealed partial class RoomServer : IEmojiSource
             People.Add(RoomPersonRow.Demo(julia, "Júlia", "Ao vivo · tela e áudio", true, StreamMode.Screen, "26.83.40.21", false));
             People.Add(RoomPersonRow.Demo(teco, "Teco", "Online · na voz: Ranqueada", false, StreamMode.Screen, null, true));
             _demoOnline = People.Count + 1;
+            // (1.7.1) Cargos de exemplo, como na prévia: você é o dono, a Júlia é Admin e o Rafa é Moderador; dois offline.
+            _demoRules = SpaceGovernanceState.Preview(SelfId,
+                [new SpaceRole("admin", "Admin", 0x22D3EE, SpacePermissions.Governing, 20), new SpaceRole("mod", "Moderador", 0xA78BFA, SpacePermission.Kick, 10)],
+                new Dictionary<Guid, IReadOnlyList<string>> { [julia] = ["admin"], [rafa] = ["mod"] });
+            _members = new SpaceMemberDirectory(
+            [
+                new SpaceKnownMember(new Guid("1c3e5a7b-9d2f-4b6a-8e1c-3f5a7b9d2e48"), "Gabi", null, now.AddDays(-2)),
+                new SpaceKnownMember(new Guid("8e6c4a2b-7d5f-4e3a-9b1c-6a4e2c8b5d59"), "Nando", null, now.AddDays(-5)),
+            ]);
             _demoChannels.Clear();
             _demoMembers.Clear();
             if (ranked is not null)

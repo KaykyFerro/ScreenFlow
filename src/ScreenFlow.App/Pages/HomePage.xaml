@@ -59,28 +59,29 @@
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
-            <StackPanel Margin="26,20,18,0">
-                <TextBlock Style="{StaticResource PageTitle}" Text="Início e amigos" Margin="0,0,0,4"/>
-                <TextBlock x:Name="SubtitleText" Style="{StaticResource Subtitle}" Margin="0,0,0,14" TextWrapping="Wrap"/>
-                <Border Background="{DynamicResource SurfaceRaised}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="19" Padding="3" HorizontalAlignment="Left">
-                    <StackPanel Orientation="Horizontal">
-                        <RadioButton x:Name="TabAvailable" GroupName="homeTab" Style="{StaticResource Segment}" Tag="Available" Content="Disponível" IsChecked="True" Checked="Tab_Checked"/>
-                        <RadioButton x:Name="TabAll" GroupName="homeTab" Style="{StaticResource Segment}" Tag="All" Content="Todos" Checked="Tab_Checked"/>
-                        <RadioButton x:Name="TabPending" GroupName="homeTab" Style="{StaticResource Segment}" Tag="Pending" Checked="Tab_Checked">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="Pendente" VerticalAlignment="Center"/>
-                                <Border x:Name="PendingBadge" Style="{StaticResource CountBadge}" Margin="7,0,0,0" Visibility="Collapsed">
-                                    <TextBlock x:Name="PendingCount" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                </Border>
-                            </StackPanel>
-                        </RadioButton>
-                        <RadioButton x:Name="TabStreams" GroupName="homeTab" Style="{StaticResource Segment}" Tag="Streams" Content="Transmissões" Checked="Tab_Checked"/>
-                        <RadioButton x:Name="TabAdd" GroupName="homeTab" Style="{StaticResource Segment}" Tag="Add" Content="Adicionar amigo" Checked="Tab_Checked"/>
-                    </StackPanel>
-                </Border>
-            </StackPanel>
+            <!-- (1.7.1) Como na prévia: 👥 Amigos e as abas na mesma barra de 48 px -->
+            <DockPanel Height="48" Margin="16,0,12,0">
+                <TextBlock Style="{StaticResource Icon}" Text="&#xE716;" FontSize="15" VerticalAlignment="Center" Foreground="{DynamicResource TextMuted}"/>
+                <TextBlock Text="Amigos" FontSize="14.5" FontWeight="Bold" FontFamily="{DynamicResource FontDisplay}" VerticalAlignment="Center" Margin="8,0,22,0"/>
+                <TextBlock x:Name="SubtitleText" Visibility="Collapsed"/>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <RadioButton x:Name="TabAvailable" GroupName="homeTab" Style="{StaticResource Segment}" Tag="Available" Content="Disponível" IsChecked="True" Checked="Tab_Checked"/>
+                    <RadioButton x:Name="TabAll" GroupName="homeTab" Style="{StaticResource Segment}" Tag="All" Content="Todos" Checked="Tab_Checked"/>
+                    <RadioButton x:Name="TabPending" GroupName="homeTab" Style="{StaticResource Segment}" Tag="Pending" Checked="Tab_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="Pendente" VerticalAlignment="Center"/>
+                            <Border x:Name="PendingBadge" Style="{StaticResource CountBadge}" Margin="7,0,0,0" Visibility="Collapsed">
+                                <TextBlock x:Name="PendingCount" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="TabStreams" GroupName="homeTab" Style="{StaticResource Segment}" Tag="Streams" Content="Transmissões" Checked="Tab_Checked"/>
+                    <RadioButton x:Name="TabAdd" GroupName="homeTab" Style="{StaticResource Segment}" Tag="Add" Content="Adicionar amigo" Checked="Tab_Checked"/>
+                </StackPanel>
+            </DockPanel>
+            <Border Style="{StaticResource DividerLine}" VerticalAlignment="Bottom"/>
 
-            <Grid Grid.Row="1" Margin="26,14,18,0">
+            <Grid Grid.Row="1" Margin="16,12,16,0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
@@ -224,38 +225,88 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
-                <TextBlock Text="Ativo agora" FontSize="16" FontWeight="Bold" FontFamily="{DynamicResource FontDisplay}" Margin="18,22,18,12"/>
+                <DockPanel Height="48" Margin="14,0,14,0">
+                    <TextBlock Text="Ativo agora" FontSize="15" FontWeight="Bold" FontFamily="{DynamicResource FontDisplay}" VerticalAlignment="Center"/>
+                </DockPanel>
+                <Border Style="{StaticResource DividerLine}" VerticalAlignment="Bottom"/>
                 <ScrollViewer Grid.Row="1" Style="{StaticResource PageScroll}">
-                    <StackPanel Margin="14,0,14,18">
+                    <StackPanel Margin="12,12,12,18">
                         <ItemsControl x:Name="ActiveList" Focusable="False">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border Style="{StaticResource InsetCard}" Padding="12" Margin="0,0,0,10">
+                                    <Border Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Divider}" BorderThickness="1" CornerRadius="10"
+                                            Padding="10" Margin="0,0,0,10">
                                         <StackPanel>
                                             <DockPanel>
                                                 <Border Style="{StaticResource NetworkBadge}" DockPanel.Dock="Right" Visibility="{Binding HasNetwork, Converter={StaticResource BoolToVisibility}}">
                                                     <TextBlock Text="{Binding NetworkLabel}"/>
                                                 </Border>
-                                                <ContentControl DockPanel.Dock="Left" Content="{Binding}" ContentTemplate="{StaticResource FriendAvatar}" Focusable="False"/>
-                                                <StackPanel Margin="10,0,6,0" VerticalAlignment="Center">
+                                                <Grid Width="28" Height="28">
+                                                    <controls:AvatarView Colors="{Binding Avatar}" Initial="{Binding Initial}" Photo="{Binding Photo}" TextElement.FontSize="11"/>
+                                                    <Ellipse Width="11" Height="11" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-2,-2"
+                                                             Stroke="{DynamicResource Surface}" StrokeThickness="2.5" Fill="{DynamicResource Success}"/>
+                                                </Grid>
+                                                <StackPanel Margin="9,0,6,0" VerticalAlignment="Center">
                                                     <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock Text="{Binding StatusText}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                                                    <TextBlock Text="{Binding StatusText}" FontSize="11.5" Foreground="{DynamicResource TextSubtle}" TextTrimming="CharacterEllipsis"/>
                                                 </StackPanel>
                                             </DockPanel>
-                                            <Button Content="{Binding ActionText}" Tag="{Binding}" Style="{StaticResource PrimaryButton}" MinHeight="34" Margin="0,10,0,0" Click="WatchFriend_Click"
-                                                    Visibility="{Binding IsLive, Converter={StaticResource BoolToVisibility}}"/>
-                                            <Button Content="Mandar mensagem" Tag="{Binding}" MinHeight="34" Margin="0,10,0,0" Click="Message_Click">
-                                                <Button.Style>
-                                                    <Style TargetType="Button" BasedOn="{StaticResource GhostButton}">
-                                                        <Setter Property="Visibility" Value="Visible"/>
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsLive}" Value="True">
-                                                                <Setter Property="Visibility" Value="Collapsed"/>
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Button.Style>
+                                            <!-- Tela ou câmera: a miniatura com AO VIVO e o Assistir -->
+                                            <StackPanel Visibility="{Binding IsScreenLive, Converter={StaticResource BoolToVisibility}}">
+                                                <Grid Height="100" Margin="0,8,0,0">
+                                                    <Border CornerRadius="7">
+                                                        <Border.Background>
+                                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                                <GradientStop Color="#102B4F" Offset="0"/>
+                                                                <GradientStop Color="#173D3A" Offset="1"/>
+                                                            </LinearGradientBrush>
+                                                        </Border.Background>
+                                                    </Border>
+                                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE7F4;" FontSize="26" Foreground="#C8FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    <Border CornerRadius="4" Background="{DynamicResource Danger}" Padding="4,1" Margin="6" HorizontalAlignment="Left" VerticalAlignment="Top">
+                                                        <TextBlock Text="AO VIVO" FontSize="9" FontWeight="Bold" Foreground="#FFFFFF"/>
+                                                    </Border>
+                                                </Grid>
+                                                <Button Content="{Binding ActionText}" Tag="{Binding}" Style="{StaticResource PrimaryButton}" MinHeight="32" Height="32" Margin="0,8,0,0"
+                                                        Click="WatchFriend_Click"/>
+                                            </StackPanel>
+                                            <!-- Festa de música: a onda (clique para ouvir) -->
+                                            <Button Tag="{Binding}" Click="WatchFriend_Click" Cursor="Hand" ToolTip="Ouvir a festa de música" Margin="0,8,0,0"
+                                                    Visibility="{Binding IsParty, Converter={StaticResource BoolToVisibility}}">
+                                                <Button.Template>
+                                                    <ControlTemplate TargetType="Button">
+                                                        <ContentPresenter/>
+                                                    </ControlTemplate>
+                                                </Button.Template>
+                                                <ItemsControl ItemsSource="{x:Static controls:MiniWave.Bars}" Focusable="False" Height="30">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate>
+                                                            <StackPanel Orientation="Horizontal"/>
+                                                        </ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Rectangle Width="3" Height="{Binding}" RadiusX="1.5" RadiusY="1.5" Margin="0,0,2,0" VerticalAlignment="Center"
+                                                                       Fill="{DynamicResource Accent}" Opacity="0.85"/>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
                                             </Button>
+                                            <!-- Na voz: quem está no canal com a pessoa -->
+                                            <ItemsControl ItemsSource="{Binding VoiceMates}" Focusable="False" Margin="0,8,0,0"
+                                                          Visibility="{Binding ShowVoiceMates, Converter={StaticResource BoolToVisibility}}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <StackPanel Orientation="Horizontal"/>
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <controls:AvatarView Width="22" Height="22" Margin="0,0,4,0" Colors="{Binding Avatar}" Initial="{Binding Initial}"
+                                                                             Photo="{Binding Photo}" TextElement.FontSize="9" ToolTip="{Binding Name}"/>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
                                         </StackPanel>
                                     </Border>
                                 </DataTemplate>

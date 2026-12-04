@@ -78,7 +78,7 @@ O ScreenFlow não exige um servidor externo para o uso ponto a ponto. O servidor
 
 ## Downloads
 
-<sub>Versão estável atual: **v1.7.0**. Os links abaixo usam a release mais recente do GitHub.</sub>
+<sub>Versão estável atual: **v1.7.1**. Os links abaixo usam a release mais recente do GitHub.</sub>
 
 | Pacote | Plataforma | Download |
 |---|---|---|

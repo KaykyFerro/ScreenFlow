@@ -238,8 +238,26 @@ public sealed class FriendRow(Guid id) : RoomRowBase
     public bool IsLive => _live;
     public bool InVoice => _voice;
 
-    /// <summary>Está fazendo algo que dá para acompanhar: transmitindo ou na voz.</summary>
-    public bool IsActive => IsFriend && _online && (IsLive || InVoice);
+    /// <summary>Está fazendo algo que dá para acompanhar: transmitindo, na voz ou (1.7.1) jogando/usando um app que mostra.</summary>
+    public bool IsActive => IsFriend && _online && (IsLive || InVoice || _person?.Activity is { Length: > 0 });
+
+    /// <summary>(1.7.1) Na festa de música (o cartão do "Ativo agora" mostra a onda em vez da tela).</summary>
+    public bool IsParty => _live && _person?.LiveMode == Core.Media.StreamMode.AudioOnly;
+
+    /// <summary>(1.7.1) Transmitindo tela ou câmera (o cartão mostra a miniatura com AO VIVO e o Assistir).</summary>
+    public bool IsScreenLive => _live && !IsParty;
+
+    /// <summary>(1.7.1) Na voz sem transmitir (o cartão mostra quem está no canal com a pessoa).</summary>
+    public bool ShowVoiceMates => _voice && !_live && _voiceMates.Count > 0;
+
+    private IReadOnlyList<VoiceMemberRow> _voiceMates = [];
+
+    /// <summary>(1.7.1) Quem está no mesmo canal de voz (as bolinhas no cartão do "Ativo agora").</summary>
+    public IReadOnlyList<VoiceMemberRow> VoiceMates
+    {
+        get => _voiceMates;
+        set => Set(ref _voiceMates, value, nameof(VoiceMates), nameof(ShowVoiceMates));
+    }
 
     public string ActionText => _person?.ActionText ?? "Assistir";
 
@@ -281,7 +299,8 @@ public sealed class FriendRow(Guid id) : RoomRowBase
         NetworkLabel = label;
         IsOnline = online;
         Activity = activity;
-        Notify(nameof(Person), nameof(IsLive), nameof(InVoice), nameof(IsActive), nameof(ActionText), nameof(NetworkLabel), nameof(HasNetwork));
+        Notify(nameof(Person), nameof(IsLive), nameof(InVoice), nameof(IsActive), nameof(ActionText), nameof(NetworkLabel), nameof(HasNetwork),
+            nameof(IsParty), nameof(IsScreenLive), nameof(ShowVoiceMates));
         return true;
     }
 

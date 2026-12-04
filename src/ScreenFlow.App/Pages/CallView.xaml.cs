@@ -132,10 +132,23 @@ public partial class CallView : UserControl
         if (inVoice) _connectedSince ??= DateTime.UtcNow;
         else _connectedSince = null;
 
+        // (1.7.1) Quem você está assistindo aparece só uma vez: o quadro da pessoa é a própria transmissão (como na prévia).
+        var watched = new HashSet<Guid>();
+        foreach (var view in _pane.Views)
+        {
+            if (view.PersonId is not { } id) continue;
+            watched.Add(id);
+            var person = Room.FindPerson(id);
+            var name = person?.Name ?? view.Session.HostName;
+            var what = person?.LiveMode switch { StreamMode.Camera => "câmera", StreamMode.AudioOnly => "festa de música", StreamMode.Screen => "tela", _ => null };
+            view.SetTileInfo(what is null ? name : $"{name} · {what}", person?.Viewers ?? 0);
+        }
+
         // Um quadrinho para cada pessoa que está no canal de voz.
         var present = new HashSet<Guid>();
         foreach (var member in Room.VoiceMembers.ToList())
         {
+            if (watched.Contains(member.Id)) continue;
             present.Add(member.Id);
             if (_tiles.TryGetValue(member.Id, out var existing))
             {
@@ -177,7 +190,7 @@ public partial class CallView : UserControl
         ChannelText.Text = IsStage ? "Palco" : inVoice ? Room.VoiceChannel ?? "Chamada" : "Chamada";
         UpdateInfo();
         UpdateDock();
-        UnfocusButton.Visibility = _pane.Focused is not null && _pane.TileCount > 1 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateFocusButton();
         if (ChatDrawer.Visibility == Visibility.Visible) UpdateChatHeader();
     }
 
@@ -233,6 +246,7 @@ public partial class CallView : UserControl
         CameraButton.ToolTip = live && mode == StreamMode.Screen ? (transmit.LiveCamera ? "Tirar a câmera de junto da tela" : "Mandar a câmera junto da tela")
             : live && mode == StreamMode.Camera ? "Desligar a câmera" : "Ligar a câmera";
         SetState(PartyButton, live && mode == StreamMode.AudioOnly ? DockState.On : DockState.Normal);
+        SetState(EffectsButton, transmit.CameraEffectChoice is "blur" or "image" ? DockState.On : DockState.Normal);
         PartyButton.ToolTip = live && mode == StreamMode.AudioOnly ? "Parar a festa de música" : "Começar uma festa de música";
 
         var control = _pane.Views.FirstOrDefault(v => v.CanRemoteControl);
@@ -274,11 +288,46 @@ public partial class CallView : UserControl
 
     private void OnFocusChanged()
     {
-        UnfocusButton.Visibility = _pane.Focused is not null && _pane.TileCount > 1 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateFocusButton();
         foreach (var tile in _tiles.Values) tile.SetFocused(ReferenceEquals(_pane.Focused, tile));
     }
 
-    private void Unfocus_Click(object sender, RoutedEventArgs e) => _pane.Focused = null;
+    /// <summary>(1.7.1) O botão ▣ do cabeçalho: põe a transmissão em foco, ou volta para a grade.</summary>
+    private void UpdateFocusButton()
+    {
+        var focused = _pane.Focused is not null && _pane.TileCount > 1;
+        UnfocusButton.IsEnabled = _pane.TileCount > 1;
+        UnfocusButton.SetResourceReference(Control.ForegroundProperty, focused ? "AccentText" : "TextMuted");
+        UnfocusButton.ToolTip = focused ? "Voltar para a grade (todos do mesmo tamanho)" : "Focar uma transmissão (ela fica grande e os outros ao lado)";
+    }
+
+    private void Unfocus_Click(object sender, RoutedEventArgs e)
+    {
+        if (_pane.Focused is not null) _pane.Focused = null;
+        else if (_pane.TileCount > 1) _pane.Focused = (UIElement?)_pane.Views.FirstOrDefault() ?? _tiles.Values.FirstOrDefault(t => t.Speaking) ?? _tiles.Values.FirstOrDefault();
+    }
+
+    /// <summary>(1.7.1) O botão ✨: o fundo da câmera (sem efeito, desfocado ou uma imagem), na hora.</summary>
+    private void Effects_Click(object sender, RoutedEventArgs e)
+    {
+        var transmit = _shell.TransmitPage;
+        var current = transmit.CameraEffectChoice;
+        var menu = new ContextMenu { PlacementTarget = EffectsButton, Placement = PlacementMode.Top };
+        foreach (var (value, label) in new[] { ("none", "Sem efeito"), ("blur", "Desfocar o fundo"), ("image", "Trocar o fundo por uma imagem…") })
+        {
+            var item = new MenuItem { Header = label, IsCheckable = true, IsChecked = current == value };
+            item.Click += (_, _) =>
+            {
+                transmit.ChooseCameraEffect(value);
+                QueueRefresh();
+            };
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new Separator());
+        var hint = new MenuItem { Header = "O recorte é feito neste PC e vale para a câmera sozinha e junto da tela", IsEnabled = false };
+        menu.Items.Add(hint);
+        menu.IsOpen = true;
+    }
 
     /// <summary>No Palco quem fala vai para a área grande, para todo mundo ver quem está falando.</summary>
     private void FocusStageSpeaker()
@@ -290,6 +339,14 @@ public partial class CallView : UserControl
     }
 
     // ───────────────────────── Botões da barra ─────────────────────────
+
+    // (1.7.1) Os mesmos botões ficam na "Voz conectada" embaixo dos canais, como na prévia.
+    internal void DockScreen() => Screen_Click(this, new RoutedEventArgs());
+    internal void DockCamera() => Camera_Click(this, new RoutedEventArgs());
+    internal void DockParty() => Party_Click(this, new RoutedEventArgs());
+    internal void DockRemote() => Remote_Click(this, new RoutedEventArgs());
+    /// <summary>Tem alguma transmissão aberta na chamada que libera o controle remoto.</summary>
+    internal bool CanRemoteControl => _pane.Views.Any(v => v.CanRemoteControl);
 
     private void Mic_Click(object sender, RoutedEventArgs e)
     {
