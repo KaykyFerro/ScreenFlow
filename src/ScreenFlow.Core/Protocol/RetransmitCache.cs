@@ -19,7 +19,12 @@ public sealed class RetransmitCache
     /// <summary>Guarda os pacotes de dados de um frame (a paridade não é guardada: o NACK pede dados).</summary>
     public void Store(uint frameId, IEnumerable<MediaChunk> chunks)
     {
-        var data = chunks.Where(c => c.Header.Type == _dataType).OrderBy(c => c.Header.Index).ToArray();
+        // Os pacotes já saem em ordem de índice; só filtra os de dados (sem LINQ: roda a cada frame, até 165 por segundo).
+        var list = new List<MediaChunk>();
+        foreach (var chunk in chunks) if (chunk.Header.Type == _dataType) list.Add(chunk);
+        var data = list.ToArray();
+        for (var i = 1; i < data.Length; i++)
+            if (data[i].Header.Index < data[i - 1].Header.Index) { Array.Sort(data, (a, b) => a.Header.Index.CompareTo(b.Header.Index)); break; }
         lock (_gate)
         {
             if (_frames.TryAdd(frameId, data)) _order.Enqueue(frameId);

@@ -35,6 +35,38 @@ public class TransportTests(ITestOutputHelper output)
         }
     }
 
+    [Theory]
+    [InlineData(1, 10)]
+    [InlineData(12, 10)]
+    [InlineData(95, 10)]
+    [InlineData(23, 6)]
+    [InlineData(300, 10)]
+    public void GroupRange_MatchesGroupMembers(int count, int groupSize)
+    {
+        foreach (var spread in new[] { false, true })
+            for (var g = 0; g < Packetizer.FecGroups(count, groupSize); g++)
+            {
+                Packetizer.GroupRange(g, count, groupSize, spread, out var start, out var step, out var end);
+                var range = new List<int>();
+                for (var i = start; i < end; i += step) range.Add(i);
+                Assert.Equal(Packetizer.GroupMembers(g, count, groupSize, spread), range);
+            }
+    }
+
+    [Fact]
+    public void RetransmitCache_KeepsDataChunksInIndexOrder()
+    {
+        var frame = RandomFrame(25 * Packetizer.DefaultPayloadSize);
+        var chunks = Packetizer.Packetize(MediaPacketType.Video, 7, frame, 0, false, fecGroupSize: 10, spreadFec: true);
+        var cache = new RetransmitCache();
+        cache.Store(7, chunks);
+        var all = cache.Lookup(7, []);
+        Assert.Equal(25, all.Count);
+        Assert.Equal(Enumerable.Range(0, 25).Select(i => (ushort)i), all.Select(c => c.Header.Index));
+        Assert.All(all, c => Assert.Equal(MediaPacketType.Video, c.Header.Type));
+        Assert.Equal(2, cache.Lookup(7, [(ushort)3, (ushort)9]).Count);
+    }
+
     [Fact]
     public void SpreadFec_RecoversBurstThatClassicCannot()
     {
