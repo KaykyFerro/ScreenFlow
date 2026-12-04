@@ -4,6 +4,12 @@ namespace ScreenFlow.Core.Control;
 public interface IInputInjector
 {
     void Inject(RemoteInputEvent e);
+
+    /// <summary>
+    /// (1.7.5) Onde está o ponteiro real do PC, na mesma escala do movimento com <see cref="RemoteInputEvent.VirtualDesk"/>
+    /// (0 a 65535 sobre a área de trabalho inteira). Null quando não dá para saber (nos testes): aí o ponteiro não volta.
+    /// </summary>
+    (ushort X, ushort Y)? CursorPosition() => null;
 }
 
 /// <summary>Um controle virtual de Xbox 360 no PC do host: os jogos o veem como um controle de verdade.</summary>

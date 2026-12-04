@@ -11,7 +11,9 @@ public sealed class RemoteInputTests
     private sealed class FakeInjector : IInputInjector
     {
         public List<RemoteInputEvent> Events { get; } = [];
+        public (ushort X, ushort Y)? Cursor { get; set; }
         public void Inject(RemoteInputEvent e) => Events.Add(e);
+        public (ushort X, ushort Y)? CursorPosition() => Cursor;
     }
 
     private sealed class FakePad : IVirtualPad
@@ -234,7 +236,7 @@ public sealed class RemoteInputTests
         var bob = Guid.NewGuid();
         host.Grant(Alice, "Alice", RemoteControlScope.All);
         host.Grant(bob, "Bob", RemoteControlScope.Mouse);
-        host.Apply(bob, [RemoteInputEvent.MouseButtonEvent(0, true)], 0);
+        host.Apply(bob, [RemoteInputEvent.Move(5, 5), RemoteInputEvent.MouseButtonEvent(0, true)], 0);
         var changed = 0;
         host.Changed += () => changed++;
         host.RevokeAll();
@@ -249,7 +251,9 @@ public sealed class RemoteInputTests
     {
         using var host = new RemoteControlHost(new FakeInjector(), new FakePads(driver: false));
         Assert.Equal(GrantOutcome.GrantedWithoutGamepad, host.Grant(Alice, "Alice", RemoteControlScope.All));
-        Assert.Equal(RemoteControlScope.Mouse | RemoteControlScope.Keyboard, host.ScopeOf(Alice));
+        // O controle de jogo vale sempre; sem driver, o que ele manda é descartado (mouse e teclado seguem).
+        Assert.Equal(RemoteControlScope.All, host.ScopeOf(Alice));
+        Assert.Equal(1, host.Apply(Alice, [RemoteInputEvent.PadEvent(new GamepadState(1, 0, 0, 0, 0, 0, 0))], 0));
         Assert.Equal(GrantOutcome.GrantedWithoutGamepad, host.Grant(Guid.NewGuid(), "Bob", RemoteControlScope.Gamepad));
     }
 
@@ -270,7 +274,7 @@ public sealed class RemoteInputTests
         host.Apply(Alice, [RemoteInputEvent.KeyEvent(0x41, 0, true, false)], 0);
         host.Grant(Alice, "Alice", RemoteControlScope.Mouse);
         Assert.Contains(injector.Events, e => e is { Kind: RemoteInputKind.Key, Down: false });
-        Assert.Equal(RemoteControlScope.Mouse, host.ScopeOf(Alice));
+        Assert.Equal(RemoteControlScope.Mouse | RemoteControlScope.Gamepad, host.ScopeOf(Alice));
         host.Grant(Alice, "Alice", RemoteControlScope.None);
         Assert.Empty(host.Grants);
     }
@@ -278,9 +282,17 @@ public sealed class RemoteInputTests
     [Fact]
     public void PadLimitIsRespected()
     {
-        using var host = new RemoteControlHost(new FakeInjector(), new FakePads(max: 1));
+        var pads = new FakePads(max: 1);
+        using var host = new RemoteControlHost(new FakeInjector(), pads);
+        var bob = Guid.NewGuid();
         Assert.Equal(GrantOutcome.Granted, host.Grant(Alice, "Alice", RemoteControlScope.Gamepad));
-        Assert.Equal(GrantOutcome.GrantedWithoutGamepad, host.Grant(Guid.NewGuid(), "Bob", RemoteControlScope.Gamepad));
+        Assert.Equal(GrantOutcome.Granted, host.Grant(bob, "Bob", RemoteControlScope.Gamepad));
+        // O controle virtual só nasce quando a pessoa mexe no dela; o limite aparece aí (Bob fica sem).
+        var press = RemoteInputEvent.PadEvent(new GamepadState(1, 0, 0, 0, 0, 0, 0));
+        host.Apply(Alice, [press], 0);
+        host.Apply(bob, [press], 0);
+        Assert.Single(pads.Created);
+        Assert.Single(pads.Created[0].States);
     }
 
     // ───────── protocolo ─────────
@@ -349,9 +361,13 @@ public sealed class RemoteInputTests
         using var host = new RemoteControlHost(injector, new FakePads(), area: () => area);
         host.Grant(Alice, "Alice", RemoteControlScope.Mouse | RemoteControlScope.Keyboard);
         host.Apply(Alice, [RemoteInputEvent.Move(0, 0)], 0);
-        var move = Assert.Single(injector.Events);
-        Assert.True(move.VirtualDesk);
-        Assert.Equal((2560, 0), area.ToPixels(move.X, move.Y));
+        // (1.7.5) O ponteiro real não anda: só a seta de Alice, presa dentro da área transmitida.
+        Assert.Empty(injector.Events);
+        var pointer = Assert.Single(host.Pointers);
+        Assert.Equal((2560, 0), area.ToPixels(pointer.X, pointer.Y));
+        host.Apply(Alice, [RemoteInputEvent.Move(65535, 65535)], 0);
+        pointer = Assert.Single(host.Pointers);
+        Assert.Equal((2560 + 1919, 1079), area.ToPixels(pointer.X, pointer.Y));
 
         // Janela minimizada: o mouse não anda nem clica; soltar e o teclado continuam.
         host.Apply(Alice, [RemoteInputEvent.MouseButtonEvent(0, true)], 1);

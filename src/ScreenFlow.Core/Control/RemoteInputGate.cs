@@ -49,6 +49,12 @@ public sealed class RemoteInputGate(RemoteControlScope scope, int eventsPerSecon
     /// <summary>Teclas que nunca são injetadas: Windows (menu Iniciar e atalhos), suspender e o marcador de texto sintético.</summary>
     public static bool IsBlockedKey(ushort vk) => vk is 0 or 0x5B or 0x5C or 0x5F or 0xE7 or 0xFF || vk > 0xFF;
 
+    /// <summary>Algum botão do mouse desta pessoa está pressionado agora.</summary>
+    public bool AnyButtonHeld
+    {
+        get { lock (_gate) return _buttons.Any(b => b); }
+    }
+
     public void SetScope(RemoteControlScope scope) => _scope = (int)scope;
 
     /// <summary>Filtra um pacote: devolve só o que pode ser executado agora.</summary>

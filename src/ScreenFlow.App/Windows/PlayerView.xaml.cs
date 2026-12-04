@@ -139,6 +139,7 @@ public partial class PlayerView : UserControl
             UpdateOverlayVisibility();
             // (1.6.3) Escondido (outra tela do ScreenFlow, painel fechado), o player não pode continuar pegando o teclado.
             if (!IsVisible) StopControl();
+            else RefreshControl();
         };
         _controlGeometry.Tick += (_, _) => UpdateControlGeometry();
         SizeChanged += (_, _) =>
@@ -877,6 +878,7 @@ public partial class PlayerView : UserControl
     // ───────────────────────── Controle remoto do PC (1.6.0) ─────────────────────────
 
     private RemoteInputCapture? _capture;
+    private RemoteInputCapture? _padCapture;
     private bool _controlAsked;
     private string? _controlNote;
     private bool _controlCut;
@@ -920,8 +922,28 @@ public partial class PlayerView : UserControl
 
     private void UpdateControlGeometry()
     {
-        if (_capture is not { Running: true } capture) { _controlGeometry.Stop(); return; }
-        capture.Update(ControlGeometry());
+        var geometry = _capture is { Running: true } || _padCapture is { Running: true } ? ControlGeometry() : null;
+        if (_capture is not { Running: true } && _padCapture is not { Running: true }) { _controlGeometry.Stop(); return; }
+        if (_capture is { Running: true } capture) capture.Update(geometry);
+        if (_padCapture is { Running: true } pad) pad.Update(geometry);
+    }
+
+    private static RemoteControlScope PcScope(RemoteControlScope scope) => scope & (RemoteControlScope.Mouse | RemoteControlScope.Keyboard);
+
+    /// <summary>
+    /// (1.7.5) O controle de jogo de quem assiste vale sempre (o host não precisa liberar): com o player na frente, o controle
+    /// ligado neste PC vai para o jogo do host. Só ele; mouse e teclado continuam do PC de quem assiste até o host liberar.
+    /// </summary>
+    private void EnsureGamepad(bool wanted)
+    {
+        if (!wanted)
+        {
+            if (_padCapture is { Running: true } running) running.Stop();
+            return;
+        }
+        if (_capture is { Running: true } || _padCapture is { Running: true }) return;
+        _padCapture ??= new RemoteInputCapture(Session, Dispatcher, () => { });
+        if (_padCapture.Start(ControlGeometry(), gamepadOnly: true)) _controlGeometry.Start();
     }
 
     /// <summary>
@@ -932,8 +954,12 @@ public partial class PlayerView : UserControl
     {
         if (_demo || _shuttingDown) return;
         var available = Session.ControlAvailable && _mode == StreamMode.Screen && Session.State == ConnectionState.Connected;
-        var scope = available ? Session.ControlScope : RemoteControlScope.None;
-        if (scope == RemoteControlScope.None) StopControl();
+        var all = available ? Session.ControlScope : RemoteControlScope.None;
+        // Só mouse e teclado dependem do "sim" do host; o controle de jogo vale sempre.
+        var scope = PcScope(all);
+        if (scope == RemoteControlScope.None && _capture is { Running: true }) _capture.Stop();
+        // Com mouse e teclado em uso, a captura completa já leva o controle de jogo; senão, o controle de jogo anda sozinho.
+        EnsureGamepad(all.HasFlag(RemoteControlScope.Gamepad) && IsVisible && _capture is not { Running: true });
         var running = _capture is { Running: true };
         ControlButton.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
         var text = running ? $"Controlando ({Describe(scope)}) · Ctrl+Alt+Home para sair"
@@ -941,9 +967,8 @@ public partial class PlayerView : UserControl
             : _controlNote == ControlGrantMessage.NoteNotAllowed ? "Seu cargo neste servidor não deixa pedir controle remoto"
             : _controlAsked ? "Pedido enviado: quem transmite decide"
             : _controlCut ? "Quem transmite cortou o controle"
+            : _padCapture is { Running: true } ? "Controle de jogo ligado (mouse e teclado: peça ao host)"
             : string.Empty;
-        if (scope != RemoteControlScope.None && _controlNote == ControlGrantMessage.NoteNoGamepadDriver && !running)
-            text += " (o controle de jogo não: falta o driver no PC de quem transmite)";
         ControlLabel.Text = text;
         ControlLabel.Visibility = available && text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ControlButton.ToolTip = running ? "Parar de controlar (Ctrl+Alt+Home)"
@@ -963,11 +988,12 @@ public partial class PlayerView : UserControl
     {
         var scope = Session.ControlScope;
         // Quem transmite cortou (botão, tecla de pânico): fica escrito, para não parecer que travou.
+        scope = PcScope(scope);
         _controlCut = scope == RemoteControlScope.None && _lastControlScope != RemoteControlScope.None;
         _lastControlScope = scope;
-        if (Session.ControlScope != RemoteControlScope.None) _controlAsked = false;
+        if (scope != RemoteControlScope.None) _controlAsked = false;
         // Só a resposta mais nova vale (um "não pode" antigo some quando o host libera).
-        _controlNote = note ?? (Session.ControlScope == RemoteControlScope.None ? null : _controlNote);
+        _controlNote = note ?? (scope == RemoteControlScope.None ? null : _controlNote);
         if (note == ControlGrantMessage.NoteNotAllowed) _controlAsked = false;
         RefreshControl();
     }
@@ -984,7 +1010,7 @@ public partial class PlayerView : UserControl
     private async void Control_Click(object sender, RoutedEventArgs e)
     {
         if (_capture is { Running: true }) { StopControl(); return; }
-        if (Session.ControlScope == RemoteControlScope.None)
+        if (PcScope(Session.ControlScope) == RemoteControlScope.None)
         {
             _controlNote = null;
             _controlCut = false;
@@ -994,6 +1020,8 @@ public partial class PlayerView : UserControl
             RefreshControl();
             return;
         }
+        // A captura completa (mouse, teclado e controle de jogo) toma o lugar da que só levava o controle de jogo.
+        if (_padCapture is { Running: true } padOnly) padOnly.Stop();
         _capture ??= CreateCapture();
         _capture.Start(ControlGeometry());
         _controlGeometry.Start();
@@ -1022,6 +1050,7 @@ public partial class PlayerView : UserControl
     {
         _controlGeometry.Stop();
         if (_capture is { Running: true } capture) capture.Stop();
+        if (_padCapture is { Running: true } pad) pad.Stop();
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]

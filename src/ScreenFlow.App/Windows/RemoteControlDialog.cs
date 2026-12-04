@@ -43,10 +43,10 @@ public static class RemoteControlDialog
             foreach (var viewer in viewers.OrderByDescending(v => service.Requests.ContainsKey(v.Id)))
             {
                 var id = viewer.Id;
-                var current = service.ScopeOf(id);
+                // (1.7.5) O controle de jogo vale sempre (não depende de liberar): aqui só se decide mouse e teclado.
+                var current = service.ScopeOf(id) & (RemoteControlScope.Mouse | RemoteControlScope.Keyboard);
                 if (!selections.TryGetValue(id, out var wanted)) wanted = current != RemoteControlScope.None ? current : RemoteControlScope.Mouse | RemoteControlScope.Keyboard;
-                var asked = service.Requests.TryGetValue(id, out var request);
-                if (asked && request.Gamepad) wanted |= RemoteControlScope.Gamepad;
+                var asked = service.Requests.ContainsKey(id);
                 selections[id] = wanted;
 
                 var card = new Border { Style = (Style)app.FindResource("InsetCard"), Margin = new Thickness(0, 0, 0, 8) };
@@ -66,10 +66,10 @@ public static class RemoteControlDialog
                 stack.Children.Add(new TextBlock
                 {
                     Style = (Style)app.FindResource("Caption"), Margin = new Thickness(0, 2, 0, 6),
-                    Text = current != RemoteControlScope.None ? $"Controlando agora: {Describe(current)}" : asked ? "Pediu para controlar seu PC." : "Sem controle.",
+                    Text = current != RemoteControlScope.None ? $"Controlando agora: {Describe(current)}" : asked ? "Pediu para controlar seu PC." : "Sem mouse nem teclado.",
                 });
                 var boxes = new StackPanel { Orientation = Orientation.Horizontal };
-                foreach (var (scope, text) in new[] { (RemoteControlScope.Mouse, "Mouse"), (RemoteControlScope.Keyboard, "Teclado"), (RemoteControlScope.Gamepad, "Controle de jogo") })
+                foreach (var (scope, text) in new[] { (RemoteControlScope.Mouse, "Mouse (seta própria)"), (RemoteControlScope.Keyboard, "Teclado") })
                 {
                     var box = new CheckBox { Content = text, IsChecked = wanted.HasFlag(scope), Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
                     box.Click += (_, _) => selections[id] = box.IsChecked == true ? selections[id] | scope : selections[id] & ~scope;
@@ -78,7 +78,7 @@ public static class RemoteControlDialog
                 stack.Children.Add(boxes);
                 var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
                 var grant = new Button { Content = current != RemoteControlScope.None ? "Atualizar" : "Liberar", Style = (Style)app.FindResource("PrimaryButton"), MinHeight = 34, Padding = new Thickness(16, 0, 16, 0) };
-                grant.Click += async (_, _) => await GrantAsync(window, service, id, selections[id], status);
+                grant.Click += (_, _) => Grant(service, id, selections[id], status);
                 var cut = new Button { Content = "Cortar", MinHeight = 34, Padding = new Thickness(16, 0, 16, 0), Margin = new Thickness(8, 0, 0, 0), IsEnabled = current != RemoteControlScope.None };
                 cut.Click += (_, _) => service.Revoke(id);
                 buttons.Children.Add(grant);
@@ -92,12 +92,27 @@ public static class RemoteControlDialog
         var panel = new StackPanel();
         panel.Children.Add(list);
         panel.Children.Add(status);
+        panel.Children.Add(new TextBlock
+        {
+            Style = (Style)app.FindResource("Caption"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0),
+            Text = "O controle de jogo de quem assiste já vem ligado: não precisa liberar (o controle virtual só aparece no seu PC quando a pessoa mexe no dela). "
+                + "Cada pessoa que controla o mouse ganha uma seta própria, de uma cor, com o nome dela; o seu ponteiro não é usado.",
+        });
+        if (!service.DriverInstalled)
+        {
+            var install = new Button { Content = "Instalar o driver do controle virtual", MinHeight = 34, Padding = new Thickness(16, 0, 16, 0), Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
+            install.Click += async (_, _) =>
+            {
+                if (await InstallDriverAsync(window, status)) install.Visibility = Visibility.Collapsed;
+            };
+            panel.Children.Add(install);
+        }
         var cutAll = new Button { Content = "Cortar tudo agora", Style = (Style)app.FindResource("DangerButton"), MinHeight = 38, Margin = new Thickness(0, 14, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(18, 0, 18, 0) };
         cutAll.Click += (_, _) => service.RevokeAll();
         panel.Children.Add(cutAll);
 
         window = Dialog.Create(Dialog.Usable(owner), "\uE7FC", "IconTilePink", "Controle remoto do seu PC",
-            "Quem você liberar pode mexer no seu PC como se estivesse na frente dele. Ninguém liga isso sozinho e você corta quando quiser. "
+            "Mouse e teclado: quem você liberar mexe no seu PC como se estivesse na frente dele. Ninguém liga isso sozinho e você corta quando quiser. "
             + "Tecla de pânico (corta todo mundo, até com jogo em tela cheia): Ctrl+Alt+F12.",
             panel, "Fechar", string.Empty, null, out var ok);
         window.Width = 560;
@@ -117,17 +132,15 @@ public static class RemoteControlDialog
         => string.Join(", ", new[] { scope.HasFlag(RemoteControlScope.Mouse) ? "mouse" : null, scope.HasFlag(RemoteControlScope.Keyboard) ? "teclado" : null,
             scope.HasFlag(RemoteControlScope.Gamepad) ? "controle de jogo" : null }.OfType<string>());
 
-    private static async Task GrantAsync(Window? owner, RemoteControlService service, Guid id, RemoteControlScope scope, TextBlock status)
+    private static void Grant(RemoteControlService service, Guid id, RemoteControlScope scope, TextBlock status)
     {
+        scope &= RemoteControlScope.Mouse | RemoteControlScope.Keyboard;
         if (scope == RemoteControlScope.None) { service.Revoke(id); return; }
-        if (scope.HasFlag(RemoteControlScope.Gamepad) && !service.DriverInstalled && !await InstallDriverAsync(owner, status))
-            scope &= ~RemoteControlScope.Gamepad;
-        if (scope == RemoteControlScope.None) return;
         var outcome = service.Grant(id, scope);
         status.Text = outcome switch
         {
             GrantOutcome.NotAllowed => "Essa pessoa não tem a permissão \"Pedir controle remoto\" nos cargos deste servidor. Mude o cargo dela para liberar.",
-            GrantOutcome.GrantedWithoutGamepad => "Mouse e teclado liberados, mas o controle virtual não está funcionando (o driver não respondeu). Reinicie o PC se acabou de instalar.",
+            GrantOutcome.GrantedWithoutGamepad => "Mouse e teclado liberados.",
             GrantOutcome.Granted => "Liberado. Você pode cortar a qualquer momento.",
             _ => "Essa pessoa não está mais assistindo, ou usa uma versão sem controle remoto.",
         };
