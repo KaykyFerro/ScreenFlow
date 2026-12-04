@@ -114,13 +114,9 @@
                                     Background="{DynamicResource Text}" Opacity="0"/>
                             <Grid Width="46" Height="46" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <!-- (1.7.1) Como na prévia: o logo do ScreenFlow é o botão Início (amigos e mensagens diretas) -->
-                                <Border x:Name="Icon" CornerRadius="23" Background="{DynamicResource AccentGradient}" BorderThickness="0">
-                                    <Viewbox Width="26" Height="26">
-                                        <Canvas Width="32" Height="32">
-                                            <Path Data="M12,9.5 L12,22.5 L23,16 Z" Fill="{DynamicResource OnAccent}"/>
-                                            <Path Data="M6,16 C8,12 9,20 11,16" Stroke="{DynamicResource OnAccent}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                        </Canvas>
-                                    </Viewbox>
+                                <!-- (1.7.2) O símbolo do ScreenFlow (na cor do tema) no lugar da seta -->
+                                <Border x:Name="Icon" CornerRadius="23" Background="{DynamicResource SurfaceRaised}" BorderThickness="0">
+                                    <controls:BrandLogo Width="29" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
                                 <Border x:Name="Badge" Style="{StaticResource CountBadge}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-4,-7,0" Height="21"
                                         CornerRadius="10.5" BorderThickness="2.5" BorderBrush="{DynamicResource SurfaceSunken}">
@@ -139,6 +135,7 @@
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Icon" Property="CornerRadius" Value="15"/>
+                                <Setter TargetName="Icon" Property="Background" Value="{DynamicResource AccentSoft}"/>
                                 <Setter TargetName="Marker" Property="Height" Value="36"/>
                                 <Setter TargetName="Marker" Property="Opacity" Value="1"/>
                             </Trigger>

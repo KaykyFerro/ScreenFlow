@@ -60,10 +60,14 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         VersionText.Text = $"Versão {AppInfo.DisplayVersion}";
+        TitleVersion.Text = $"v{AppInfo.DisplayVersion}";
         MachineText.Text = AppServices.OsName;
         foreach (RadioButton item in Nav.Children) _navLabels[item] = (string)item.Content;
         UpdateThemeButton();
         ThemeManager.Changed += UpdateThemeButton;
+        // (1.7.2) Os ícones da janela (barra de tarefas) e da bandeja seguem a cor do tema.
+        ApplyThemeIcons();
+        ThemeManager.Changed += ApplyThemeIcons;
         NoticeList.ItemsSource = Notifications.Items;
         Notifications.Changed += UpdateBell;
         UpdateBell();
@@ -244,6 +248,22 @@ public partial class MainWindow : Window
                     item.IsChecked = false;
         }
         finally { _navigating = false; }
+    }
+
+    /// <summary>
+    /// (1.7.2) Redesenha o ícone do app na cor do tema em uso: o da bandeja e o de todas as janelas abertas do ScreenFlow
+    /// (é o que a barra de tarefas mostra). O atalho fixado na barra continua com o ícone do .exe, que o Windows não deixa trocar.
+    /// </summary>
+    private void ApplyThemeIcons()
+    {
+        try
+        {
+            var icon = Controls.BrandLogo.AppIconBitmap(256);
+            foreach (Window window in Application.Current.Windows)
+                if (window.Icon is not null || window == this) window.Icon = icon;
+            _tray?.RefreshTheme();
+        }
+        catch (Exception exception) { Log.Warn($"Não foi possível redesenhar o ícone na cor do tema: {exception.Message}"); }
     }
 
     /// <summary>Abre as Configurações direto numa aba (a voz, o perfil, a rede...).</summary>

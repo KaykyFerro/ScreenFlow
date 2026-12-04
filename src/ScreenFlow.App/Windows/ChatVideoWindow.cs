@@ -44,7 +44,7 @@ public sealed class ChatVideoWindow : Window
         SetResourceReference(BackgroundProperty, "VideoBackground");
         SetResourceReference(ForegroundProperty, "VideoText");
         SetResourceReference(FontFamilyProperty, "FontUi");
-        try { Icon = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/screenflow.ico")); } catch (Exception) { }
+        try { Icon = Controls.BrandLogo.AppIconBitmap(256); } catch (Exception) { }
 
         var app = Application.Current;
         _status = new TextBlock

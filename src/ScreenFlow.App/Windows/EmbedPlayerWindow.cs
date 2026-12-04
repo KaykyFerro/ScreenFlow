@@ -32,7 +32,7 @@ public sealed class EmbedPlayerWindow : Window
         SetResourceReference(BackgroundProperty, "VideoBackground");
         SetResourceReference(ForegroundProperty, "VideoText");
         SetResourceReference(FontFamilyProperty, "FontUi");
-        try { Icon = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/screenflow.ico")); } catch (Exception) { }
+        try { Icon = Controls.BrandLogo.AppIconBitmap(256); } catch (Exception) { }
 
         _title = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(12, 0, 8, 0) };
         var external = new Button { Content = "Abrir no navegador", Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(8), Cursor = Cursors.Hand };

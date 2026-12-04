@@ -181,9 +181,11 @@
             <!-- (1.7.1) Barra de título fina (arrasta a janela), como no Discord: logo e nome, avisos, tema e os botões da janela -->
             <Border x:Name="HeaderBar" Background="{DynamicResource SurfaceSunken}">
                 <DockPanel Margin="12,0,0,0" LastChildFill="False">
-                    <controls:BrandLogo DockPanel.Dock="Left" Width="18" Height="17" VerticalAlignment="Center"/>
-                    <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Margin="9,0,0,1" FontSize="13" FontWeight="Bold" FontFamily="{DynamicResource FontDisplay}"
+                    <!-- (1.7.2) Só o nome do app, com a versão bem pequena ao lado (o símbolo foi para o botão Início) -->
+                    <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Margin="2,0,0,1" FontSize="13" FontWeight="Bold" FontFamily="{DynamicResource FontDisplay}"
                                Text="ScreenFlow"/>
+                    <TextBlock x:Name="TitleVersion" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="6,2,0,0" FontSize="9.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource TextSubtle}"/>
                     <TextBlock x:Name="VersionCrumb" Visibility="Collapsed" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="8,0,0,0" FontSize="11.5" Foreground="{DynamicResource TextSubtle}">
                         <Run x:Name="CrumbPage" Text="Sala da rede"/>
                     </TextBlock>

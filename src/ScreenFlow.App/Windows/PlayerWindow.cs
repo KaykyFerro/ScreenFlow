@@ -27,7 +27,7 @@ public sealed class PlayerWindow : Window
         MinWidth = 640;
         MinHeight = 400;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/Assets/screenflow.ico"));
+        Icon = Controls.BrandLogo.AppIconBitmap(256);
         UseLayoutRounding = true;
         System.Windows.Media.TextOptions.SetTextFormattingMode(this, System.Windows.Media.TextFormattingMode.Ideal);
         Background = System.Windows.Media.Brushes.Black;
