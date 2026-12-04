@@ -464,6 +464,29 @@ public sealed class ChatRow : RoomRowBase
 
     public bool HasVoice => Message.Voice is { IsValid: true };
 
+    // ───────────── (1.7.0) Reações, fixadas e menções ─────────────
+
+    private bool _pinned;
+
+    /// <summary>As reações com emoji que a mensagem recebeu (só nas mensagens dos canais).</summary>
+    public ObservableCollection<ReactionChip> Reactions { get; } = [];
+
+    public bool HasReactions => Reactions.Count > 0;
+
+    /// <summary>Você fixou esta mensagem (só neste PC).</summary>
+    public bool IsPinned { get => _pinned; set => Set(ref _pinned, value, nameof(IsPinned)); }
+
+    /// <summary>A mensagem chama você com @ (ou todos).</summary>
+    public bool MentionsMe { get; init; }
+
+    /// <summary>Troca as reações mostradas pelas de agora.</summary>
+    internal void SetReactions(IReadOnlyList<(int Emoji, int Count, bool Mine)> now)
+    {
+        Reactions.Clear();
+        foreach (var (emoji, count, mine) in now) Reactions.Add(new ReactionChip(emoji, count, mine));
+        Notify(nameof(HasReactions));
+    }
+
     // ───────────── (1.6.0) Resposta, links e convite ─────────────
 
     private IReadOnlyList<ChatTextPart>? _parts;

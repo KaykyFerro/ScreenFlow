@@ -29,8 +29,12 @@ public sealed record PollStartNotice(Guid PollId, Guid Target, long Started, int
 /// <summary>O voto de quem mandou o pacote (assinado com a chave dele, como os cargos).</summary>
 public sealed record PollVoteNotice(Guid PollId, Guid Target, long Started, bool Yes, byte[] Key, byte[] Signature) : ChatControlMessage;
 
+/// <summary>(1.7.0) Quem mandou o pacote reagiu (ou tirou a reação) com o emoji de número <see cref="Emoji"/> à mensagem.</summary>
+public sealed record ReactionNotice(Guid Author, ulong MessageId, byte Emoji, bool Add) : ChatControlMessage;
+
 public static partial class RoomPacket
 {
+    private const byte ControlReaction = 5;
     private const byte ControlTyping = 1;
     private const byte ControlDelete = 2;
     private const byte ControlPollStart = 3;
@@ -72,6 +76,13 @@ public static partial class RoomPacket
                 buffer[offset++] = (byte)(vote.Yes ? 1 : 0);
                 vote.Key.CopyTo(buffer, offset); offset += SpaceSigner.PublicKeyBytes;
                 vote.Signature.CopyTo(buffer, offset); offset += SpaceSigner.SignatureBytes;
+                break;
+            case ReactionNotice reaction when ChatReactionSet.IsValid(reaction.Emoji):
+                buffer[offset++] = ControlReaction;
+                reaction.Author.TryWriteBytes(buffer.AsSpan(offset, 16), bigEndian: true, out _); offset += 16;
+                BinaryPrimitives.WriteUInt64BigEndian(buffer.AsSpan(offset), reaction.MessageId); offset += 8;
+                buffer[offset++] = reaction.Emoji;
+                buffer[offset++] = (byte)(reaction.Add ? 1 : 0);
                 break;
             default:
                 throw new ArgumentException("Aviso do chat inválido.", nameof(message));
@@ -128,6 +139,14 @@ public static partial class RoomPacket
                 if (poll == Guid.Empty || target == Guid.Empty || rest[40] > 1 || !SpaceSigner.IsValidPublicKey(key)) return false;
                 message = new PollVoteNotice(poll, target, BinaryPrimitives.ReadInt64BigEndian(rest[32..]), rest[40] == 1, key,
                     rest.Slice(41 + SpaceSigner.PublicKeyBytes, SpaceSigner.SignatureBytes).ToArray());
+                return true;
+            }
+            case ControlReaction:
+            {
+                if (rest.Length != 26) return false;
+                var author = new Guid(rest[..16], bigEndian: true);
+                if (author == Guid.Empty || !ChatReactionSet.IsValid(rest[24]) || rest[25] > 1) return false;
+                message = new ReactionNotice(author, BinaryPrimitives.ReadUInt64BigEndian(rest[16..]), rest[24], rest[25] == 1);
                 return true;
             }
             default:

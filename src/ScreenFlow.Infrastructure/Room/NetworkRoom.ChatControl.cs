@@ -27,6 +27,12 @@ public sealed partial class NetworkRoom
     /// <summary>Uma mensagem foi excluída por alguém (autor e id). Chamado fora da thread da interface.</summary>
     public event Action<Guid, ulong>? MessageDeleted;
 
+    /// <summary>(1.7.0) Alguém reagiu a uma mensagem (autor e id). Chamado fora da thread da interface.</summary>
+    public event Action<Guid, ulong>? ReactionsChanged;
+
+    /// <summary>(1.7.0) As reações às mensagens (só na memória; não voltam para quem entra depois).</summary>
+    public ReactionBook Reactions { get; } = new();
+
     /// <summary>As mensagens que esta sala guarda agora (de todos os canais).</summary>
     public IReadOnlyList<RoomChatMessage> ChatMessages => _history.All();
 
@@ -77,6 +83,7 @@ public sealed partial class NetworkRoom
         var removed = RemoveMessage(author, messageId);
         if (!removed && !pending) return "Esta mensagem já não está no histórico.";
         _outbox.Cancel(author, messageId);
+        Reactions.Forget(author, messageId);
         var signature = signer.Sign(ChatControlSigning.DeleteStatement(SelfId, author, messageId));
         var packet = RoomPacket.ChatControl(SelfId, new DeleteNotice(author, messageId, signature));
         SendToMany(packet, _peers.All().ToList());
@@ -100,6 +107,22 @@ public sealed partial class NetworkRoom
     }
 
     private bool RemoveMessage(Guid author, ulong messageId) => _history.Remove(author, messageId) is not null;
+
+    // ───────────────────────── Reações ─────────────────────────
+
+    /// <summary>
+    /// Reage à mensagem com o emoji de número <paramref name="emoji"/> (de <see cref="ChatReactionSet"/>), ou tira a reação se
+    /// já era sua. Devolve por que não deu, ou null.
+    /// </summary>
+    public string? ToggleReaction(Guid author, ulong messageId, int emoji)
+    {
+        if (!ChatReactionSet.IsValid(emoji)) return "Esta reação não existe.";
+        var add = !Reactions.Has(author, messageId, emoji, SelfId);
+        if (!Reactions.Set(author, messageId, emoji, SelfId, add)) return "Esta mensagem já tem reações demais deste tipo.";
+        SendToMany(RoomPacket.ChatControl(SelfId, new ReactionNotice(author, messageId, (byte)emoji, add)), _peers.All().ToList());
+        ReactionsChanged?.Invoke(author, messageId);
+        return null;
+    }
 
     // ───────────────────────── Enquete de expulsão ─────────────────────────
 
@@ -189,6 +212,10 @@ public sealed partial class NetworkRoom
                 RemoveMessage(delete.Author, delete.MessageId);
                 _outbox.Cancel(delete.Author, delete.MessageId);
                 MessageDeleted?.Invoke(delete.Author, delete.MessageId);
+                break;
+            case ReactionNotice reaction:
+                if (Reactions.Set(reaction.Author, reaction.MessageId, reaction.Emoji, sender, reaction.Add))
+                    ReactionsChanged?.Invoke(reaction.Author, reaction.MessageId);
                 break;
             case PollStartNotice start when Governance is { } governance:
                 if (!KickPolls.VerifyStart(governance.Tag, governance.State, sender, start)) return;

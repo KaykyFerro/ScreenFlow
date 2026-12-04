@@ -126,6 +126,12 @@ public static class AppServices
     public static bool DemoMode { get; set; }
 
     private static RoomBlobStore? _blobs;
+    private static PinStore? _pins;
+
+    /// <summary>(1.7.0) As mensagens fixadas por você (só neste PC; no modo de exemplo ficam numa pasta temporária).</summary>
+    public static PinStore Pins => _pins ??= new PinStore(DemoMode
+        ? System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ScreenFlow-exemplo-fixadas.json")
+        : null);
 
     /// <summary>Fotos do perfil e imagens do chat guardadas neste PC (as do modo de exemplo ficam numa pasta temporária).</summary>
     public static RoomBlobStore Blobs => _blobs ??= new RoomBlobStore(DemoMode

@@ -25,6 +25,7 @@ public sealed partial class RoomServer
         Polls.Clear();
         room.TypingChanged += () => _dispatcher.BeginInvoke(DispatcherPriority.Background, () => TypingChanged?.Invoke());
         room.MessageDeleted += (author, id) => _dispatcher.BeginInvoke(() => OnMessageDeleted(author, id));
+        room.ReactionsChanged += (author, id) => _dispatcher.BeginInvoke(() => RefreshReactions(author, id));
         room.Polls.Changed += poll => _dispatcher.BeginInvoke(() => OnPollChanged(poll));
     }
 
@@ -51,6 +52,50 @@ public sealed partial class RoomServer
 
     /// <summary>A citação de uma mensagem para responder (null nas mensagens de conversa privada).</summary>
     public ChatReply? ReplyTo(ChatRow row) => row.DirectPeer is null ? ChatReplies.For(row.Message) : null;
+
+    // ───────────────────────── Reações, fixadas e busca (1.7.0) ─────────────────────────
+
+    /// <summary>Reage à mensagem (ou tira a sua reação). Devolve por que não deu, ou null.</summary>
+    public string? React(ChatRow row, int emoji)
+    {
+        if (row.DirectPeer is not null) return "Reações só valem nas conversas dos canais.";
+        if (_demo || _room is not { IsRunning: true } room) return "O servidor ainda não abriu.";
+        return room.ToggleReaction(row.AuthorId, row.MessageId, emoji);
+    }
+
+    private void RefreshReactions(Guid author, ulong id)
+    {
+        if (_room is not { } room) return;
+        var now = room.Reactions.For(author, id, SelfId);
+        foreach (var row in AllMessages())
+            if (row.AuthorId == author && row.MessageId == id) row.SetReactions(now);
+    }
+
+    /// <summary>Fixa ou solta a mensagem (só neste PC). Devolve se ficou fixada.</summary>
+    public bool TogglePin(ChatRow row)
+    {
+        var pinned = AppServices.Pins.Toggle(row.AuthorId, row.MessageId);
+        row.IsPinned = pinned;
+        return pinned;
+    }
+
+    /// <summary>As mensagens que você fixou e que ainda estão na tela, da mais antiga para a mais nova.</summary>
+    public IReadOnlyList<ChatRow> PinnedMessages()
+        => AllMessages().Where(m => m.IsPinned).OrderBy(m => m.Time).ToList();
+
+    /// <summary>Procura o texto (ou o nome de quem escreveu) nas mensagens de todos os canais deste servidor que estão na tela.</summary>
+    public IReadOnlyList<ChatRow> Search(string query, int limit = 60)
+    {
+        query = query.Trim();
+        if (query.Length < 2) return [];
+        return AllMessages()
+            .Where(m => m.Text.Contains(query, StringComparison.CurrentCultureIgnoreCase) || m.Author.Contains(query, StringComparison.CurrentCultureIgnoreCase))
+            .OrderByDescending(m => m.Time).Take(limit).ToList();
+    }
+
+    /// <summary>As respostas diretas a uma mensagem (o "tópico" dela), da mais antiga para a mais nova.</summary>
+    public IReadOnlyList<ChatRow> RepliesTo(ChatRow row)
+        => AllMessages().Where(m => m.Reply is { } reply && reply.AuthorId == row.AuthorId && reply.MessageId == row.MessageId).OrderBy(m => m.Time).ToList();
 
     // ───────────────────────── Excluir e cancelar o envio ─────────────────────────
 

@@ -1595,7 +1595,9 @@ public sealed partial class RoomServer
             ServerId = Space?.Id,
             ServerName = IsSpace ? DisplayName : null,
             ChannelDisplay = TextChannelName(name),
+            MentionsMe = message.AuthorId != SelfId && ChatMentions.Mentions(message.Caption, SelfName),
         };
+        row.IsPinned = AppServices.Pins.IsPinned(row.AuthorId, row.MessageId);
         var messages = channel.Messages;
         var index = messages.Count;
         while (index > 0 && messages[index - 1].Time > row.Time) index--;
