@@ -340,6 +340,14 @@ public partial class CallView : UserControl
 
     // ───────────────────────── Botões da barra ─────────────────────────
 
+    // (1.7.1) Os mesmos botões ficam na "Voz conectada" embaixo dos canais, como na prévia.
+    internal void DockScreen() => Screen_Click(this, new RoutedEventArgs());
+    internal void DockCamera() => Camera_Click(this, new RoutedEventArgs());
+    internal void DockParty() => Party_Click(this, new RoutedEventArgs());
+    internal void DockRemote() => Remote_Click(this, new RoutedEventArgs());
+    /// <summary>Tem alguma transmissão aberta na chamada que libera o controle remoto.</summary>
+    internal bool CanRemoteControl => _pane.Views.Any(v => v.CanRemoteControl);
+
     private void Mic_Click(object sender, RoutedEventArgs e)
     {
         if (Room.Deafened) Room.SetDeafened(false);

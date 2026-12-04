@@ -1,7 +1,8 @@
 <UserControl x:Class="ScreenFlow.App.Pages.ChatPage"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:controls="clr-namespace:ScreenFlow.App.Controls">
+             xmlns:controls="clr-namespace:ScreenFlow.App.Controls"
+             xmlns:services="clr-namespace:ScreenFlow.App.Services">
     <UserControl.Resources>
         <!-- Título de cada grupo de canais (CANAIS DE TEXTO, CANAIS DE VOZ) -->
         <Style x:Key="ChannelCategory" TargetType="TextBlock">
@@ -9,6 +10,30 @@
             <Setter Property="FontWeight" Value="Bold"/>
             <Setter Property="Foreground" Value="{DynamicResource TextSubtle}"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+
+        <!-- (1.7.1) Título de cada grupo da lista de membros (DONO — 1, MEMBRO — 3) -->
+        <Style x:Key="MemberGroup" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSubtle}"/>
+        </Style>
+
+        <!-- (1.7.1) Os botões do seu cartão e da voz conectada, embaixo dos canais -->
+        <Style x:Key="DockIconButton" TargetType="Button" BasedOn="{StaticResource IconButton}">
+            <Setter Property="Width" Value="30"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="MinHeight" Value="30"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="DockWideButton" TargetType="Button" BasedOn="{StaticResource IconButton}">
+            <Setter Property="Width" Value="Auto"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="MinHeight" Value="32"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Margin" Value="3,0"/>
+            <Setter Property="Background" Value="{DynamicResource Surface}"/>
         </Style>
 
         <!-- O + de criar canal -->
@@ -22,6 +47,7 @@
 
         <!-- (1.5.0) O + de adicionar servidor, no fim da lista de servidores -->
         <Style x:Key="ServerAddButton" TargetType="Button">
+            <Setter Property="Tag" Value="&#xE710;"/>
             <Setter Property="Width" Value="46"/>
             <Setter Property="Height" Value="46"/>
             <Setter Property="Cursor" Value="Hand"/>
@@ -31,7 +57,7 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="Root" CornerRadius="23" Background="{DynamicResource SurfaceRaised}" BorderBrush="{DynamicResource Border}" BorderThickness="1">
-                            <TextBlock Style="{StaticResource Icon}" Text="&#xE710;" FontSize="16" Foreground="{TemplateBinding Foreground}"/>
+                            <TextBlock x:Name="Glyph" Style="{StaticResource Icon}" Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" FontSize="16" Foreground="{TemplateBinding Foreground}"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -58,11 +84,17 @@
                             <Border x:Name="Marker" Width="4" Height="8" CornerRadius="0,4,4,0" HorizontalAlignment="Left" VerticalAlignment="Center"
                                     Background="{DynamicResource Text}" Opacity="0"/>
                             <Grid Width="46" Height="46" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <Border x:Name="Icon" CornerRadius="23" Background="{DynamicResource SurfaceRaised}" BorderBrush="{DynamicResource Border}" BorderThickness="1">
-                                    <TextBlock x:Name="Glyph" Style="{StaticResource Icon}" Text="&#xE8BD;" FontSize="18" Foreground="{DynamicResource AccentText}"/>
+                                <!-- (1.7.1) Como na prévia: o logo do ScreenFlow é o botão Início (amigos e mensagens diretas) -->
+                                <Border x:Name="Icon" CornerRadius="23" Background="{DynamicResource AccentGradient}" BorderThickness="0">
+                                    <Viewbox Width="26" Height="26">
+                                        <Canvas Width="32" Height="32">
+                                            <Path Data="M12,9.5 L12,22.5 L23,16 Z" Fill="{DynamicResource OnAccent}"/>
+                                            <Path Data="M6,16 C8,12 9,20 11,16" Stroke="{DynamicResource OnAccent}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                        </Canvas>
+                                    </Viewbox>
                                 </Border>
                                 <Border x:Name="Badge" Style="{StaticResource CountBadge}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-4,-7,0" Height="21"
-                                        CornerRadius="10.5" BorderThickness="2.5" BorderBrush="{DynamicResource Surface}">
+                                        CornerRadius="10.5" BorderThickness="2.5" BorderBrush="{DynamicResource SurfaceSunken}">
                                     <TextBlock Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
                             </Grid>
@@ -78,9 +110,6 @@
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Icon" Property="CornerRadius" Value="15"/>
-                                <Setter TargetName="Icon" Property="Background" Value="{DynamicResource AccentGradient}"/>
-                                <Setter TargetName="Icon" Property="BorderBrush" Value="Transparent"/>
-                                <Setter TargetName="Glyph" Property="Foreground" Value="{DynamicResource OnAccent}"/>
                                 <Setter TargetName="Marker" Property="Height" Value="36"/>
                                 <Setter TargetName="Marker" Property="Opacity" Value="1"/>
                             </Trigger>
@@ -325,22 +354,21 @@
 
     <!-- Como no Discord: os servidores na barra da esquerda (1.5.0), os canais do servidor aberto, a conversa do canal no
          meio e quem está nele à direita. Só a conversa rola; a caixa de escrever fica sempre embaixo. -->
-    <Grid Margin="14,12,14,14">
+    <!-- (1.7.1) Como na prévia: as quatro colunas coladas, só com uma linha entre elas (sem cartões nem espaços). -->
+    <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
         <!-- ───────────── Servidores: a sala da rede e os servidores por rede do Radmin (1.5.0) ───────────── -->
-        <Border x:Name="ServerRail" Style="{StaticResource Card}" Margin="0,0,14,0" Padding="0" Width="72">
+        <Border x:Name="ServerRail" Background="{DynamicResource SurfaceSunken}" Width="72">
             <DockPanel>
-                <Button x:Name="AddServerButton" DockPanel.Dock="Bottom" Style="{StaticResource ServerAddButton}" Margin="0,6,0,14"
-                        ToolTip="Adicionar um servidor (de uma rede do Radmin, por convite ou um novo)" Click="AddServer_Click"/>
-                <Border DockPanel.Dock="Bottom" Height="2" Width="30" CornerRadius="1" Background="{DynamicResource Divider}" Margin="0,4,0,4"/>
-                <ToggleButton x:Name="DirectButton" DockPanel.Dock="Top" Style="{StaticResource DirectRailButton}" Margin="0,10,0,0"
-                              ToolTip="Mensagens diretas: conversas só entre você e outra pessoa, cifradas" Click="DirectButton_Click"/>
+                <ToggleButton x:Name="DirectButton" DockPanel.Dock="Top" Style="{StaticResource DirectRailButton}" Margin="0,8,0,0"
+                              ToolTip="Início: amigos, mensagens diretas e transmissões" Click="DirectButton_Click" AutomationProperties.Name="Início"/>
                 <Border DockPanel.Dock="Top" Height="2" Width="30" CornerRadius="1" Background="{DynamicResource Divider}" Margin="0,4,0,0"/>
                 <ScrollViewer Style="{StaticResource PageScroll}" VerticalScrollBarVisibility="Hidden">
+                    <StackPanel>
                     <ItemsControl x:Name="ServerList" Margin="0,6,0,0" Focusable="False">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -367,16 +395,22 @@
                                             </Border>
                                             <!-- Você está na voz deste servidor -->
                                             <Border Width="19" Height="19" CornerRadius="9.5" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-5,0,0,-3"
-                                                    Background="{DynamicResource Success}" BorderThickness="2.5" BorderBrush="{DynamicResource Surface}" IsHitTestVisible="False"
+                                                    Background="{DynamicResource Success}" BorderThickness="2.5" BorderBrush="{DynamicResource SurfaceSunken}" IsHitTestVisible="False"
                                                     Visibility="{Binding InVoice, Converter={StaticResource BoolToVisibility}}">
                                                 <TextBlock Style="{StaticResource Icon}" Text="&#xE767;" FontSize="8.5" Foreground="#03231A"/>
                                             </Border>
                                             <!-- Conexão: verde com gente, âmbar procurando, cinza desligado -->
                                             <Border x:Name="Dot" Width="15" Height="15" CornerRadius="7.5" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-3,-3"
-                                                    BorderThickness="3" BorderBrush="{DynamicResource Surface}" Background="{DynamicResource Success}" IsHitTestVisible="False"/>
+                                                    BorderThickness="3" BorderBrush="{DynamicResource SurfaceSunken}" Background="{DynamicResource Success}" IsHitTestVisible="False"/>
+                                            <!-- (1.7.1) O selo da rede (RD = Radmin, TS = Tailscale), como na prévia -->
+                                            <Border x:Name="NetBadge" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-4,-4" CornerRadius="6" Padding="4,0,4,1"
+                                                    Background="{DynamicResource Background}" BorderBrush="{DynamicResource SurfaceSunken}" BorderThickness="1.5" IsHitTestVisible="False"
+                                                    Visibility="{Binding HasNetworkBadge, Converter={StaticResource BoolToVisibility}}">
+                                                <TextBlock x:Name="NetBadgeText" Text="{Binding NetworkBadge}" FontSize="8.5" FontWeight="Bold" Foreground="{DynamicResource Cyan}"/>
+                                            </Border>
                                             <!-- Mensagens novas -->
                                             <Border Style="{StaticResource CountBadge}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-4,-7,0" Height="21"
-                                                    CornerRadius="10.5" BorderThickness="2.5" BorderBrush="{DynamicResource Surface}"
+                                                    CornerRadius="10.5" BorderThickness="2.5" BorderBrush="{DynamicResource SurfaceSunken}"
                                                     Visibility="{Binding HasUnread, Converter={StaticResource BoolToVisibility}}">
                                                 <TextBlock Text="{Binding UnreadText}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                             </Border>
@@ -401,11 +435,19 @@
                                         <Setter TargetName="Marker" Property="Height" Value="36"/>
                                         <Setter TargetName="Marker" Property="Opacity" Value="1"/>
                                     </DataTrigger>
+                                    <DataTrigger Binding="{Binding HasNetworkBadge}" Value="True">
+                                        <Setter TargetName="Dot" Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsTailscale}" Value="True">
+                                        <Setter TargetName="NetBadgeText" Property="Foreground" Value="{DynamicResource Violet}"/>
+                                    </DataTrigger>
                                     <DataTrigger Binding="{Binding IsSearching}" Value="True">
                                         <Setter TargetName="Dot" Property="Background" Value="{DynamicResource Amber}"/>
+                                        <Setter TargetName="NetBadgeText" Property="Foreground" Value="{DynamicResource Amber}"/>
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding IsOffline}" Value="True">
                                         <Setter TargetName="Dot" Property="Background" Value="{DynamicResource TextSubtle}"/>
+                                        <Setter TargetName="NetBadgeText" Property="Foreground" Value="{DynamicResource TextSubtle}"/>
                                         <Setter TargetName="Icon" Property="Opacity" Value="0.45"/>
                                         <Setter TargetName="NetworkIcon" Property="Opacity" Value="0.45"/>
                                     </DataTrigger>
@@ -413,31 +455,51 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
+                    <Border Height="2" Width="30" CornerRadius="1" Background="{DynamicResource Divider}" Margin="0,2,0,8"/>
+                    <Button x:Name="AddServerButton" Style="{StaticResource ServerAddButton}" Margin="0,0,0,8"
+                            ToolTip="Criar ou entrar em servidor (de uma rede do Radmin, por convite ou um novo)" Click="AddServer_Click" AutomationProperties.Name="Criar ou entrar em servidor"/>
+                    <!-- (1.7.1) Como na prévia: descobrir os servidores públicos da rede direto na barra -->
+                    <Button x:Name="DiscoverButton" Style="{StaticResource ServerAddButton}" Tag="&#xE721;" Margin="0,0,0,12"
+                            ToolTip="Descobrir servidores da rede" Click="DiscoverServers_Click" AutomationProperties.Name="Descobrir servidores da rede"/>
+                    </StackPanel>
                 </ScrollViewer>
             </DockPanel>
         </Border>
 
         <Grid x:Name="ContentGrid" Grid.Column="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="ChannelsColumn" Width="236"/>
-                <ColumnDefinition Width="14"/>
+                <ColumnDefinition x:Name="ChannelsColumn" Width="244"/>
+                <ColumnDefinition Width="0"/>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition x:Name="PeopleGap" Width="14"/>
-                <ColumnDefinition x:Name="PeopleColumn" Width="256"/>
+                <ColumnDefinition x:Name="PeopleGap" Width="0"/>
+                <ColumnDefinition x:Name="PeopleColumn" Width="250"/>
             </Grid.ColumnDefinitions>
 
+            <!-- (1.7.1) A coluna da esquerda: os canais (ou o Início) e, embaixo, a voz conectada e o seu cartão, como na prévia -->
+            <Grid x:Name="LeftColumn" Background="{DynamicResource Sidebar}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Border Grid.RowSpan="2" BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,1,0" IsHitTestVisible="False" Panel.ZIndex="5"/>
+
             <!-- ───────────── Canais ───────────── -->
-            <Border x:Name="ChannelsCard" Style="{StaticResource Card}" Margin="0" Padding="0">
+            <Border x:Name="ChannelsCard" Background="Transparent">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
-                    <DockPanel Margin="16,14,12,13">
-                        <Button x:Name="ServerMenuButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE712;" Width="30" Height="30"
-                                MinHeight="30" FontSize="13" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="Opções do servidor" Visibility="Collapsed"
+                    <!-- (1.7.1) Como na prévia: o nome do servidor, o selo da rede e o ▾ das opções -->
+                    <DockPanel Height="48" Margin="14,0,8,0" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="ServerHeader_MouseLeftButtonUp">
+                        <Button x:Name="ServerMenuButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE70D;" Width="30" Height="30"
+                                MinHeight="30" FontSize="11" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="Opções do servidor" Visibility="Collapsed"
                                 Click="ServerMenu_Click"/>
-                        <Grid Width="34" Height="34" VerticalAlignment="Center">
+                        <Border x:Name="NetworkBadge" DockPanel.Dock="Right" CornerRadius="5" BorderThickness="1" Padding="5,0,5,1" Margin="8,0,0,0" VerticalAlignment="Center"
+                                BorderBrush="{DynamicResource Cyan}" Visibility="Collapsed">
+                            <TextBlock x:Name="NetworkBadgeText" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource Cyan}"/>
+                        </Border>
+                        <Grid Width="34" Height="34" VerticalAlignment="Center" Visibility="Collapsed">
                             <Border x:Name="NetworkTile" Style="{StaticResource IconTileCyan}" Width="34" Height="34" CornerRadius="10" TextElement.FontSize="15">
                                 <TextBlock Style="{StaticResource Icon}" Text="&#xE8F2;"/>
                             </Border>
@@ -447,9 +509,9 @@
                             <!-- A foto do servidor (a mesma da lista de servidores), por cima das iniciais -->
                             <Border x:Name="ServerPhoto" CornerRadius="10" Visibility="Collapsed" IsHitTestVisible="False"/>
                         </Grid>
-                        <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
-                            <TextBlock x:Name="ServerTitle" Text="Sala da rede" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                            <TextBlock x:Name="RoomInfo" Style="{StaticResource Caption}" Text="Só você online" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="ServerTitle" Text="Sala da rede" FontSize="14.5" FontWeight="Bold" FontFamily="{DynamicResource FontDisplay}" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="RoomInfo" Style="{StaticResource Caption}" Text="Só você online" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Visibility="Collapsed"/>
                         </StackPanel>
                     </DockPanel>
                     <Border Style="{StaticResource DividerLine}" VerticalAlignment="Bottom"/>
@@ -546,7 +608,7 @@
             </Border>
 
             <!-- ───────────── (1.5.0) Mensagens diretas: as conversas, com busca ───────────── -->
-            <Border x:Name="DirectCard" Style="{StaticResource Card}" Margin="0" Padding="0" Visibility="Collapsed">
+            <Border x:Name="DirectCard" Background="Transparent" Visibility="Collapsed">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -625,11 +687,63 @@
                 </Grid>
             </Border>
 
+                <!-- (1.7.1) Voz conectada (canal · servidor, sair, tela, câmera, festa e controle remoto) e o seu cartão, como na prévia -->
+                <Border x:Name="UserDock" Grid.Row="1" Background="{DynamicResource SurfaceSunken}" BorderBrush="{DynamicResource Divider}" BorderThickness="0,1,0,0" Padding="8">
+                    <StackPanel>
+                        <StackPanel x:Name="VoiceDock" Margin="0,0,0,8" Visibility="Collapsed">
+                            <DockPanel>
+                                <Button x:Name="DockLeaveButton" DockPanel.Dock="Right" Style="{StaticResource DockIconButton}" Content="&#xE778;" ToolTip="Sair da voz"
+                                        Click="DockLeave_Click" AutomationProperties.Name="Sair da voz"/>
+                                <Canvas x:Name="DockSignal" Width="16" Height="12" Margin="2,0,8,0" VerticalAlignment="Center">
+                                    <Rectangle Canvas.Left="0" Canvas.Top="8" Width="4" Height="4" RadiusX="1" RadiusY="1" Fill="{DynamicResource Accent}"/>
+                                    <Rectangle Canvas.Left="6" Canvas.Top="4" Width="4" Height="8" RadiusX="1" RadiusY="1" Fill="{DynamicResource Accent}"/>
+                                    <Rectangle Canvas.Left="12" Canvas.Top="0" Width="4" Height="12" RadiusX="1" RadiusY="1" Fill="{DynamicResource Accent}"/>
+                                </Canvas>
+                                <StackPanel VerticalAlignment="Center" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="DockVoice_MouseLeftButtonUp" ToolTip="Abrir a chamada">
+                                    <TextBlock x:Name="DockVoiceTitle" Text="Voz conectada" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource AccentText}"/>
+                                    <TextBlock x:Name="DockVoiceText" FontSize="11" Foreground="{DynamicResource TextSubtle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                                </StackPanel>
+                            </DockPanel>
+                            <UniformGrid Columns="4" Margin="-3,8,-3,0">
+                                <Button x:Name="DockScreenButton" Style="{StaticResource DockWideButton}" Content="&#xE7F4;" ToolTip="Transmitir a tela" Click="DockScreen_Click"
+                                        AutomationProperties.Name="Transmitir a tela"/>
+                                <Button x:Name="DockCameraButton" Style="{StaticResource DockWideButton}" Content="&#xE714;" ToolTip="Câmera" Click="DockCamera_Click"
+                                        AutomationProperties.Name="Câmera"/>
+                                <Button x:Name="DockPartyButton" Style="{StaticResource DockWideButton}" Content="&#xE8D6;" ToolTip="Festa de música" Click="DockParty_Click"
+                                        AutomationProperties.Name="Festa de música"/>
+                                <Button x:Name="DockRemoteButton" Style="{StaticResource DockWideButton}" Content="&#xE7FC;" ToolTip="Controle remoto" Click="DockRemote_Click"
+                                        AutomationProperties.Name="Controle remoto"/>
+                            </UniformGrid>
+                        </StackPanel>
+                        <DockPanel x:Name="UserCard">
+                            <Button x:Name="DockSettingsButton" DockPanel.Dock="Right" Style="{StaticResource DockIconButton}" Content="&#xE713;" ToolTip="Configurações"
+                                    Click="DockSettings_Click" AutomationProperties.Name="Configurações"/>
+                            <Button x:Name="DockMixerButton" DockPanel.Dock="Right" Style="{StaticResource DockIconButton}" Content="&#xE9E9;" ToolTip="Mixer: voz, transmissões e sons do app"
+                                    Click="DockMixer_Click" AutomationProperties.Name="Mixer"/>
+                            <Button x:Name="DockDeafenButton" DockPanel.Dock="Right" Style="{StaticResource DockIconButton}" Content="&#xE7F6;" ToolTip="Desligar o som de todo mundo"
+                                    Click="DockDeafen_Click" AutomationProperties.Name="Fone"/>
+                            <Button x:Name="DockMicButton" DockPanel.Dock="Right" Style="{StaticResource DockIconButton}" Content="&#xE720;" ToolTip="Desligar o microfone"
+                                    Click="DockMic_Click" AutomationProperties.Name="Microfone"/>
+                            <Border x:Name="DockProfile" Background="Transparent" Cursor="Hand" CornerRadius="6" Padding="2,2,4,2" ToolTip="Escolher o status, trocar o nome e a foto"
+                                    MouseLeftButtonUp="DockProfile_MouseLeftButtonUp">
+                                <DockPanel>
+                                    <controls:AvatarView x:Name="DockAvatar" Width="32" Height="32" TextElement.FontSize="12.5"/>
+                                    <StackPanel Margin="8,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="DockName" FontSize="12.5" FontWeight="Bold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                                        <TextBlock x:Name="DockStatus" FontSize="11" Foreground="{DynamicResource TextSubtle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
             <!-- (1.7.0) As outras telas (Visão geral, Transmissão, Assistir...) abrem aqui, no lugar da conversa -->
             <ContentControl x:Name="PageHost" Grid.Column="2" Grid.ColumnSpan="3" Focusable="False" Visibility="Collapsed"/>
 
             <!-- ───────────── Conversa do canal (dá para soltar uma imagem aqui para mandar) ───────────── -->
-            <Border x:Name="ConversationCard" Grid.Column="2" Style="{StaticResource Card}" Margin="0" Padding="0" AllowDrop="True"
+            <Border x:Name="ConversationCard" Grid.Column="2" Background="{DynamicResource Background}" AllowDrop="True"
                     PreviewDragOver="Conversation_PreviewDragOver" PreviewDrop="Conversation_PreviewDrop">
                 <Grid>
                     <Grid.RowDefinitions>
@@ -1391,112 +1505,84 @@
                 </Border>
             </Popup>
 
-            <!-- ───────────── Quem está na rede ───────────── -->
-            <Border x:Name="PeopleCard" Grid.Column="4" Style="{StaticResource Card}" Margin="0" Padding="0">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
-                    <DockPanel Margin="18,17,14,15">
-                        <Border x:Name="OnlinePill" DockPanel.Dock="Right" Style="{StaticResource Pill}">
-                            <StackPanel Orientation="Horizontal">
-                                <Ellipse Width="7" Height="7" Fill="{DynamicResource Success}" Margin="0,0,7,0" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="OnlineText" Text="1 online"/>
-                            </StackPanel>
-                        </Border>
-                        <TextBlock x:Name="PeopleTitle" Text="Na rede" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                    </DockPanel>
-                    <Border Style="{StaticResource DividerLine}" VerticalAlignment="Bottom"/>
-
-                    <ScrollViewer Grid.Row="1" Style="{StaticResource PageScroll}">
-                        <StackPanel Margin="8,10,8,6">
-                            <!-- Você -->
-                            <DockPanel Margin="8,6,8,10">
-                                <controls:AvatarView x:Name="SelfAvatar" Width="36" Height="36" TextElement.FontSize="14" Cursor="Hand"
-                                                     ToolTip="Trocar seu nome e sua foto" MouseLeftButtonUp="SelfAvatar_MouseLeftButtonUp"/>
-                                <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
-                                    <TextBlock x:Name="SelfName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock x:Name="SelfStatus" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+            <!-- ───────────── (1.7.1) Membros: Atividade em cima e as pessoas agrupadas pelo cargo ───────────── -->
+            <Border x:Name="PeopleCard" Grid.Column="4" Background="{DynamicResource Sidebar}" BorderBrush="{DynamicResource Divider}" BorderThickness="1,0,0,0">
+                <ScrollViewer Style="{StaticResource PageScroll}">
+                    <StackPanel Margin="8,4,8,10">
+                        <StackPanel x:Name="ActivityPanel" Visibility="Collapsed">
+                            <TextBlock Text="ATIVIDADE" Style="{StaticResource MemberGroup}" Margin="8,16,8,6"/>
+                            <Border x:Name="ActivityCard" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Divider}" BorderThickness="1" CornerRadius="10"
+                                    Padding="10" Cursor="Hand" MouseLeftButtonUp="ActivityCard_MouseLeftButtonUp" ToolTip="Assistir ou ouvir">
+                                <StackPanel>
+                                    <DockPanel>
+                                        <controls:AvatarView x:Name="ActivityAvatar" Width="24" Height="24" TextElement.FontSize="9.5"/>
+                                        <Button x:Name="ActivityWatch" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" MinHeight="26" Height="26" Padding="10,0"
+                                                FontSize="12" Content="Assistir" Click="ActivityWatch_Click" Margin="6,0,0,0"/>
+                                        <StackPanel Margin="9,0,0,0" VerticalAlignment="Center">
+                                            <TextBlock x:Name="ActivityName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock x:Name="ActivityText" FontSize="11.5" Foreground="{DynamicResource TextSubtle}" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                    <StackPanel x:Name="ActivityWave" Orientation="Horizontal" Height="30" Margin="0,8,0,0" Visibility="Collapsed"/>
                                 </StackPanel>
-                            </DockPanel>
-
-                            <ItemsControl x:Name="PeopleList" Focusable="False">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border x:Name="Row" CornerRadius="12" Padding="8,7" Margin="0,0,0,2" Background="Transparent"
-                                                MouseRightButtonUp="Person_MouseRightButtonUp">
-                                            <DockPanel>
-                                                <Grid Width="36" Height="36">
-                                                    <controls:AvatarView Colors="{Binding Avatar}" Initial="{Binding Initial}" Photo="{Binding Photo}" TextElement.FontSize="14"/>
-                                                    <!-- Bolinha de ao vivo / online -->
-                                                    <Border x:Name="StateDot" Width="13" Height="13" CornerRadius="6.5" HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                                                            Margin="0,0,-2,-2" BorderThickness="2.5" BorderBrush="{DynamicResource Surface}" Background="{DynamicResource Success}"/>
-                                                </Grid>
-                                                <!-- (1.5.0) Mandar mensagem direta (aparece ao passar o mouse) -->
-                                                <Button x:Name="MessageButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE8BD;" Width="32" Height="32"
-                                                        MinHeight="32" FontSize="13" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="Mandar mensagem direta"
-                                                        Tag="{Binding}" Click="MessagePerson_Click" Visibility="Collapsed"/>
-                                                <Button x:Name="WatchButton" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" MinHeight="32" Height="32" Padding="12,0"
-                                                        FontSize="12.5" Margin="8,0,0,0" VerticalAlignment="Center" Tag="{Binding}" Click="Watch_Click"
-                                                        Visibility="{Binding IsLive, Converter={StaticResource BoolToVisibility}}">
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE768;" FontSize="11" Margin="0,0,7,0"/>
-                                                        <TextBlock Text="{Binding ActionText}"/>
-                                                    </StackPanel>
-                                                </Button>
-                                                <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock x:Name="Status" Text="{Binding StatusText}" ToolTip="{Binding StatusText}" Style="{StaticResource Caption}"
-                                                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
-                                                </StackPanel>
-                                            </DockPanel>
-                                        </Border>
-                                        <DataTemplate.Triggers>
-                                            <Trigger SourceName="Row" Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource SurfaceHover}"/>
-                                                <Setter TargetName="StateDot" Property="BorderBrush" Value="{DynamicResource SurfaceHover}"/>
-                                            </Trigger>
-                                            <DataTrigger Binding="{Binding IsLive}" Value="True">
-                                                <Setter TargetName="StateDot" Property="Background" Value="{DynamicResource Live}"/>
-                                                <Setter TargetName="Status" Property="Foreground" Value="{DynamicResource Pink}"/>
-                                            </DataTrigger>
-                                            <MultiDataTrigger>
-                                                <MultiDataTrigger.Conditions>
-                                                    <Condition Binding="{Binding IsMouseOver, ElementName=Row}" Value="True"/>
-                                                    <Condition Binding="{Binding CanMessage}" Value="True"/>
-                                                </MultiDataTrigger.Conditions>
-                                                <Setter TargetName="MessageButton" Property="Visibility" Value="Visible"/>
-                                            </MultiDataTrigger>
-                                        </DataTemplate.Triggers>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-
-                            <StackPanel x:Name="NoPeople" Margin="8,4,8,10">
-                                <TextBlock x:Name="NoPeopleText" Style="{StaticResource Muted}" FontSize="13" LineHeight="19"
-                                           Text="Ninguém da rede apareceu ainda. Quem abrir o ScreenFlow 1.1 ou mais novo na mesma rede do Radmin aparece aqui sozinho."/>
-                            </StackPanel>
+                            </Border>
                         </StackPanel>
-                    </ScrollViewer>
 
-                    <!-- Adicionar pelo IP -->
-                    <Border Grid.Row="2" BorderBrush="{DynamicResource Divider}" BorderThickness="0,1,0,0" Padding="16,12,16,14">
-                        <StackPanel>
-                            <TextBlock x:Name="PeerHint" Style="{StaticResource Caption}" Text="Não está vendo alguém? Adicione pelo IP do Radmin." Margin="0,0,0,8"/>
-                            <DockPanel>
-                                <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE8FA;" ToolTip="Adicionar" Margin="8,0,0,0"
-                                        BorderBrush="{DynamicResource BorderStrong}" Background="{DynamicResource SurfaceRaised}" Click="AddPeer_Click"/>
-                                <TextBox x:Name="PeerBox" Tag="26.x.x.x" FontFamily="{DynamicResource FontMono}" MinHeight="38" KeyDown="PeerBox_KeyDown"/>
-                            </DockPanel>
-                        </StackPanel>
-                    </Border>
-                </Grid>
+                        <ItemsControl x:Name="MembersList" Focusable="False">
+                            <ItemsControl.Resources>
+                                <DataTemplate DataType="{x:Type services:MemberHeader}">
+                                    <TextBlock Text="{Binding Text}" Style="{StaticResource MemberGroup}" Margin="8,16,8,4"/>
+                                </DataTemplate>
+                                <DataTemplate DataType="{x:Type services:MemberItem}">
+                                    <Border x:Name="Row" CornerRadius="6" Padding="8,5" Margin="0,0,0,1" Background="Transparent" Cursor="Hand" ToolTip="Ver perfil"
+                                            MouseLeftButtonUp="MemberRow_MouseLeftButtonUp" MouseRightButtonUp="MemberRow_MouseRightButtonUp">
+                                        <DockPanel>
+                                            <controls:AvatarView Width="32" Height="32" Colors="{Binding Colors}" Initial="{Binding Initial}" Photo="{Binding Photo}"
+                                                                 Status="{Binding Status}" TextElement.FontSize="12.5"/>
+                                            <Button x:Name="MessageButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE8BD;" Width="28" Height="28"
+                                                    MinHeight="28" FontSize="12" Margin="4,0,0,0" VerticalAlignment="Center" ToolTip="Mandar mensagem direta"
+                                                    Click="MemberMessage_Click" Visibility="Collapsed"/>
+                                            <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="NameText" Text="{Binding Display}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                                           Foreground="{DynamicResource Text}"/>
+                                                <TextBlock x:Name="Subtitle" Text="{Binding Subtitle}" ToolTip="{Binding Subtitle}" FontSize="11.5"
+                                                           Foreground="{DynamicResource TextSubtle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                                                           Visibility="{Binding HasSubtitle, Converter={StaticResource BoolToVisibility}}"/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Border>
+                                    <DataTemplate.Triggers>
+                                        <Trigger SourceName="Row" Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource SurfaceRaised}"/>
+                                        </Trigger>
+                                        <DataTrigger Binding="{Binding HasNameBrush}" Value="True">
+                                            <Setter TargetName="NameText" Property="Foreground" Value="{Binding NameBrush}"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding SubtitleAccent}" Value="True">
+                                            <Setter TargetName="Subtitle" Property="Foreground" Value="{DynamicResource AccentText}"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Offline}" Value="True">
+                                            <Setter TargetName="Row" Property="Opacity" Value="0.45"/>
+                                            <Setter TargetName="Row" Property="Cursor" Value="Arrow"/>
+                                            <Setter TargetName="Row" Property="ToolTip" Value="Offline"/>
+                                        </DataTrigger>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding IsMouseOver, ElementName=Row}" Value="True"/>
+                                                <Condition Binding="{Binding CanMessage}" Value="True"/>
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter TargetName="MessageButton" Property="Visibility" Value="Visible"/>
+                                        </MultiDataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </ItemsControl.Resources>
+                        </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
             </Border>
 
             <!-- ───────────── (1.5.0) Quem é a pessoa da conversa privada ───────────── -->
-            <Border x:Name="DirectProfileCard" Grid.Column="4" Style="{StaticResource Card}" Margin="0" Padding="0" Visibility="Collapsed">
+            <Border x:Name="DirectProfileCard" Grid.Column="4" Background="{DynamicResource Sidebar}" BorderBrush="{DynamicResource Divider}" BorderThickness="1,0,0,0" Visibility="Collapsed">
                 <ScrollViewer Style="{StaticResource PageScroll}">
                     <StackPanel Margin="20,24,20,20">
                         <Grid Width="72" Height="72" HorizontalAlignment="Center">
@@ -1527,7 +1613,7 @@
         </Grid>
 
         <!-- Sala desligada (porta ocupada) ou (1.5.0) servidor desconectado ou sem a chave -->
-        <Border x:Name="ErrorPanel" Grid.Column="1" Style="{StaticResource Card}" Margin="0" Padding="28" VerticalAlignment="Top" Visibility="Collapsed"
+        <Border x:Name="ErrorPanel" Grid.Column="1" Style="{StaticResource Card}" Margin="16" Padding="28" VerticalAlignment="Top" Visibility="Collapsed"
                 BorderBrush="{DynamicResource AmberSoft}">
             <DockPanel>
                 <Border Style="{StaticResource IconTileAmber}">

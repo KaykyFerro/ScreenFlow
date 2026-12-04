@@ -630,7 +630,8 @@ public partial class MainWindow : Window
     private void SetCompact(bool compact)
     {
         _compact = compact;
-        SidebarColumn.Width = new GridLength(_compact ? 86 : 260);
+        // (1.7.1) O menu antigo da esquerda não aparece mais (a navegação está na coluna de servidores, como na prévia).
+        SidebarColumn.Width = new GridLength(0);
         BrandText.Visibility = MachinePanel.Visibility = _compact ? Visibility.Collapsed : Visibility.Visible;
         MachineCard.Padding = new Thickness(_compact ? 6 : 12); // só o ícone cabe no menu recolhido
         UpdateProfile();
@@ -962,11 +963,11 @@ public partial class MainWindow : Window
 
     /// <summary>Para as capturas: abre o menu de status do canto do menu e devolve o que ficou aberto.</summary>
     internal System.Windows.Controls.Primitives.Popup ShowStatusMenuForCapture()
-        => StatusMenu.Show(MachineCard, this, () => { });
+        => StatusMenu.Show(ChatPage.UserCardAnchor, this, () => { });
 
     /// <summary>Para as capturas: abre o cartão de perfil de alguém da sala e devolve o que ficou aberto.</summary>
     internal System.Windows.Controls.Primitives.Popup? ShowProfileCardForCapture(RoomPersonRow person)
-        => ProfileCard.Show(MachineCard, ProfileCardData.From(person, () => { }, () => { }), System.Windows.Controls.Primitives.PlacementMode.Right);
+        => ProfileCard.Show(ChatPage.MembersAnchor, ProfileCardData.From(person, () => { }, () => { }));
 
     /// <summary>Para as capturas: abre o chat ao lado da chamada.</summary>
     internal void ShowCallChatForCapture() => Call.ShowChatForCapture();
@@ -1084,6 +1085,19 @@ public partial class MainWindow : Window
     }
 
     // ───────────────────────── Mixer rápido (1.5.0) ─────────────────────────
+
+    /// <summary>(1.7.1) O mixer rápido aberto pelo botão do seu cartão, embaixo dos canais.</summary>
+    internal void ToggleMixer(UIElement target)
+    {
+        MixerPopup.PlacementTarget = target;
+        MixerPopup.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
+        MixerPopup.HorizontalOffset = 0;
+        MixerPopup.VerticalOffset = 0;
+        MixerButton_Click(target, new RoutedEventArgs());
+    }
+
+    /// <summary>(1.7.1) Clicar no seu cartão (embaixo dos canais) abre o menu do status.</summary>
+    internal void ShowStatusMenu(FrameworkElement target) => StatusMenu.Show(target, this, () => OpenSettings(SettingsTab.General));
 
     private void MixerButton_Click(object sender, RoutedEventArgs e)
     {

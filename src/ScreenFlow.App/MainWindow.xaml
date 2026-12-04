@@ -10,17 +10,17 @@
         TextOptions.TextFormattingMode="Ideal" UseLayoutRounding="True"
         Closing="Window_Closing" StateChanged="Window_StateChanged">
     <WindowChrome.WindowChrome>
-        <WindowChrome CaptionHeight="64" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
+        <WindowChrome CaptionHeight="36" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
     </WindowChrome.WindowChrome>
 
     <Grid x:Name="Root">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition x:Name="SidebarColumn" Width="260"/>
+            <ColumnDefinition x:Name="SidebarColumn" Width="0"/>
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
-        <!-- ───────────── Menu lateral ───────────── -->
-        <Border Background="{DynamicResource Sidebar}" BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,1,0">
+        <!-- ───────────── Menu lateral (1.7.1: escondido; a navegação está na coluna de servidores, na voz e no seu cartão, como na prévia) ───────────── -->
+        <Border x:Name="LegacySidebar" Visibility="Collapsed" Background="{DynamicResource Sidebar}" BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,1,0">
             <DockPanel Margin="16,0,16,18">
                 <!-- Logo -->
                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,18,0,30">
@@ -174,24 +174,24 @@
         <!-- ───────────── Conteúdo ───────────── -->
         <Grid Grid.Column="1">
             <Grid.RowDefinitions>
-                <RowDefinition Height="64"/>
+                <RowDefinition Height="36"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
-            <Border Grid.RowSpan="2" Background="{DynamicResource PageGlow}" IsHitTestVisible="False"/>
 
-            <!-- Barra superior (arrasta a janela) -->
-            <Border x:Name="HeaderBar" BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,0,1">
-                <DockPanel Margin="22,0,12,0" LastChildFill="False">
-                    <Button DockPanel.Dock="Left" Style="{StaticResource IconButton}" Content="&#xE700;" ToolTip="Recolher o menu" Click="ToggleSidebar_Click"
-                            WindowChrome.IsHitTestVisibleInChrome="True" VerticalAlignment="Center"/>
-                    <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Margin="12,0,0,0" FontSize="14">
-                        <Run Text="ScreenFlow" Foreground="{DynamicResource TextSubtle}"/><Run Text="   /   " Foreground="{DynamicResource TextSubtle}"/><Run x:Name="CrumbPage" Text="Visão geral" FontWeight="SemiBold" Foreground="{DynamicResource Text}"/>
+            <!-- (1.7.1) Barra de título fina (arrasta a janela), como no Discord: logo e nome, avisos, tema e os botões da janela -->
+            <Border x:Name="HeaderBar" Background="{DynamicResource SurfaceSunken}">
+                <DockPanel Margin="12,0,0,0" LastChildFill="False">
+                    <controls:BrandLogo DockPanel.Dock="Left" Width="18" Height="17" VerticalAlignment="Center"/>
+                    <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Margin="9,0,0,1" FontSize="13" FontWeight="Bold" FontFamily="{DynamicResource FontDisplay}"
+                               Text="ScreenFlow"/>
+                    <TextBlock x:Name="VersionCrumb" Visibility="Collapsed" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="8,0,0,0" FontSize="11.5" Foreground="{DynamicResource TextSubtle}">
+                        <Run x:Name="CrumbPage" Text="Sala da rede"/>
                     </TextBlock>
 
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Border x:Name="StatusPill" Style="{StaticResource Pill}" Padding="12,5" Margin="0,0,10,0">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Stretch">
+                        <Border x:Name="StatusPill" Visibility="Collapsed">
                             <StackPanel Orientation="Horizontal">
-                                <Ellipse x:Name="StatusDot" Width="7" Height="7" Fill="{DynamicResource Accent}" Margin="0,0,8,0" VerticalAlignment="Center">
+                                <Ellipse x:Name="StatusDot" Width="7" Height="7" Fill="{DynamicResource Accent}">
                                     <Ellipse.Effect>
                                         <DropShadowEffect x:Name="StatusGlow" BlurRadius="8" ShadowDepth="0" Opacity="0.9" Color="#2EE6A6"/>
                                     </Ellipse.Effect>
@@ -199,19 +199,20 @@
                                 <TextBlock x:Name="StatusText" Text="Disponível"/>
                             </StackPanel>
                         </Border>
-                        <Grid WindowChrome.IsHitTestVisibleInChrome="True">
-                            <Button x:Name="BellButton" Style="{StaticResource IconButton}" Content="&#xEA8F;" ToolTip="Notificações" Click="Bell_Click"/>
-                            <Border x:Name="BellBadge" IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,2,1,0"
-                                    MinWidth="17" Height="17" CornerRadius="8.5" Background="{DynamicResource LiveGradient}" Padding="4,0" Visibility="Collapsed">
-                                <TextBlock x:Name="BellCount" FontSize="10" FontWeight="Bold" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        <Grid WindowChrome.IsHitTestVisibleInChrome="True" VerticalAlignment="Center">
+                            <Button x:Name="BellButton" Style="{StaticResource IconButton}" Content="&#xEA8F;" ToolTip="Notificações" Click="Bell_Click"
+                                    Width="30" Height="30" MinHeight="30" FontSize="13"/>
+                            <Border x:Name="BellBadge" IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,0,-2,0"
+                                    MinWidth="15" Height="15" CornerRadius="7.5" Background="{DynamicResource LiveGradient}" Padding="3,0" Visibility="Collapsed">
+                                <TextBlock x:Name="BellCount" FontSize="9" FontWeight="Bold" Foreground="#FFFFFF" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                         </Grid>
                         <Button x:Name="ThemeButton" Style="{StaticResource IconButton}" Content="&#xE708;" ToolTip="Tema claro ou escuro" Click="Theme_Click"
-                                WindowChrome.IsHitTestVisibleInChrome="True" Margin="2,0,0,0"/>
-                        <Border Width="1" Height="22" Background="{DynamicResource Border}" Margin="10,0,6,0"/>
-                        <Button Style="{StaticResource WindowButton}" Content="&#xE921;" ToolTip="Minimizar" Click="Minimize_Click" WindowChrome.IsHitTestVisibleInChrome="True"/>
-                        <Button x:Name="MaximizeButton" Style="{StaticResource WindowButton}" Content="&#xE922;" ToolTip="Maximizar" Click="Maximize_Click" WindowChrome.IsHitTestVisibleInChrome="True"/>
-                        <Button Style="{StaticResource CloseButton}" Content="&#xE8BB;" ToolTip="Fechar" Click="Close_Click" WindowChrome.IsHitTestVisibleInChrome="True"/>
+                                Width="30" Height="30" MinHeight="30" FontSize="13" VerticalAlignment="Center"
+                                WindowChrome.IsHitTestVisibleInChrome="True" Margin="2,0,6,0"/>
+                        <Button Style="{StaticResource WindowButton}" Content="&#xE921;" ToolTip="Minimizar" Click="Minimize_Click" WindowChrome.IsHitTestVisibleInChrome="True" Height="36"/>
+                        <Button x:Name="MaximizeButton" Style="{StaticResource WindowButton}" Content="&#xE922;" ToolTip="Maximizar" Click="Maximize_Click" WindowChrome.IsHitTestVisibleInChrome="True" Height="36"/>
+                        <Button Style="{StaticResource CloseButton}" Content="&#xE8BB;" ToolTip="Fechar" Click="Close_Click" WindowChrome.IsHitTestVisibleInChrome="True" Height="36"/>
                     </StackPanel>
                 </DockPanel>
             </Border>

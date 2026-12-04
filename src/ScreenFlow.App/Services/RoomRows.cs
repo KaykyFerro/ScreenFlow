@@ -816,6 +816,26 @@ public sealed class ServerRailRow(RoomServer server) : RoomRowBase
 
     public AvatarColors Colors => SpaceColors[Math.Abs(Server.Space?.Color ?? 0) % SpaceColors.Length];
 
+    /// <summary>(1.7.1) O selo da rede no ícone, como na prévia: "RD" (Radmin), "TS" (Tailscale), "LAN" (outra rede).</summary>
+    public string NetworkBadge => NetworkLabel switch { "RADMIN" => "RD", "TAILSCALE" => "TS", "REDE LOCAL" => "LAN", _ => string.Empty };
+
+    /// <summary>(1.7.1) O selo da rede no cabeçalho dos canais: RADMIN, TAILSCALE ou REDE LOCAL (vazio na sala da rede).</summary>
+    public string NetworkLabel => NetworkLabelOf(Server);
+
+    public bool HasNetworkBadge => NetworkBadge.Length > 0;
+    public bool IsTailscale => NetworkLabel == "TAILSCALE";
+
+    /// <summary>Qual rede o servidor usa: o adaptador escolhido (null ou "*" é o Radmin VPN).</summary>
+    public static string NetworkLabelOf(RoomServer server)
+    {
+        if (server.Space is not { } space) return string.Empty;
+        var adapter = space.Adapter;
+        if (adapter is null or "*") return "RADMIN";
+        if (adapter.Contains("tailscale", StringComparison.OrdinalIgnoreCase)) return "TAILSCALE";
+        if (adapter.Contains("radmin", StringComparison.OrdinalIgnoreCase)) return "RADMIN";
+        return "REDE LOCAL";
+    }
+
     /// <summary>(1.6.0) A foto do servidor (a mesma para todos), ou null para mostrar as iniciais.</summary>
     public System.Windows.Media.ImageSource? Photo => Server.Icon;
     public bool HasPhoto => Server.Icon is not null;
@@ -870,6 +890,7 @@ public sealed class ServerRailRow(RoomServer server) : RoomRowBase
         Notify(nameof(Colors));
         Notify(nameof(Photo));
         Notify(nameof(HasPhoto));
+        Notify(nameof(NetworkBadge), nameof(NetworkLabel), nameof(HasNetworkBadge), nameof(IsTailscale));
     }
 }
 
@@ -912,4 +933,21 @@ public sealed class PollRow : RoomRowBase
         CanVote = IsOpen && canVote && !Poll.HasVoted(self);
         Status = Poll.Resolved ? $"{TargetName} foi expulso por {KickPolls.Duration.TotalHours:0} hora." : IsOpen ? string.Empty : "A enquete acabou sem votos suficientes.";
     }
+}
+
+/// <summary>(1.7.1) O título de um grupo na lista de membros (DONO — 1, ADMIN — 2, MEMBRO — 3, OFFLINE — 2).</summary>
+public sealed record MemberHeader(string Text);
+
+/// <summary>
+/// (1.7.1) Uma pessoa na lista de membros, agrupada pelo cargo mais alto como na prévia: a cor do nome é a do cargo (o
+/// dono em âmbar com a coroa), e quem já passou pelo servidor mas está fora aparece apagado em OFFLINE.
+/// </summary>
+public sealed record MemberItem(Guid Id, string Name, AvatarColors Colors, ImageSource? Photo, UserStatus? Status, string Subtitle, bool SubtitleAccent,
+    Brush? NameBrush, bool Crown, bool Offline, bool IsSelf, RoomPersonRow? Person, string? Role)
+{
+    public string Initial => AvatarColors.Initial(Name);
+    public bool HasNameBrush => NameBrush is not null;
+    public bool HasSubtitle => Subtitle.Length > 0;
+    public bool CanMessage => Person is { CanMessage: true };
+    public string Display => Crown ? $"{Name} 👑" : Name;
 }
