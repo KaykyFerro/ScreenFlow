@@ -32,3 +32,6 @@ Captura, encoder, GPU e rede real continuam sem medição (precisam de um Window
 - Controle de jogo de quem assiste funcionando sem pedir (precisa do driver ViGEmBus no host); Ctrl+Alt+F12 cortando o controle de jogo e o botão Religar devolvendo; o botão Xbox de quem assiste não abrindo a Game Bar no host.
 - Instalador: caixa "Abrir o ScreenFlow junto com o Windows" marcada e o app abrindo na bandeja depois de reiniciar.
 - Webcam: arrastar e redimensionar com o vídeo na GPU (janela sobreposta) e na CPU.
+
+## Risco conhecido: Steam com suporte a controle Xbox
+O controle de jogo vale sem pedir, e o Steam com "suporte a controle Xbox" ligado (Big Picture, ou o Steam Input) trata o controle virtual como um controle de verdade: com ele dá para navegar, mexer no mouse e abrir programas. O botão Xbox/Guide fica bloqueado sem o "sim" do host (para não abrir a Game Bar nem o Big Picture), mas os outros botões e analógicos passam. Quem transmite com o Steam aberto nesse modo deve saber disso. Para cortar: o controle de jogo some se o ScreenFlow encerrar a transmissão ou a pessoa sair; a tecla de pânico (Ctrl+Alt+F12) corta o controle de jogo também. O limite é de 4 controles virtuais ao mesmo tempo.
