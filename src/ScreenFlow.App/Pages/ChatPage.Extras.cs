@@ -6,6 +6,7 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using ScreenFlow.App.Services;
+using ScreenFlow.Core.Presence;
 using ScreenFlow.Core.Room;
 
 namespace ScreenFlow.App.Pages;
@@ -191,6 +192,42 @@ public partial class ChatPage
     }
 
     // ───────────────────────── Respostas (tópico) ─────────────────────────
+
+    /// <summary>(1.7.1) 🧵 no cabeçalho: as mensagens que têm respostas (clicar abre a conversa nelas).</summary>
+    private void ThreadsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DirectMode || _socialServer is not { } server) return;
+        ShowInfo("Tópicos", "Mensagens com respostas neste servidor (responda uma mensagem para abrir um tópico).", server.Threads());
+    }
+
+    /// <summary>(1.7.1) 🔔 no cabeçalho: os avisos deste canal (todas, só menções ou nenhum), só neste PC.</summary>
+    private void NotifyButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DirectMode) return;
+        var channel = AppServices.Room.CurrentText;
+        var menu = new ContextMenu { PlacementTarget = NotifyButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        foreach (var mode in new[] { ChannelNotifyMode.All, ChannelNotifyMode.MentionsOnly, ChannelNotifyMode.Muted })
+        {
+            var picked = mode;
+            var item = new MenuItem { Header = ChannelNotifications.Label(mode), ToolTip = ChannelNotifications.Description(mode), IsCheckable = true, IsChecked = channel.NotifyMode == mode };
+            item.Click += (_, _) =>
+            {
+                AppServices.Room.Active.SetChannelNotify(channel, picked);
+                UpdateNotifyButton();
+            };
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
+    }
+
+    private void UpdateNotifyButton()
+    {
+        var mode = DirectMode ? ChannelNotifyMode.All : AppServices.Room.CurrentText.NotifyMode;
+        NotifyButton.Content = mode == ChannelNotifyMode.Muted ? "\uE7ED" : "\uEA8F";
+        NotifyButton.ToolTip = $"Avisos deste canal: {ChannelNotifications.Label(mode)}";
+        var server = !DirectMode;
+        NotifyButton.Visibility = ThreadsButton.Visibility = PinsButton.Visibility = SearchBox.Visibility = server ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     private void ShowReplies(ChatRow message)
     {

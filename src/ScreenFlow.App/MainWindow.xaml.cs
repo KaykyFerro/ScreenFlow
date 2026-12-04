@@ -189,6 +189,8 @@ public partial class MainWindow : Window
         _page = page;
         // (1.7.0) A Sala da rede é a moldura da janela (servidores, canais e pessoas à esquerda); as outras telas abrem no centro dela.
         if (Host.Content != ChatPage) Host.Content = ChatPage;
+        // (1.7.1) O Início usa a coluna das mensagens diretas, como na prévia.
+        if (page is Pages.HomePage) AppServices.Direct.Showing = true;
         ChatPage.ShowEmbedded(page is Pages.ChatPage ? null : page);
         var (nav, title) = NavOf(page);
         _navigating = true;

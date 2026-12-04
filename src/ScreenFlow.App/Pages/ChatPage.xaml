@@ -36,6 +36,35 @@
             <Setter Property="Background" Value="{DynamicResource Surface}"/>
         </Style>
 
+        <!-- (1.7.1) Amigos, Assistir transmissões e Pacotes de figurinhas, no topo do Início -->
+        <Style x:Key="HomeNavItem" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{DynamicResource TextMuted}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Root" CornerRadius="6" Height="34" Padding="10,0" Margin="0,1" Background="Transparent">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource Icon}" Text="{TemplateBinding Tag}" FontSize="15" Width="18" VerticalAlignment="Center"/>
+                                <ContentPresenter Margin="10,0,0,0" VerticalAlignment="Center" TextElement.FontSize="14"/>
+                            </StackPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource SurfaceHover}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource SurfaceRaised}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- O + de criar canal -->
         <Style x:Key="ChannelAddButton" TargetType="Button" BasedOn="{StaticResource IconButton}">
             <Setter Property="Width" Value="26"/>
@@ -336,8 +365,19 @@
                             <Path Data="M2.5,2.5 L13.5,13.5" Stroke="{DynamicResource Danger}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                         </Grid>
                     </StackPanel>
-                    <TextBlock x:Name="MemberName" Text="{Binding DisplayName}" Margin="9,0,4,0" FontSize="13" VerticalAlignment="Center"
-                               TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextMuted}"/>
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding TimeText}" FontSize="11" VerticalAlignment="Center" Margin="6,0,0,0"
+                               Foreground="{DynamicResource AccentText}"/>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="MemberName" Text="{Binding DisplayName}" Margin="9,0,0,0" FontSize="13" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextMuted}" MaxWidth="110"/>
+                        <!-- (1.7.1) AO VIVO e a festa de música ao lado do nome, como na prévia -->
+                        <Border CornerRadius="4" Background="{DynamicResource Danger}" Padding="4,1" Margin="6,0,0,0" VerticalAlignment="Center"
+                                ToolTip="Transmitindo agora" Visibility="{Binding IsLive, Converter={StaticResource BoolToVisibility}}">
+                            <TextBlock Text="AO VIVO" FontSize="9" FontWeight="Bold" Foreground="#FFFFFF"/>
+                        </Border>
+                        <TextBlock Style="{StaticResource Icon}" Text="&#xE8D6;" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center" ToolTip="Festa de música"
+                                   Foreground="{DynamicResource TextMuted}" Visibility="{Binding IsParty, Converter={StaticResource BoolToVisibility}}"/>
+                    </StackPanel>
                 </DockPanel>
             </Border>
             <DataTemplate.Triggers>
@@ -518,9 +558,10 @@
 
                     <ScrollViewer Grid.Row="1" Style="{StaticResource PageScroll}">
                         <StackPanel Margin="8,10,8,12">
-                            <DockPanel Margin="8,2,0,4">
+                            <DockPanel Margin="2,8,0,2" Background="Transparent" Cursor="Hand" Tag="{Binding ElementName=TextChannelList}"
+                                       MouseLeftButtonUp="Category_MouseLeftButtonUp" ToolTip="Recolher ou abrir">
                                 <Button DockPanel.Dock="Right" Style="{StaticResource ChannelAddButton}" ToolTip="Criar canal de texto" Click="CreateText_Click"/>
-                                <TextBlock Style="{StaticResource ChannelCategory}" Text="CANAIS DE TEXTO"/>
+                                <TextBlock Style="{StaticResource ChannelCategory}" Text="▾ CANAIS DE TEXTO"/>
                             </DockPanel>
                             <ItemsControl x:Name="TextChannelList" Focusable="False">
                                 <ItemsControl.ItemTemplate>
@@ -535,8 +576,10 @@
                                                 <TextBlock DockPanel.Dock="Right" Text="{Binding NotifyBadge}" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center"
                                                            Foreground="{DynamicResource TextSubtle}" ToolTip="{Binding NotifyHint}"
                                                            Visibility="{Binding HasNotifyBadge, Converter={StaticResource BoolToVisibility}}"/>
-                                                <TextBlock x:Name="Hash" Text="#" FontSize="18" Width="14" Foreground="{DynamicResource TextSubtle}" VerticalAlignment="Center"
-                                                           Margin="0,0,0,2"/>
+                                                <Grid Width="16" VerticalAlignment="Center">
+                                                    <TextBlock x:Name="Hash" Text="#" FontSize="18" Foreground="{DynamicResource TextSubtle}" Margin="0,0,0,2"/>
+                                                    <TextBlock x:Name="Megaphone" Text="📢" FontFamily="Segoe UI Emoji" FontSize="13" Visibility="Collapsed"/>
+                                                </Grid>
                                                 <TextBlock x:Name="ChannelName" Text="{Binding DisplayName}" FontSize="14" Margin="8,0,0,0" VerticalAlignment="Center"
                                                            Foreground="{DynamicResource TextMuted}" TextTrimming="CharacterEllipsis"/>
                                             </DockPanel>
@@ -550,6 +593,10 @@
                                                 <Setter TargetName="ChannelName" Property="Foreground" Value="{DynamicResource Text}"/>
                                                 <Setter TargetName="ChannelName" Property="FontWeight" Value="SemiBold"/>
                                             </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsAnnouncements}" Value="True">
+                                                <Setter TargetName="Hash" Property="Visibility" Value="Collapsed"/>
+                                                <Setter TargetName="Megaphone" Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding IsSelected}" Value="True">
                                                 <Setter TargetName="Row" Property="Background" Value="{DynamicResource AccentSoft}"/>
                                                 <Setter TargetName="Hash" Property="Foreground" Value="{DynamicResource AccentText}"/>
@@ -561,9 +608,10 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
 
-                            <DockPanel Margin="8,16,0,4">
+                            <DockPanel Margin="2,14,0,2" Background="Transparent" Cursor="Hand" Tag="{Binding ElementName=VoiceChannelList}"
+                                       MouseLeftButtonUp="Category_MouseLeftButtonUp" ToolTip="Recolher ou abrir">
                                 <Button DockPanel.Dock="Right" Style="{StaticResource ChannelAddButton}" ToolTip="Criar canal de voz" Click="CreateVoice_Click"/>
-                                <TextBlock Style="{StaticResource ChannelCategory}" Text="CANAIS DE VOZ"/>
+                                <TextBlock Style="{StaticResource ChannelCategory}" Text="▾ CANAIS DE VOZ"/>
                             </DockPanel>
                             <ItemsControl x:Name="VoiceChannelList" Focusable="False">
                                 <ItemsControl.ItemTemplate>
@@ -575,7 +623,7 @@
                                                     <TextBlock DockPanel.Dock="Right" Text="{Binding TimeText}" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="6,0,0,0"
                                                                Foreground="{DynamicResource Success}" FontWeight="SemiBold"/>
                                                     <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="6,0,0,0"/>
-                                                    <TextBlock x:Name="Glyph" Style="{StaticResource Icon}" Text="&#xE767;" FontSize="15" Width="16" Foreground="{DynamicResource TextSubtle}"/>
+                                                    <TextBlock x:Name="Glyph" Style="{StaticResource Icon}" Text="{Binding Glyph}" FontSize="15" Width="16" Foreground="{DynamicResource TextSubtle}"/>
                                                     <TextBlock x:Name="ChannelName" Text="{Binding DisplayName}" FontSize="14" Margin="8,0,0,0" VerticalAlignment="Center"
                                                                Foreground="{DynamicResource TextMuted}" TextTrimming="CharacterEllipsis"/>
                                                 </DockPanel>
@@ -600,8 +648,6 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <TextBlock Style="{StaticResource Caption}" Margin="10,10,8,0"
-                                       Text="Clique num canal de voz para entrar. Botão direito em alguém muda o volume só para você."/>
                         </StackPanel>
                     </ScrollViewer>
                 </Grid>
@@ -615,41 +661,45 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
-                    <DockPanel Margin="16,14,12,13">
-                        <Border Style="{StaticResource IconTileViolet}" Width="34" Height="34" CornerRadius="10" TextElement.FontSize="15">
-                            <TextBlock Style="{StaticResource Icon}" Text="&#xE8BD;"/>
-                        </Border>
-                        <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="Mensagens diretas" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                            <TextBlock Style="{StaticResource Caption}" Text="Cifradas só para vocês dois" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
-                        </StackPanel>
-                    </DockPanel>
+                    <!-- (1.7.1) Como na prévia: a busca, Amigos, Assistir transmissões, Pacotes de figurinhas e as mensagens diretas -->
+                    <Border Height="48">
+                        <TextBox x:Name="DirectSearch" Margin="10,0" MinHeight="30" Height="30" Padding="10,4" FontSize="12.5" VerticalAlignment="Center"
+                                 Tag="Encontre ou comece uma conversa" TextChanged="DirectSearch_TextChanged"/>
+                    </Border>
                     <Border Style="{StaticResource DividerLine}" VerticalAlignment="Bottom"/>
-                    <TextBox x:Name="DirectSearch" Grid.Row="1" Margin="12,12,12,4" MinHeight="36" Tag="Procurar uma conversa" TextChanged="DirectSearch_TextChanged"/>
+                    <StackPanel Grid.Row="1" Margin="8,8,8,0">
+                        <RadioButton x:Name="HomeFriends" GroupName="homeNav" Style="{StaticResource HomeNavItem}" Tag="&#xE716;" Content="Amigos" Click="HomeFriends_Click"/>
+                        <RadioButton x:Name="HomeStreams" GroupName="homeNav" Style="{StaticResource HomeNavItem}" Tag="&#xE768;" Content="Assistir transmissões" Click="HomeStreams_Click"/>
+                        <RadioButton x:Name="HomeStickers" GroupName="homeNav" Style="{StaticResource HomeNavItem}" Tag="&#xE76E;" Content="Pacotes de figurinhas" Click="HomeStickers_Click"/>
+                        <DockPanel Margin="8,14,0,2">
+                            <Button DockPanel.Dock="Right" Style="{StaticResource ChannelAddButton}" ToolTip="Começar uma conversa" Click="NewConversation_Click"/>
+                            <TextBlock Style="{StaticResource ChannelCategory}" Text="MENSAGENS DIRETAS"/>
+                        </DockPanel>
+                    </StackPanel>
                     <ScrollViewer Grid.Row="2" Style="{StaticResource PageScroll}">
                         <StackPanel Margin="8,6,8,12">
                             <ItemsControl x:Name="DirectList" Focusable="False">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border x:Name="Row" CornerRadius="10" Padding="8,7" Margin="0,1" Background="Transparent" Cursor="Hand"
-                                                Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}" ToolTip="{Binding StatusText}"
+                                        <Border x:Name="Row" CornerRadius="6" Padding="8,5" Margin="0,1" Background="Transparent" Cursor="Hand"
+                                                Visibility="{Binding IsVisible, Converter={StaticResource BoolToVisibility}}" ToolTip="{Binding Preview}"
                                                 MouseLeftButtonUp="Conversation_MouseLeftButtonUp" MouseRightButtonUp="Conversation_MouseRightButtonUp">
                                             <DockPanel>
-                                                <Grid Width="36" Height="36">
-                                                    <controls:AvatarView Colors="{Binding Avatar}" Initial="{Binding Initial}" Photo="{Binding Photo}" TextElement.FontSize="14"/>
+                                                <Grid Width="32" Height="32">
+                                                    <controls:AvatarView Colors="{Binding Avatar}" Initial="{Binding Initial}" Photo="{Binding Photo}" TextElement.FontSize="12.5"/>
                                                     <Border x:Name="Dot" Width="13" Height="13" CornerRadius="6.5" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                                                             Margin="0,0,-2,-2" BorderThickness="2.5" BorderBrush="{DynamicResource Surface}" Background="{DynamicResource TextSubtle}"/>
                                                 </Grid>
                                                 <StackPanel DockPanel.Dock="Right" Margin="6,0,0,0" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding TimeText}" Style="{StaticResource Caption}" FontSize="11" HorizontalAlignment="Right"/>
-                                                    <Border Style="{StaticResource CountBadge}" HorizontalAlignment="Right" Margin="0,3,0,0"
+                                                    <Border Style="{StaticResource CountBadge}" HorizontalAlignment="Right"
                                                             Visibility="{Binding HasUnread, Converter={StaticResource BoolToVisibility}}">
                                                         <TextBlock Text="{Binding UnreadText}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                     </Border>
                                                 </StackPanel>
                                                 <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
-                                                    <TextBlock x:Name="PersonName" Text="{Binding Name}" FontSize="13.5" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextMuted}"/>
-                                                    <TextBlock x:Name="Preview" Text="{Binding Preview}" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                                                    <TextBlock x:Name="PersonName" Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextMuted}"/>
+                                                    <!-- (1.7.1) O que a pessoa está fazendo (Em voz, Festa de música...), como na prévia -->
+                                                    <TextBlock x:Name="Preview" Text="{Binding StatusText}" FontSize="11.5" Foreground="{DynamicResource TextSubtle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
                                                 </StackPanel>
                                             </DockPanel>
                                         </Border>
@@ -680,8 +730,8 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <TextBlock x:Name="NoConversations" Style="{StaticResource Muted}" FontSize="13" LineHeight="19" Margin="8,6,8,0" TextWrapping="Wrap"
-                                       Text="Nenhuma conversa ainda. Para começar, passe o mouse em alguém na lista de quem está no servidor e clique no balão (ou use o botão direito)."/>
+                            <TextBlock x:Name="NoConversations" Style="{StaticResource Caption}" Margin="8,4,8,0" TextWrapping="Wrap"
+                                       Text="Nenhuma conversa ainda. Clique no + ou no balão ao lado de alguém do servidor."/>
                         </StackPanel>
                     </ScrollViewer>
                 </Grid>
@@ -752,7 +802,7 @@
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
-                    <DockPanel Margin="20,12,12,11">
+                    <DockPanel Height="48" Margin="16,0,12,0">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                             <Border x:Name="SafetyPill" Style="{StaticResource Pill}" Margin="0,0,8,0" Cursor="Hand" Visibility="Collapsed"
                                     ToolTip="Só você e a pessoa leem esta conversa. Clique para ver o código de segurança."
@@ -769,20 +819,25 @@
                                     <TextBlock x:Name="ArchiveText" Text="Guardado na pasta"/>
                                 </StackPanel>
                             </Border>
-                            <!-- (1.7.0) Buscar nas mensagens do servidor e ver as que você fixou -->
-                            <TextBox x:Name="SearchBox" Width="190" MinHeight="34" Height="34" Padding="12,6" Margin="0,0,8,0" VerticalAlignment="Center"
-                                     Tag="Buscar no servidor" ToolTip="Procura no texto e no nome de quem escreveu, em todos os canais (Enter abre a lista; Esc fecha)"
+                            <!-- (1.7.1) Como na prévia: fixadas, tópicos, avisos do canal, membros e a busca -->
+                            <Button x:Name="PinsButton" Style="{StaticResource IconButton}" Content="&#xE718;" Width="32" Height="32" MinHeight="32" FontSize="14"
+                                    ToolTip="Mensagens fixadas" Click="PinsButton_Click"/>
+                            <Button x:Name="ThreadsButton" Style="{StaticResource IconButton}" Content="&#xE8F2;" Width="32" Height="32" MinHeight="32" FontSize="14"
+                                    ToolTip="Tópicos: mensagens com respostas" Click="ThreadsButton_Click"/>
+                            <Button x:Name="NotifyButton" Style="{StaticResource IconButton}" Content="&#xEA8F;" Width="32" Height="32" MinHeight="32" FontSize="14"
+                                    ToolTip="Avisos deste canal" Click="NotifyButton_Click"/>
+                            <ToggleButton x:Name="PeopleToggle" Style="{StaticResource IconToggle}" Content="&#xE716;" ToolTip="Lista de membros"
+                                          Width="32" Height="32" MinHeight="32" FontSize="14" Margin="0,0,8,0" Click="PeopleToggle_Click"/>
+                            <TextBox x:Name="SearchBox" Width="170" MinHeight="30" Height="30" Padding="10,4" VerticalAlignment="Center" FontSize="12.5"
+                                     Tag="🔍 Buscar no servidor" ToolTip="Procura no texto e no nome de quem escreveu, em todos os canais (Enter abre a lista; Esc fecha)"
                                      TextChanged="SearchBox_TextChanged" PreviewKeyDown="SearchBox_PreviewKeyDown"/>
-                            <Button x:Name="PinsButton" Style="{StaticResource IconButton}" Content="&#xE718;" Width="34" Height="34" MinHeight="34" Margin="0,0,4,0"
-                                    ToolTip="Mensagens que você fixou (só neste PC)" Click="PinsButton_Click"/>
-                            <ToggleButton x:Name="PeopleToggle" Style="{StaticResource IconToggle}" Content="&#xE716;" ToolTip="Mostrar ou esconder quem está na rede"
-                                          Click="PeopleToggle_Click"/>
                         </StackPanel>
-                        <TextBlock x:Name="ChannelHash" Text="#" FontSize="24" Foreground="{DynamicResource TextSubtle}" VerticalAlignment="Center" Margin="2,0,12,3"/>
-                        <StackPanel VerticalAlignment="Center">
-                            <TextBlock x:Name="ChannelTitle" Text="geral" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                            <TextBlock x:Name="ChannelTopic" Style="{StaticResource Caption}" Margin="0,1,0,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
-                        </StackPanel>
+                        <TextBlock x:Name="ChannelHash" Text="#" FontSize="20" Foreground="{DynamicResource TextSubtle}" VerticalAlignment="Center" Margin="0,0,7,2"/>
+                        <TextBlock x:Name="ChannelTitle" Text="geral" FontSize="14.5" FontWeight="Bold" FontFamily="{DynamicResource FontDisplay}" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" MaxWidth="220"/>
+                        <Border Width="1" Height="18" Background="{DynamicResource Divider}" Margin="12,0,10,0" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="ChannelTopic" FontSize="12" Foreground="{DynamicResource TextSubtle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   TextWrapping="NoWrap"/>
                     </DockPanel>
                     <Border Style="{StaticResource DividerLine}" VerticalAlignment="Bottom"/>
 
@@ -1258,40 +1313,8 @@
                                     </Grid>
                                 </DockPanel>
                             </Border>
-                            <DockPanel x:Name="ComposerRow">
-                                <Button x:Name="SendButton" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Width="46" MinHeight="44" Height="44" Padding="0"
-                                        Margin="10,0,0,0" VerticalAlignment="Bottom" ToolTip="Enviar (Enter)" Click="Send_Click">
-                                    <TextBlock Style="{StaticResource Icon}" Text="&#xE724;" FontSize="16"/>
-                                </Button>
-                                <Button x:Name="AttachButton" DockPanel.Dock="Left" Style="{StaticResource IconButton}" Content="&#xE723;" Width="44" Height="44"
-                                        Margin="0,0,10,0" VerticalAlignment="Bottom" BorderBrush="{DynamicResource BorderStrong}" Background="{DynamicResource SurfaceRaised}"
-                                        ToolTip="Anexar arquivos (fotos, vídeos, qualquer arquivo até 4 GB; ou arraste para cá, ou cole com Ctrl+V)" Click="Attach_Click"/>
-                                <!-- (1.5.0) Gravar uma mensagem de voz (do microfone escolhido nas Configurações) -->
-                                <Button x:Name="MicButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE720;" Width="44" Height="44"
-                                        Margin="10,0,0,0" VerticalAlignment="Bottom" BorderBrush="{DynamicResource BorderStrong}" Background="{DynamicResource SurfaceRaised}"
-                                        ToolTip="Gravar uma mensagem de voz (até 5 minutos)" Click="Mic_Click"/>
-                                <!-- (1.7.0) GIF: escolhe um GIF (ou WebP animado) deste PC e manda como imagem animada -->
-                                <Button x:Name="GifButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="44" Height="44"
-                                        Margin="10,0,0,0" VerticalAlignment="Bottom" BorderBrush="{DynamicResource BorderStrong}" Background="{DynamicResource SurfaceRaised}"
-                                        ToolTip="Mandar um GIF deste PC" Click="Gif_Click">
-                                    <TextBlock Text="GIF" FontSize="12" FontWeight="Bold"/>
-                                </Button>
-                                <!-- (1.7.0) Emojis do servidor: escolhe um e coloca o :nome: na mensagem (só aparece em servidor com emojis) -->
-                                <Button x:Name="EmojiButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="44" Height="44" Visibility="Collapsed"
-                                        Margin="10,0,0,0" VerticalAlignment="Bottom" BorderBrush="{DynamicResource BorderStrong}" Background="{DynamicResource SurfaceRaised}"
-                                        ToolTip="Emojis deste servidor" Click="EmojiButton_Click">
-                                    <TextBlock Text="&#x1F600;" FontSize="17"/>
-                                </Button>
-                                <!-- (1.5.0) As figurinhas: as recentes, as favoritas, os pacotes, criar e importar -->
-                                <Button x:Name="StickerButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE76E;" Width="44" Height="44"
-                                        Margin="10,0,0,0" VerticalAlignment="Bottom" BorderBrush="{DynamicResource BorderStrong}" Background="{DynamicResource SurfaceRaised}"
-                                        ToolTip="Figurinhas" Click="StickerButton_Click"/>
-                                <TextBox x:Name="Composer" Tag="Conversar em #geral" MinHeight="44" MaxHeight="132" Padding="14,11" AcceptsReturn="True"
-                                         TextWrapping="Wrap" VerticalContentAlignment="Top" MaxLength="500" VerticalScrollBarVisibility="Auto"
-                                         PreviewKeyDown="Composer_PreviewKeyDown" TextChanged="Composer_TextChanged" LostKeyboardFocus="Composer_LostFocus"/>
-                            </DockPanel>
                             <!-- (1.6.0) "Fulano está digitando…" / "Fulano está gravando áudio…" -->
-                            <StackPanel x:Name="TypingBar" Orientation="Horizontal" Margin="4,7,0,0" Visibility="Collapsed" IsHitTestVisible="False">
+                            <StackPanel x:Name="TypingBar" Orientation="Horizontal" Margin="4,0,0,6" Visibility="Collapsed" IsHitTestVisible="False">
                                 <StackPanel x:Name="TypingDots" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,2,8,0">
                                     <Ellipse x:Name="Dot1" Width="6" Height="6" Fill="{DynamicResource AccentText}" Margin="0,0,3,0"/>
                                     <Ellipse x:Name="Dot2" Width="6" Height="6" Fill="{DynamicResource AccentText}" Margin="0,0,3,0"/>
@@ -1301,10 +1324,61 @@
                                            Margin="0,0,8,0" Visibility="Collapsed"/>
                                 <TextBlock x:Name="TypingText" Style="{StaticResource Caption}" FontStyle="Italic" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
-                            <DockPanel Margin="2,7,2,0">
-                                <TextBlock x:Name="CounterText" DockPanel.Dock="Right" Style="{StaticResource Caption}"/>
-                                <TextBlock x:Name="ComposerHint" Style="{StaticResource Caption}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                                           Text="Enter envia · Shift+Enter pula linha · Ctrl+V cola uma imagem · arraste arquivos para cá"/>
+                            <!-- (1.7.1) Como na prévia: uma caixa só, com +, o texto, GIF, figurinhas, microfone e enviar dentro -->
+                            <Border x:Name="ComposerBox" Background="{DynamicResource SurfaceRaised}" CornerRadius="10" Padding="6,4">
+                                <DockPanel x:Name="ComposerRow">
+                                    <Button x:Name="SendButton" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Width="34" MinHeight="34" Height="34" Padding="0"
+                                            Margin="4,0,0,0" VerticalAlignment="Bottom" ToolTip="Enviar (Enter)" Click="Send_Click">
+                                        <TextBlock Style="{StaticResource Icon}" Text="&#xE724;" FontSize="14"/>
+                                    </Button>
+                                    <Button x:Name="AttachButton" DockPanel.Dock="Left" Style="{StaticResource IconButton}" Content="&#xE710;" Width="34" Height="34" MinHeight="34"
+                                            Margin="0,0,2,0" VerticalAlignment="Bottom"
+                                            ToolTip="Anexar arquivos (fotos, vídeos, qualquer arquivo até 4 GB; ou arraste para cá, ou cole com Ctrl+V)" Click="Attach_Click"/>
+                                    <!-- (1.5.0) Gravar uma mensagem de voz (do microfone escolhido nas Configurações) -->
+                                    <Button x:Name="MicButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE720;" Width="34" Height="34" MinHeight="34"
+                                            Margin="2,0,0,0" VerticalAlignment="Bottom"
+                                            ToolTip="Gravar uma mensagem de voz (até 5 minutos)" Click="Mic_Click"/>
+                                    <!-- (1.7.0) GIF: escolhe um GIF (ou WebP animado) deste PC e manda como imagem animada -->
+                                    <Button x:Name="GifButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="34" Height="34" MinHeight="34"
+                                            Margin="2,0,0,0" VerticalAlignment="Bottom"
+                                            ToolTip="Mandar um GIF deste PC" Click="Gif_Click">
+                                        <TextBlock Text="GIF" FontSize="12" FontWeight="Bold"/>
+                                    </Button>
+                                    <!-- (1.7.0) Emojis do servidor: escolhe um e coloca o :nome: na mensagem (só aparece em servidor com emojis) -->
+                                    <Button x:Name="EmojiButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="34" Height="34" MinHeight="34" Visibility="Collapsed"
+                                            Margin="2,0,0,0" VerticalAlignment="Bottom"
+                                            ToolTip="Emojis deste servidor" Click="EmojiButton_Click">
+                                        <TextBlock Text="&#x1F600;" FontSize="17"/>
+                                    </Button>
+                                    <!-- (1.5.0) As figurinhas: as recentes, as favoritas, os pacotes, criar e importar -->
+                                    <Button x:Name="StickerButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE76E;" Width="34" Height="34" MinHeight="34"
+                                            Margin="2,0,0,0" VerticalAlignment="Bottom"
+                                            ToolTip="Figurinhas" Click="StickerButton_Click"/>
+                                    <TextBox x:Name="Composer" Tag="Conversar em #geral" MinHeight="34" MaxHeight="132" Padding="8,7" BorderThickness="0" Background="Transparent" AcceptsReturn="True"
+                                             TextWrapping="Wrap" VerticalContentAlignment="Top" MaxLength="500" VerticalScrollBarVisibility="Auto"
+                                             PreviewKeyDown="Composer_PreviewKeyDown" TextChanged="Composer_TextChanged" LostKeyboardFocus="Composer_LostFocus"/>
+                                </DockPanel>
+                            </Border>
+                            <DockPanel Margin="2,0,2,0">
+                                <TextBlock x:Name="CounterText" DockPanel.Dock="Right" Margin="0,6,0,0">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+                                            <Style.Triggers>
+                                                <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <!-- (1.7.1) Só aparece quando tem um aviso (versão antiga, gravando); as dicas de teclado saíram, como na prévia -->
+                                <TextBlock x:Name="ComposerHint" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Margin="0,6,0,0">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+                                            <Style.Triggers>
+                                                <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                             </DockPanel>
                         </StackPanel>
                     </Border>

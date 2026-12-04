@@ -76,3 +76,9 @@ public sealed class Sparkline : FrameworkElement
         dc.DrawEllipse(stroke, null, points[^1], 3.5, 3.5);
     }
 }
+
+/// <summary>(1.7.1) As alturas das barrinhas da onda da festa de música nos cartões (decorativas, sempre iguais).</summary>
+public static class MiniWave
+{
+    public static IReadOnlyList<double> Bars { get; } = Enumerable.Range(0, 22).Select(i => 6 + Math.Abs(Math.Sin(i * 1.7 + 4.5)) * 22).ToList();
+}

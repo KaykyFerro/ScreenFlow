@@ -426,6 +426,7 @@ public partial class ChatPage : UserControl, IShellPage
         PageHost.Visibility = _embedded ? Visibility.Visible : Visibility.Collapsed;
         ConversationCard.Visibility = _embedded ? Visibility.Collapsed : Visibility.Visible;
         UpdateColumns();
+        UpdateHomeNav();
     }
 
     private void PeopleToggle_Click(object sender, RoutedEventArgs e)
@@ -466,6 +467,7 @@ public partial class ChatPage : UserControl, IShellPage
         ChannelTopic.Text = room.CurrentText.Topic;
         ChannelTopic.ToolTip = room.CurrentText.Topic;
         ChannelTitle.Text = room.CurrentText.DisplayName;
+        UpdateNotifyButton();
         UpdateComposerHint();
     }
 
@@ -873,14 +875,14 @@ public partial class ChatPage : UserControl, IShellPage
         var room = AppServices.Room;
         if (DirectMode)
         {
-            ComposerHint.Text = "Enter envia · Shift+Enter pula linha · arraste arquivos para cá · só a pessoa lê";
+            ComposerHint.Text = string.Empty;
             ComposerHint.SetResourceReference(TextBlock.ForegroundProperty, "TextSubtle");
             return;
         }
         var old = room.CurrentText.IsDefaultText ? 0 : room.OldVersionCount;
         ComposerHint.Text = old switch
         {
-            0 => "Enter envia · Shift+Enter pula linha · Ctrl+V cola uma imagem · arraste arquivos para cá",
+            0 => string.Empty,
             1 => "1 pessoa está numa versão antiga do ScreenFlow e só vê o #geral",
             var n => $"{n} pessoas estão numa versão antiga do ScreenFlow e só veem o #geral",
         };
@@ -1204,12 +1206,48 @@ public partial class ChatPage : UserControl, IShellPage
 
     private void DirectButton_Click(object sender, RoutedEventArgs e)
     {
-        var direct = AppServices.Direct;
-        direct.Showing = true;
-        // Abre a conversa mais recente, como quem volta para onde estava.
-        if (direct.Current is null && direct.Conversations.FirstOrDefault() is { } latest) direct.Show(latest);
+        // (1.7.1) Como na prévia: o logo abre o Início (amigos à direita, a busca e as mensagens diretas na coluna).
+        ShowHome(HomeTab.Available);
+    }
+
+    /// <summary>(1.7.1) O Início: a coluna da esquerda vira a das mensagens diretas e os amigos abrem no centro.</summary>
+    internal void ShowHome(HomeTab tab)
+    {
+        AppServices.Direct.Showing = true;
         DirectButton.IsChecked = true;
-        BringConversationToFront();
+        _shell.Navigate(_shell.HomePage);
+        _shell.HomePage.ShowTab(tab);
+        UpdateHomeNav();
+    }
+
+    /// <summary>Qual item do topo do Início fica marcado (nenhum com uma conversa aberta no centro).</summary>
+    internal void UpdateHomeNav()
+    {
+        var home = PageHost.Content is HomePage page ? page : null;
+        HomeFriends.IsChecked = home is not null && home.Tab != HomeTab.Streams;
+        HomeStreams.IsChecked = home is not null && home.Tab == HomeTab.Streams;
+        HomeStickers.IsChecked = false;
+    }
+
+    private void HomeFriends_Click(object sender, RoutedEventArgs e) => ShowHome(HomeTab.Available);
+
+    private void HomeStreams_Click(object sender, RoutedEventArgs e) => ShowHome(HomeTab.Streams);
+
+    private void HomeStickers_Click(object sender, RoutedEventArgs e)
+    {
+        OpenStickerPacks(HomeStickers);
+        UpdateHomeNav();
+    }
+
+    /// <summary>O + de MENSAGENS DIRETAS: escolhe alguém das suas salas e servidores para conversar.</summary>
+    private void NewConversation_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = sender as UIElement, Placement = System.Windows.Controls.Primitives.PlacementMode.Right };
+        var people = AppServices.Room.AllServers.SelectMany(s => s.People).Where(p => p.CanMessage)
+            .GroupBy(p => p.Id).Select(g => g.First()).OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).Take(30).ToList();
+        foreach (var person in people) menu.Items.Add(MenuItemFor(person.Name, "\uE8BD", () => OpenDirect(person.Id, person.Name)));
+        if (people.Count == 0) menu.Items.Add(new MenuItem { Header = "Ninguém online nas suas salas para conversar agora", IsEnabled = false });
+        menu.IsOpen = true;
     }
 
     /// <summary>Entrou ou saiu das mensagens diretas: a coluna da esquerda, a conversa e a caixa de escrever mudam juntas.</summary>
@@ -1263,6 +1301,7 @@ public partial class ChatPage : UserControl, IShellPage
         EmptyGlyph.Text = "@";
         ArchivePill.Visibility = Visibility.Collapsed;
         PeopleToggle.ToolTip = "Mostrar ou esconder quem é a pessoa da conversa";
+        UpdateNotifyButton();
         ChannelTitle.Text = row?.Name ?? "Mensagens diretas";
         ChannelTopic.Text = row?.StatusText ?? (direct.Problem ?? "Escolha uma conversa na lista, ou comece uma pelo balão ao lado de alguém do servidor.");
         ChannelTopic.ToolTip = ChannelTopic.Text;

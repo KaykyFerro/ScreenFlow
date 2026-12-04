@@ -89,10 +89,24 @@ public partial class ChatPage
         OpenStickerPanel();
     }
 
+    /// <summary>(1.7.1) "Pacotes de figurinhas" no Início: o mesmo painel (criar, importar e organizar), ao lado da coluna.</summary>
+    internal void OpenStickerPacks(UIElement anchor)
+    {
+        StickerPopup.PlacementTarget = anchor;
+        StickerPopup.Placement = System.Windows.Controls.Primitives.PlacementMode.Right;
+        StickerPopup.HorizontalOffset = 8;
+        StickerPopup.VerticalOffset = -40;
+        _stickerClosedOnButton = false;
+        RefreshStickerPanel(keepScroll: false);
+        StickerPopup.IsOpen = true;
+    }
+
     private void OpenStickerPanel()
     {
-        if (!StickerButton.IsEnabled || ComposerRow.Visibility != Visibility.Visible || !IsVisible) return;
+        if (!StickerButton.IsEnabled || ComposerBox.Visibility != Visibility.Visible || !IsVisible) return;
         // Em cima da caixa de escrever, com a borda direita junto da dela.
+        StickerPopup.PlacementTarget = ComposerRow;
+        StickerPopup.Placement = System.Windows.Controls.Primitives.PlacementMode.Top;
         StickerPopup.HorizontalOffset = ComposerRow.ActualWidth - StickerPanelWidth + 14;
         StickerPopup.VerticalOffset = 12;
         _stickerClosedOnButton = false;

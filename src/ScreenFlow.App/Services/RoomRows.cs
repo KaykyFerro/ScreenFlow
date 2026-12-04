@@ -210,7 +210,8 @@ public sealed class VoiceMemberRow(Guid id) : RoomRowBase, IRoomRow
     public string Name { get => _name; private set => Set(ref _name, value, nameof(Name), nameof(Initial), nameof(DisplayName), nameof(Hint)); }
     public string Initial => AvatarColors.Initial(_name);
     public ImageSource? Photo { get => _photo; set => Set(ref _photo, value, nameof(Photo)); }
-    public string DisplayName => _isMe ? $"{_name} (você)" : _name;
+    // (1.7.1) Só o nome, como na prévia (a dica diz que é você).
+    public string DisplayName => _name;
     public bool IsMe { get => _isMe; private set => Set(ref _isMe, value, nameof(IsMe), nameof(DisplayName), nameof(LocallyMuted), nameof(Hint)); }
     public bool Muted { get => _muted; private set => Set(ref _muted, value, nameof(Muted), nameof(ShowMuted)); }
     public bool Deafened { get => _deafened; private set => Set(ref _deafened, value, nameof(Deafened), nameof(ShowMuted)); }
@@ -231,6 +232,23 @@ public sealed class VoiceMemberRow(Guid id) : RoomRowBase, IRoomRow
     public string Hint => _isMe ? "Você" : LocallyMuted ? $"{_name} · silenciado só para você (botão direito para mudar)"
         : VolumeChanged ? $"{_name} · volume {_volume * 100:0}% para você (botão direito para mudar)"
         : $"{_name} · botão direito para mudar o volume só para você";
+
+    private bool _live;
+    private bool _party;
+    private string _time = string.Empty;
+
+    /// <summary>(1.7.1) Transmitindo tela ou câmera (a etiqueta AO VIVO no canal de voz).</summary>
+    public bool IsLive => _live;
+    /// <summary>(1.7.1) Numa festa de música (o 🎵 no canal de voz).</summary>
+    public bool IsParty => _party;
+    /// <summary>(1.7.1) Há quanto tempo você está no canal (só na sua linha).</summary>
+    public string TimeText { get => _time; set => Set(ref _time, value, nameof(TimeText)); }
+
+    public void SetLive(bool live, bool party)
+    {
+        Set(ref _live, live, nameof(IsLive));
+        Set(ref _party, party, nameof(IsParty));
+    }
 
     public void Update(VoiceMemberState state)
     {
@@ -260,11 +278,14 @@ public sealed class TextChannelRow(RoomChannel channel) : RoomRowBase
     public string Name => Channel.Name;
 
     /// <summary>(1.5.0) O nome que aparece (num servidor por rede, o nome guardado no servidor; nas outras salas, o próprio nome).</summary>
-    public string DisplayName { get => _displayName ?? Name; set => Set(ref _displayName, value, nameof(DisplayName)); }
+    public string DisplayName { get => _displayName ?? Name; set => Set(ref _displayName, value, nameof(DisplayName), nameof(IsAnnouncements)); }
 
     /// <summary>(1.5.0) O nome do servidor por rede deste canal (null na sala da rede).</summary>
     public string? SpaceName { get => _spaceName; set => Set(ref _spaceName, value, nameof(SpaceName), nameof(Topic), nameof(CanEdit), nameof(CanDelete)); }
     public bool IsDefaultText => RoomChannels.IsDefaultText(Channel.Name);
+
+    /// <summary>(1.7.1) Canal de anúncios/avisos com o 📢 no lugar do #, como na prévia.</summary>
+    public bool IsAnnouncements => VoiceChannelRow.ContainsAny(DisplayName, "anúncio", "anuncio", "aviso", "novidade");
     public ObservableCollection<ChatRow> Messages { get; } = [];
 
     /// <summary>Está na lista de canais agora.</summary>
@@ -338,12 +359,24 @@ public sealed class VoiceChannelRow : RoomRowBase
     public string Name => Channel.Name;
 
     /// <summary>(1.5.0) O nome que aparece.</summary>
-    public string DisplayName { get => _displayName ?? Name; set => Set(ref _displayName, value, nameof(DisplayName), nameof(Hint)); }
+    public string DisplayName { get => _displayName ?? Name; set => Set(ref _displayName, value, nameof(DisplayName), nameof(Hint), nameof(Glyph), nameof(IsStage)); }
 
     /// <summary>(1.5.0) O nome do servidor por rede deste canal (null na sala da rede).</summary>
     public string? SpaceName { get => _spaceName; set => Set(ref _spaceName, value, nameof(SpaceName), nameof(Hint), nameof(CanEdit), nameof(CanDelete)); }
 
     public ObservableCollection<VoiceMemberRow> Members { get; } = [];
+
+    /// <summary>(1.7.1) O Palco (um fala, todos ouvem) tem o microfone no lugar do alto-falante, como na prévia.</summary>
+    public bool IsStage => StageRules.IsStage(Name) || StageRules.IsStage(DisplayName);
+
+    /// <summary>(1.7.1) O ícone do canal: Palco 🎙, música 🎵, afk 💤, os outros 🔊.</summary>
+    public string Glyph => IsStage ? "\uE720"
+        : ContainsAny(DisplayName, "músic", "music", "rádio", "radio", "festa") ? "\uE8D6"
+        : ContainsAny(DisplayName, "afk", "ausente") ? "\uE708" : "\uE767";
+
+    internal static bool ContainsAny(string text, params string[] parts)
+        => parts.Any(p => text.Contains(p, StringComparison.CurrentCultureIgnoreCase));
+
     public bool HasMembers => Members.Count > 0;
     public string CountText => Members.Count == 0 ? string.Empty : Members.Count.ToString(CultureInfo.InvariantCulture);
 
@@ -386,9 +419,15 @@ public sealed class VoiceChannelRow : RoomRowBase
     {
         _clock?.Stop();
         Notify(nameof(TimeText));
+        foreach (var member in Members) member.TimeText = string.Empty;
     }
 
-    private void OnClockTick(object? sender, EventArgs e) => Notify(nameof(TimeText));
+    private void OnClockTick(object? sender, EventArgs e)
+    {
+        Notify(nameof(TimeText));
+        // (1.7.1) O seu tempo também aparece na sua linha, como na prévia.
+        foreach (var member in Members) member.TimeText = member.IsMe ? TimeText : string.Empty;
+    }
 
     public bool IsMine { get => _mine; set => Set(ref _mine, value, nameof(IsMine), nameof(Hint), nameof(CanEdit)); }
     /// <summary>(1.4.1) É um canal do servidor (qualquer pessoa nele muda o nome ou apaga).</summary>

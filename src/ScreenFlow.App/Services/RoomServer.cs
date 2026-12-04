@@ -506,6 +506,9 @@ public sealed partial class RoomServer : IEmojiSource
     /// <summary>O que este PC mostra para a sala (transmissão, assistindo). O nome e a foto vêm sempre das configurações.</summary>
     public void UpdateLocal(RoomLocalState state)
     {
+        // (1.7.1) Para o AO VIVO e o 🎵 ao lado do seu nome no canal de voz.
+        _selfLive = state.Live;
+        _selfLiveMode = state.LiveMode;
         if (_room is not { } room) return;
         room.UpdateLocal(WithPresence(state with { Name = SelfName, Avatar = SelfAvatarRef() }));
     }
@@ -1422,6 +1425,9 @@ public sealed partial class RoomServer : IEmojiSource
         Sync(VoiceMembers, (byChannel.GetValueOrDefault(focus) ?? []).Select(s => (s.Id, s)), MemberRow, UpdateMember);
     }
 
+    private bool _selfLive;
+    private StreamMode _selfLiveMode;
+
     private VoiceMemberRow MemberRow(Guid id)
     {
         if (!_memberRows.TryGetValue(id, out var row)) _memberRows[id] = row = new VoiceMemberRow(id);
@@ -1432,6 +1438,10 @@ public sealed partial class RoomServer : IEmojiSource
     {
         row.Update(state);
         row.Photo = PhotoOf(state.Id);
+        // (1.7.1) AO VIVO ou 🎵 (festa de música) ao lado do nome no canal de voz, como na prévia.
+        var (live, mode) = state.IsMe ? (_selfLive, _selfLiveMode)
+            : _peers.TryGetValue(state.Id, out var peer) ? (peer.Presence.Live, peer.Presence.LiveMode) : (false, StreamMode.Screen);
+        row.SetLive(live && mode != StreamMode.AudioOnly, live && mode == StreamMode.AudioOnly);
         row.Volume = state.IsMe ? 1 : PeerVolume(state.Id);
     }
 

@@ -187,4 +187,15 @@ public partial class ChatPage
     {
         if ((sender as FrameworkElement)?.DataContext is MemberItem { Person: { } person }) OpenDirect(person.Id, person.Name);
     }
+
+    /// <summary>(1.7.1) Clicar no título de uma categoria (▾ CANAIS DE TEXTO) recolhe ou abre os canais dela, como no Discord.</summary>
+    private void Category_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not DockPanel { Tag: FrameworkElement list } header) return;
+        if (e.OriginalSource is DependencyObject source && FindAncestor<Button>(source) is not null) return;
+        var open = list.Visibility != Visibility.Visible;
+        list.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        if (header.Children.OfType<TextBlock>().FirstOrDefault() is { } title)
+            title.Text = (open ? "▾ " : "▸ ") + title.Text[2..];
+    }
 }
