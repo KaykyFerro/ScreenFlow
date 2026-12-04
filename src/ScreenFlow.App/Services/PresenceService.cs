@@ -17,8 +17,9 @@ public enum HotkeyAction { ToggleMute = 1, ToggleDeafen = 2, ToggleDoNotDisturb 
 /// escutam <see cref="Changed"/>; a sala (RoomService) recebe o status e a atividade sozinha.
 /// </summary>
 /// <remarks>
-/// Privacidade: a atividade é só o nome do programa (nunca o título da janela), some com o status Invisível e com a opção
-/// desligada, e nunca sai deste PC se a opção está desligada. Nada disso é guardado em disco além das configurações.
+/// Privacidade: a atividade é só o nome do programa (nunca o título da janela) e só de programa em tela cheia (jogos e
+/// vídeos; um navegador, um gerenciador de senhas ou uma conversa numa janela comum não aparecem), some com o status
+/// Invisível e com a opção desligada, e nunca sai deste PC se a opção está desligada. Nada disso é guardado em disco além das configurações.
 /// </remarks>
 public sealed class PresenceService
 {
@@ -203,6 +204,9 @@ public sealed class PresenceService
             if (window == IntPtr.Zero) return (null, false);
             GetWindowThreadProcessId(window, out var pid);
             if (pid == 0 || pid == Environment.ProcessId) return (null, true);
+            // (1.7.0) Só programa em tela cheia conta (jogo, vídeo): a presença vai para todo mundo das salas, inclusive
+            // quem você não conhece na rede do Radmin, então o programa de uma janela comum fica só neste PC.
+            if (!CoversMonitor(window)) return (null, true);
             if (_names.TryGetValue((int)pid, out var cached)) return (cached.Name.Length == 0 ? null : cached.Name, true);
             using var process = Process.GetProcessById((int)pid);
             var path = process.MainModule?.FileName;
@@ -323,6 +327,42 @@ public sealed class PresenceService
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
+
+    /// <summary>A janela cobre o monitor inteiro (tela cheia de verdade ou sem bordas, como os jogos e os players de vídeo).</summary>
+    private static bool CoversMonitor(IntPtr window)
+    {
+        if (!GetWindowRect(window, out var rect)) return false;
+        var monitor = MonitorFromWindow(window, 0); // MONITOR_DEFAULTTONULL
+        if (monitor == IntPtr.Zero) return false;
+        var info = new MonitorInfo { Size = (uint)Marshal.SizeOf<MonitorInfo>() };
+        if (!GetMonitorInfo(monitor, ref info)) return false;
+        var screen = info.Monitor;
+        return rect.Left <= screen.Left && rect.Top <= screen.Top && rect.Right >= screen.Right && rect.Bottom >= screen.Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect
+    {
+        public int Left, Top, Right, Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public uint Size;
+        public NativeRect Monitor;
+        public NativeRect Work;
+        public uint Flags;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr window, out NativeRect rect);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);

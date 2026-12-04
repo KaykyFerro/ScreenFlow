@@ -10,6 +10,7 @@ O que existe no código desta branch (nada aqui é plano):
 
 ## Atividade detectada
 - `PresenceService` olha a cada 4 s o programa em primeiro plano e manda **só o nome do programa** (nome do produto do executável, ou o nome do arquivo). **Nunca o título da janela.**
+- Só conta programa **em tela cheia** (a janela cobre o monitor inteiro, como jogos e vídeos). Navegador, gerenciador de senhas, conversa ou qualquer programa numa janela comum não aparecem: a presença vai para todo mundo das salas, inclusive desconhecidos da rede do Radmin.
 - Programas do Windows e o próprio ScreenFlow são ignorados (`ActivityNames`). O nome só vale depois de aparecer duas vezes seguidas e fica por até 3 minutos se o jogo vai para segundo plano.
 - Opção **"Mostrar o que estou usando"** (ligada por padrão): desligada, nada sai deste PC.
 

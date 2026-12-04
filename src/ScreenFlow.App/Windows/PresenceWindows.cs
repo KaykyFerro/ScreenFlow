@@ -236,7 +236,7 @@ public static class PresenceSettingsDialog
 
         // Atividade e ausência
         body.Children.Add(Section("Atividade e ausência"));
-        var activity = Toggle("Mostrar o que estou usando", "O nome do programa em primeiro plano (como um jogo) aparece para os outros. Nunca o título da janela. Some com o status Invisível.", settings.ShowActivity,
+        var activity = Toggle("Mostrar o que estou usando", "O nome do programa em tela cheia (um jogo ou um vídeo) aparece para os outros. Programas em janela comum e o título da janela nunca aparecem. Some com o status Invisível.", settings.ShowActivity,
             on => { settings.ShowActivity = on; AppServices.Settings.Save(); });
         body.Children.Add(activity);
         var idle = new ComboBox { Width = 170, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
