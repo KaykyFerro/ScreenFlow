@@ -518,8 +518,10 @@ public partial class ChatPage : UserControl, IShellPage
 
     private async void VoiceChannel_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is not VoiceChannelRow channel || channel.IsCurrent) return;
-        await JoinVoiceAsync(channel.Name);
+        if ((sender as FrameworkElement)?.DataContext is not VoiceChannelRow channel) return;
+        // O canal em que você já está só traz a chamada de volta para o centro da janela.
+        if (channel.IsCurrent) _shell.OpenCall();
+        else await JoinVoiceAsync(channel.Name);
     }
 
     private void VoiceChannel_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
@@ -541,7 +543,11 @@ public partial class ChatPage : UserControl, IShellPage
 
     private async Task JoinVoiceAsync(string channel)
     {
-        if (await AppServices.Room.JoinVoiceAsync(channel) is not { } error) return;
+        if (await AppServices.Room.JoinVoiceAsync(channel) is not { } error)
+        {
+            _shell.OpenCall();
+            return;
+        }
         _shell.Toast(error, ToastKind.Warning, "Escolher o microfone", () => _shell.OpenSettings(SettingsTab.Voice));
     }
 
