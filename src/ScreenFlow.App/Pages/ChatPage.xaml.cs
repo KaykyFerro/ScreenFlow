@@ -673,6 +673,12 @@ public partial class ChatPage : UserControl, IShellPage
 
     private void Composer_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // (1.7.0) A lista de menções (@) fica com as setas, Tab, Enter e Esc enquanto está aberta.
+        if (MentionKey(e))
+        {
+            e.Handled = true;
+            return;
+        }
         // (1.6.0) Esc cancela a resposta.
         if (e.Key == Key.Escape && _reply is not null && _stickerDraft is null)
         {
@@ -804,6 +810,7 @@ public partial class ChatPage : UserControl, IShellPage
     {
         UpdateComposer();
         NotifyTyping();
+        UpdateMentions();
     }
 
     private void UpdateComposer()

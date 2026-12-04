@@ -473,6 +473,19 @@ public sealed class ChatRow : RoomRowBase
 
     public bool HasReactions => Reactions.Count > 0;
 
+    /// <summary>Dá para reagir e fixar: só nas mensagens dos canais (as das conversas privadas não).</summary>
+    public bool CanReact => DirectPeer is null;
+
+    /// <summary>O começo do texto, para as listas de busca, fixadas e respostas.</summary>
+    public string Snippet
+    {
+        get
+        {
+            var text = Text.Length > 0 ? string.Join(' ', Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)) : "Imagem, arquivo ou figurinha";
+            return text.Length > 110 ? text[..110] + "…" : text;
+        }
+    }
+
     /// <summary>Você fixou esta mensagem (só neste PC).</summary>
     public bool IsPinned { get => _pinned; set => Set(ref _pinned, value, nameof(IsPinned)); }
 

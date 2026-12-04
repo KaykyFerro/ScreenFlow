@@ -153,6 +153,7 @@ public partial class ChatPage
         {
             if (!DirectMode) menu.Items.Add(MenuItemFor("Responder", "", () => StartReply(message)));
         }
+        AddExtraMenuItems(menu, message);
         if (message.Text.Length > 0) menu.Items.Add(MenuItemFor("Copiar o texto", "", () => CopyText(message.Text, "Texto copiado.")));
         if (message.Invite is { } invite) menu.Items.Add(MenuItemFor("Copiar o convite", "", () => CopyText(invite.Code, "Convite copiado.")));
         if (server is not null && message.DirectPeer is null)
