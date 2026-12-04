@@ -725,6 +725,18 @@ public sealed class SpaceGovernanceState
         new Dictionary<string, SpaceRole> { [SpaceRole.EveryoneId] = SpaceRole.Everyone() },
         new Dictionary<Guid, MemberGrant>(), new Dictionary<Guid, SpaceSanction>(), null);
 
+    /// <summary>
+    /// (1.7.1) Só para a demonstração e as capturas de tela do app: um dono e cargos sem assinatura nenhuma. Nunca sai do
+    /// PC nem passa pela conferência das assinaturas: o estado de verdade só nasce de <see cref="SpaceGovernance"/>.
+    /// </summary>
+    public static SpaceGovernanceState Preview(Guid owner, IReadOnlyList<SpaceRole> roles, IReadOnlyDictionary<Guid, IReadOnlyList<string>> members)
+    {
+        var byId = new Dictionary<string, SpaceRole> { [SpaceRole.EveryoneId] = SpaceRole.Everyone() };
+        foreach (var role in roles) byId[role.Id] = role;
+        var grants = members.ToDictionary(m => m.Key, m => new MemberGrant([], m.Value));
+        return new SpaceGovernanceState(new SpaceCharter(owner, [], 0, 0, []), byId, grants, new Dictionary<Guid, SpaceSanction>(), null);
+    }
+
     public SpaceCharter? Charter { get; }
     public Guid? Owner => Charter?.Owner;
     public byte[]? OwnerKey => Charter?.OwnerKey;

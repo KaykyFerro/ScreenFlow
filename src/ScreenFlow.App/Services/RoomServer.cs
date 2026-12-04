@@ -2185,6 +2185,15 @@ public sealed partial class RoomServer : IEmojiSource
             People.Add(RoomPersonRow.Demo(julia, "Júlia", "Ao vivo · tela e áudio", true, StreamMode.Screen, "26.83.40.21", false));
             People.Add(RoomPersonRow.Demo(teco, "Teco", "Online · na voz: Ranqueada", false, StreamMode.Screen, null, true));
             _demoOnline = People.Count + 1;
+            // (1.7.1) Cargos de exemplo, como na prévia: você é o dono, a Júlia é Admin e o Rafa é Moderador; dois offline.
+            _demoRules = SpaceGovernanceState.Preview(SelfId,
+                [new SpaceRole("admin", "Admin", 0x22D3EE, SpacePermissions.Governing, 20), new SpaceRole("mod", "Moderador", 0xA78BFA, SpacePermission.Kick, 10)],
+                new Dictionary<Guid, IReadOnlyList<string>> { [julia] = ["admin"], [rafa] = ["mod"] });
+            _members = new SpaceMemberDirectory(
+            [
+                new SpaceKnownMember(new Guid("1c3e5a7b-9d2f-4b6a-8e1c-3f5a7b9d2e48"), "Gabi", null, now.AddDays(-2)),
+                new SpaceKnownMember(new Guid("8e6c4a2b-7d5f-4e3a-9b1c-6a4e2c8b5d59"), "Nando", null, now.AddDays(-5)),
+            ]);
             _demoChannels.Clear();
             _demoMembers.Clear();
             if (ranked is not null)

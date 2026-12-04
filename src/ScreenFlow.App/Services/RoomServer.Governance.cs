@@ -42,7 +42,10 @@ public sealed partial class RoomServer
     public SpaceMemberDirectory? KnownMembers => _members;
 
     /// <summary>Como o servidor está agora (quem é o dono, os cargos, quem está expulso).</summary>
-    public SpaceGovernanceState Rules => _governance?.State ?? SpaceGovernanceState.Unowned;
+    public SpaceGovernanceState Rules => _demoRules ?? _governance?.State ?? SpaceGovernanceState.Unowned;
+
+    /// <summary>(1.7.1) Os cargos de exemplo das capturas de tela (só no modo de demonstração).</summary>
+    private SpaceGovernanceState? _demoRules;
 
     /// <summary>Você pode fazer isto neste servidor (na sala da rede, sempre: lá não há cargos).</summary>
     public bool Can(SpacePermission permission) => !IsSpace || Rules.Can(SelfId, permission);
