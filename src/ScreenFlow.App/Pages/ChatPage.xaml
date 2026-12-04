@@ -325,7 +325,7 @@
 
     <!-- Como no Discord: os servidores na barra da esquerda (1.5.0), os canais do servidor aberto, a conversa do canal no
          meio e quem está nele à direita. Só a conversa rola; a caixa de escrever fica sempre embaixo. -->
-    <Grid Margin="24,18,24,24" MaxWidth="1680">
+    <Grid Margin="14,12,14,14">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="*"/>
@@ -507,6 +507,8 @@
                                             <Border x:Name="Row" CornerRadius="8" Height="34" Padding="9,0,8,0" Background="Transparent" Cursor="Hand"
                                                     ToolTip="{Binding Hint}" MouseLeftButtonUp="VoiceChannel_MouseLeftButtonUp" MouseRightButtonUp="VoiceChannel_MouseRightButtonUp">
                                                 <DockPanel>
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding TimeText}" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="6,0,0,0"
+                                                               Foreground="{DynamicResource Success}" FontWeight="SemiBold"/>
                                                     <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="6,0,0,0"/>
                                                     <TextBlock x:Name="Glyph" Style="{StaticResource Icon}" Text="&#xE767;" FontSize="15" Width="16" Foreground="{DynamicResource TextSubtle}"/>
                                                     <TextBlock x:Name="ChannelName" Text="{Binding DisplayName}" FontSize="14" Margin="8,0,0,0" VerticalAlignment="Center"
@@ -619,6 +621,9 @@
                     </ScrollViewer>
                 </Grid>
             </Border>
+
+            <!-- (1.7.0) As outras telas (Visão geral, Transmissão, Assistir...) abrem aqui, no lugar da conversa -->
+            <ContentControl x:Name="PageHost" Grid.Column="2" Grid.ColumnSpan="3" Focusable="False" Visibility="Collapsed"/>
 
             <!-- ───────────── Conversa do canal (dá para soltar uma imagem aqui para mandar) ───────────── -->
             <Border x:Name="ConversationCard" Grid.Column="2" Style="{StaticResource Card}" Margin="0" Padding="0" AllowDrop="True"

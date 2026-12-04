@@ -302,7 +302,48 @@ public sealed class VoiceChannelRow : RoomRowBase
     public string CountText => Members.Count == 0 ? string.Empty : Members.Count.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>Você está neste canal.</summary>
-    public bool IsCurrent { get => _current; set => Set(ref _current, value, nameof(IsCurrent), nameof(Hint)); }
+    public bool IsCurrent
+    {
+        get => _current;
+        set
+        {
+            if (_current == value) return;
+            Set(ref _current, value, nameof(IsCurrent), nameof(Hint));
+            if (value) StartClock(); else StopClock();
+        }
+    }
+
+    // (1.7.0) Tempo conectado neste canal (h:mm:ss), mostrado ao lado do nome enquanto você está nele.
+    private DateTime _since;
+    private System.Windows.Threading.DispatcherTimer? _clock;
+
+    /// <summary>O tempo desde que você entrou no canal; vazio quando você não está nele.</summary>
+    public string TimeText => _current ? FormatElapsed(DateTime.UtcNow - _since) : string.Empty;
+
+    public static string FormatElapsed(TimeSpan span)
+    {
+        if (span < TimeSpan.Zero) span = TimeSpan.Zero;
+        return string.Create(CultureInfo.InvariantCulture, $"{(int)span.TotalHours}:{span.Minutes:00}:{span.Seconds:00}");
+    }
+
+    private void StartClock()
+    {
+        _since = DateTime.UtcNow;
+        _clock ??= new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _clock.Tick -= OnClockTick;
+        _clock.Tick += OnClockTick;
+        _clock.Start();
+        Notify(nameof(TimeText));
+    }
+
+    private void StopClock()
+    {
+        _clock?.Stop();
+        Notify(nameof(TimeText));
+    }
+
+    private void OnClockTick(object? sender, EventArgs e) => Notify(nameof(TimeText));
+
     public bool IsMine { get => _mine; set => Set(ref _mine, value, nameof(IsMine), nameof(Hint), nameof(CanEdit)); }
     /// <summary>(1.4.1) É um canal do servidor (qualquer pessoa nele muda o nome ou apaga).</summary>
     public bool OnServer { get => _onServer; set => Set(ref _onServer, value, nameof(OnServer), nameof(Hint), nameof(CanEdit)); }

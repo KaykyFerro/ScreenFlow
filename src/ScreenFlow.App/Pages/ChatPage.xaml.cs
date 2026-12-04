@@ -368,7 +368,7 @@ public partial class ChatPage : UserControl, IShellPage
         var width = ActualWidth;
         var wide = width >= 1400;
         ChannelsColumn.Width = new GridLength(wide ? 256 : width >= 1040 ? 236 : 216);
-        var showPeople = _peopleWanted ?? width >= 1040;
+        var showPeople = !_embedded && (_peopleWanted ?? width >= 1040);
         // (1.5.0) Nas mensagens diretas, no lugar de quem está no servidor fica quem é a pessoa da conversa.
         var direct = DirectMode;
         PeopleCard.Visibility = showPeople && !direct ? Visibility.Visible : Visibility.Collapsed;
@@ -376,6 +376,18 @@ public partial class ChatPage : UserControl, IShellPage
         PeopleGap.Width = new GridLength(showPeople ? 14 : 0);
         PeopleColumn.Width = new GridLength(showPeople ? wide ? 290 : 256 : 0);
         PeopleToggle.IsChecked = showPeople;
+    }
+
+    private bool _embedded;
+
+    /// <summary>(1.7.0) Abre outra tela no centro, no lugar da conversa (null volta a conversa).</summary>
+    public void ShowEmbedded(UserControl? page)
+    {
+        _embedded = page is not null;
+        PageHost.Content = page;
+        PageHost.Visibility = _embedded ? Visibility.Visible : Visibility.Collapsed;
+        ConversationCard.Visibility = _embedded ? Visibility.Collapsed : Visibility.Visible;
+        UpdateColumns();
     }
 
     private void PeopleToggle_Click(object sender, RoutedEventArgs e)
