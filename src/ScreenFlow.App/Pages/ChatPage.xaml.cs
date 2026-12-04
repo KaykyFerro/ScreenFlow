@@ -491,7 +491,6 @@ public partial class ChatPage : UserControl, IShellPage
         DmLockLine.Visibility = Visibility.Collapsed;
         EmptyGlyph.Text = "#";
         SafetyPill.Visibility = Visibility.Collapsed;
-        DmLockLine.Visibility = row is { HasKey: true } ? Visibility.Visible : Visibility.Collapsed;
         KeyBanner.Visibility = Visibility.Collapsed;
         Composer.IsEnabled = true;
         AttachButton.IsEnabled = true;
