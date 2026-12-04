@@ -622,6 +622,9 @@
                 </Grid>
             </Border>
 
+            <!-- (1.7.0) As outras telas (Visão geral, Transmissão, Assistir...) abrem aqui, no lugar da conversa -->
+            <ContentControl x:Name="PageHost" Grid.Column="2" Grid.ColumnSpan="3" Focusable="False" Visibility="Collapsed"/>
+
             <!-- ───────────── Conversa do canal (dá para soltar uma imagem aqui para mandar) ───────────── -->
             <Border x:Name="ConversationCard" Grid.Column="2" Style="{StaticResource Card}" Margin="0" Padding="0" AllowDrop="True"
                     PreviewDragOver="Conversation_PreviewDragOver" PreviewDrop="Conversation_PreviewDrop">

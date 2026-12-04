@@ -86,7 +86,7 @@ public partial class MainWindow : Window
         AppServices.Files.Finished += OnFileFinished;
         Activated += (_, _) =>
         {
-            if (Host.Content is not Pages.ChatPage) return;
+            if (_page is not Pages.ChatPage) return;
             if (AppServices.Direct.Showing) AppServices.Direct.MarkRead();
             else AppServices.Room.MarkRead();
         };
@@ -168,9 +168,12 @@ public partial class MainWindow : Window
 
     public void Navigate(UserControl page)
     {
-        if (Host.Content == page) return;
+        if (_page == page) return;
         HidePlayers();
-        Host.Content = page;
+        _page = page;
+        // (1.7.0) A Sala da rede é a moldura da janela (servidores, canais e pessoas à esquerda); as outras telas abrem no centro dela.
+        if (Host.Content != ChatPage) Host.Content = ChatPage;
+        ChatPage.ShowEmbedded(page is Pages.ChatPage ? null : page);
         var (nav, title) = page switch
         {
             Pages.TransmitPage => (NavTransmit, "Transmissão"),
@@ -185,20 +188,8 @@ public partial class MainWindow : Window
         nav.IsChecked = true;
         _navigating = false;
         CrumbPage.Text = title;
-        // (1.7.0) A Sala da rede ocupa a janela: o menu recolhe sozinho nela e volta como estava ao sair (se você não mexeu nele).
-        if (page is Pages.ChatPage)
-        {
-            if (!_compact)
-            {
-                _autoCompacted = true;
-                SetCompact(true);
-            }
-        }
-        else if (_autoCompacted)
-        {
-            _autoCompacted = false;
-            SetCompact(false);
-        }
+        // (1.7.0) Com a moldura sempre na tela, o menu da esquerda fica recolhido (a menos que você o abra de propósito).
+        if (!_compact && !_sidebarChosen) SetCompact(true);
         (page as IShellPage)?.OnShown();
 
         if (!AppServices.DemoMode)
@@ -377,7 +368,7 @@ public partial class MainWindow : Window
                 var result = await AppServices.AutoConfigureAsync();
                 Toast($"Configurado para este PC: {result.Resolution.Label} a {result.Fps} FPS em {Quality.CodecLabel(result.Codec)} ({result.Encoder}).",
                     ToastKind.Success, "Ver detalhes", () => OpenSettings(SettingsTab.Stream));
-                (Host.Content as IShellPage)?.OnShown();
+                (_page as IShellPage)?.OnShown();
             }
             catch (Exception exception)
             {
@@ -589,11 +580,12 @@ public partial class MainWindow : Window
 
     // ───────────────────────── Janela ─────────────────────────
 
-    private bool _autoCompacted;
+    private bool _sidebarChosen;
+    private UserControl? _page;
 
     private void ToggleSidebar_Click(object sender, RoutedEventArgs e)
     {
-        _autoCompacted = false; // o menu agora é escolha sua
+        _sidebarChosen = true; // o menu agora é escolha sua
         SetCompact(!_compact);
     }
 
@@ -913,7 +905,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>A tela do chat está aberta e na frente de quem usa.</summary>
-    private bool ChatInFront() => Host.Content is Pages.ChatPage && IsVisible && IsActive && WindowState != WindowState.Minimized;
+    private bool ChatInFront() => _page is Pages.ChatPage && IsVisible && IsActive && WindowState != WindowState.Minimized;
 
     private void UpdateChatBadge()
     {
