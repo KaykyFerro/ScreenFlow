@@ -28,7 +28,7 @@ namespace ScreenFlow.App.Services;
 /// interface; o que chega da rede é trazido para cá antes de mexer nas listas. Quem junta os servidores é o
 /// <see cref="RoomService"/>.
 /// </summary>
-public sealed partial class RoomServer
+public sealed partial class RoomServer : IEmojiSource
 {
     private static readonly TimeSpan GroupWindow = TimeSpan.FromMinutes(5);
     private static readonly StringComparer Names = StringComparer.Create(CultureInfo.GetCultureInfo("pt-BR"), ignoreCase: true);
@@ -526,6 +526,7 @@ public sealed partial class RoomServer
             // O cabeçalho dos canais também mostra a foto: atualiza na hora em que ela chega.
             Changed?.Invoke();
         }
+        if (IsSpace && Rules.Emojis.Values.Any(e => e.Icon.Id == id)) RefreshEmojiRows();
         var referenced = false;
         var voiced = false;
         var stuck = false;
@@ -1618,6 +1619,7 @@ public sealed partial class RoomServer
             ChannelName = name,
             ServerId = Space?.Id,
             ServerName = IsSpace ? DisplayName : null,
+            Emojis = IsSpace ? this : null,
             ChannelDisplay = TextChannelName(name),
             MentionsMe = message.AuthorId != SelfId && ChatMentions.Mentions(message.Caption, SelfName),
         };

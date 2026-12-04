@@ -25,6 +25,7 @@ public static class ServerRolesWindow
         Server,
         Roles,
         People,
+        Emojis,
     }
 
     public static void Show(Window? owner, RoomServer server, Section section = Section.Server)
@@ -40,10 +41,12 @@ public static class ServerRolesWindow
         var serverTab = Segment("Servidor");
         var rolesTab = Segment("Cargos");
         var peopleTab = Segment("Pessoas");
+        var emojisTab = Segment("Emojis");
         var segments = new StackPanel { Orientation = Orientation.Horizontal };
         segments.Children.Add(serverTab);
         segments.Children.Add(rolesTab);
         segments.Children.Add(peopleTab);
+        segments.Children.Add(emojisTab);
         var switcher = new Border
         {
             Child = segments,
@@ -77,6 +80,7 @@ public static class ServerRolesWindow
             {
                 Section.Roles => RolesPanel(server, Report, selectedRole, Rerender),
                 Section.People => PeoplePanel(window, server, Report),
+                Section.Emojis => EmojisPanel(window, server, Report, Rerender),
                 _ => ServerPanel(window, server, Report),
             };
         }
@@ -89,9 +93,11 @@ public static class ServerRolesWindow
         serverTab.IsChecked = section == Section.Server;
         rolesTab.IsChecked = section == Section.Roles;
         peopleTab.IsChecked = section == Section.People;
+        emojisTab.IsChecked = section == Section.Emojis;
         serverTab.Checked += (_, _) => { current = Section.Server; Render(); };
         rolesTab.Checked += (_, _) => { current = Section.Roles; Render(); };
         peopleTab.Checked += (_, _) => { current = Section.People; Render(); };
+        emojisTab.Checked += (_, _) => { current = Section.Emojis; Render(); };
         // Chegou registro novo (de outra pessoa ou o seu, conferido): a tela mostra o que vale agora.
         void OnChanged()
         {
@@ -529,6 +535,78 @@ public static class ServerRolesWindow
         if (danger) button.Style = (Style)Application.Current.FindResource("DangerButton");
         button.Click += (_, _) => click();
         return button;
+    }
+
+    // ───────────────────────── Emojis ─────────────────────────
+
+    private static FrameworkElement EmojisPanel(Window window, RoomServer server, Action<string?> report, Action rerender)
+    {
+        var canEdit = server.Can(SpacePermission.ManageEmojis);
+        var panel = new StackPanel();
+        panel.Children.Add(Label("Emojis do servidor"));
+        panel.Children.Add(Caption(canEdit
+            ? $"Imagens que todo mundo do servidor usa no chat (escrevendo :nome:, ou pelo botão de emojis) e nas reações. Até {SpaceEmojis.MaxPerServer} emojis."
+            : "Imagens que todo mundo do servidor usa no chat (escrevendo :nome:, ou pelo botão de emojis) e nas reações. Quem tem o poder de Gerenciar emojis manda os novos.", 0));
+        var emojis = server.Emojis;
+        if (emojis.Count == 0) panel.Children.Add(Caption("Este servidor ainda não tem emojis.", 12));
+        foreach (var emoji in emojis)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+            var picture = new Border { Width = 36, Height = 36, CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 12, 0) };
+            picture.SetResourceReference(Border.BackgroundProperty, "SurfaceSunken");
+            picture.Child = server.EmojiImage(emoji) is { } image
+                ? new Image { Source = image, Margin = new Thickness(3), Stretch = Stretch.Uniform }
+                : new TextBlock { Text = "…", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(picture, Dock.Left);
+            row.Children.Add(picture);
+            if (canEdit)
+            {
+                var remove = new Button { Content = "Apagar", MinWidth = 80, VerticalAlignment = VerticalAlignment.Center };
+                DockPanel.SetDock(remove, Dock.Right);
+                var slot = emoji.Slot;
+                remove.Click += (_, _) =>
+                {
+                    if (server.RemoveEmoji(slot) is { } problem) report(problem);
+                    else rerender();
+                };
+                row.Children.Add(remove);
+            }
+            row.Children.Add(new TextBlock { Text = emoji.Code, VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+            panel.Children.Add(row);
+        }
+        if (canEdit)
+        {
+            panel.Children.Add(Label("Mandar um emoji novo", 20));
+            var nameBox = new TextBox { MaxLength = SpaceEmojis.MaxNameLength, Tag = "nome (letras minúsculas, números e _)" };
+            panel.Children.Add(nameBox);
+            var choose = new Button { Content = "Escolher a imagem e mandar…", MinWidth = 190, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 10, 0, 0) };
+            choose.Click += (_, _) =>
+            {
+                var name = SpaceEmojis.CleanName(nameBox.Text);
+                if (name.Length < SpaceEmojis.MinNameLength)
+                {
+                    report($"Dê um nome ao emoji ({SpaceEmojis.MinNameLength} a {SpaceEmojis.MaxNameLength} letras minúsculas, números ou _).");
+                    return;
+                }
+                var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Escolha a imagem do emoji", Filter = ImageTools.FileFilter };
+                if (dialog.ShowDialog(window) != true) return;
+                try
+                {
+                    var image = ImageTools.LoadFile(dialog.FileName, ImageTools.EmojiSide * 4);
+                    var problem = server.AddEmoji(name, ImageTools.MakeEmoji(image));
+                    if (problem is not null) report(problem);
+                    else rerender();
+                }
+                catch (System.IO.InvalidDataException exception) { report(exception.Message); }
+                catch (Exception exception)
+                {
+                    Log.Warn($"Emoji do servidor: {exception}");
+                    report("Não deu para usar essa imagem como emoji.");
+                }
+            };
+            panel.Children.Add(choose);
+        }
+        return panel;
     }
 
     private static RadioButton Segment(string text)

@@ -1192,6 +1192,7 @@ public partial class ChatPage : UserControl, IShellPage
     private void OnDirectModeChanged()
     {
         SwitchComposer();
+        UpdateEmojiButton();
         _stickToBottom = true;
         ShowChannel();
         UpdateAll();

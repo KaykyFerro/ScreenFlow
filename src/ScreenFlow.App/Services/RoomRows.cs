@@ -527,8 +527,9 @@ public sealed class ChatRow : RoomRowBase
     /// <summary>Troca as reações mostradas pelas de agora.</summary>
     internal void SetReactions(IReadOnlyList<(int Emoji, int Count, bool Mine)> now)
     {
+        _lastReactions = now;
         Reactions.Clear();
-        foreach (var (emoji, count, mine) in now) Reactions.Add(new ReactionChip(emoji, count, mine));
+        foreach (var (emoji, count, mine) in now) Reactions.Add(new ReactionChip(emoji, count, mine, Emojis));
         Notify(nameof(HasReactions));
     }
 
@@ -570,7 +571,36 @@ public sealed class ChatRow : RoomRowBase
     public bool HasBody => BodyText.Length > 0;
 
     /// <summary>O texto em pedaços, com os links separados (só http e https).</summary>
-    public IReadOnlyList<ChatTextPart> TextParts => _parts ??= ChatLinks.Split(BodyText);
+    public IReadOnlyList<ChatTextPart> TextParts => _parts ??= WithEmojis(ChatLinks.Split(BodyText));
+
+    /// <summary>(1.7.0) De onde vêm os emojis do servidor (null: nenhum, como no privado e na sala da rede).</summary>
+    internal IEmojiSource? Emojis { get; init; }
+
+    private IReadOnlyList<ChatTextPart> WithEmojis(IReadOnlyList<ChatTextPart> parts)
+    {
+        if (Emojis is not { } source || !BodyText.Contains(':', StringComparison.Ordinal)) return parts;
+        var result = new List<ChatTextPart>(parts.Count + 4);
+        foreach (var part in parts)
+        {
+            if (part.IsLink) { result.Add(part); continue; }
+            foreach (var (text, emoji) in SpaceEmojis.Split(part.Text, source.EmojiNamed)) result.Add(new ChatTextPart(text, null, emoji));
+        }
+        return result;
+    }
+
+    /// <summary>(1.7.0) Os emojis do servidor mudaram ou uma imagem chegou: o texto e as reações se refazem.</summary>
+    internal void RefreshEmojis()
+    {
+        if (Emojis is null) return;
+        if (BodyText.Contains(':', StringComparison.Ordinal))
+        {
+            _parts = null;
+            Notify(nameof(TextParts), nameof(HasPlainBody), nameof(HasLinkBody));
+        }
+        if (Reactions.Count > 0) SetReactions(_lastReactions);
+    }
+
+    private IReadOnlyList<(int Emoji, int Count, bool Mine)> _lastReactions = [];
 
     /// <summary>(1.6.3) O primeiro link da mensagem que tem player embutido (YouTube, Instagram, TikTok, Google...); null se não houver.</summary>
     public EmbedInfo? Embed
@@ -620,7 +650,7 @@ public sealed class ChatRow : RoomRowBase
     public string EmbedTitle => Embed?.Title ?? string.Empty;
     public string EmbedHint => Embed is { } e ? $"{e.Provider} · toque para assistir aqui, sem sair do ScreenFlow" : string.Empty;
 
-    private bool HasLinks => TextParts.Any(part => part.IsLink);
+    private bool HasLinks => TextParts.Any(part => part.IsLink || part.IsEmoji);
 
     /// <summary>Texto comum (selecionável).</summary>
     public bool HasPlainBody => HasBody && !HasLinks;

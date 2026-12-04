@@ -898,7 +898,10 @@
                                                         <Button x:Name="Chip" Style="{StaticResource ChipButton}" Height="26" Margin="0,0,6,4" Tag="{Binding}" ToolTip="{Binding Tip}"
                                                                 Click="Reaction_Click">
                                                             <StackPanel Orientation="Horizontal">
-                                                                <TextBlock Text="{Binding Emoji}" FontSize="13" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                                                <TextBlock Text="{Binding Emoji}" FontSize="13" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                                           Visibility="{Binding HasText, Converter={StaticResource BoolToVisibility}}"/>
+                                                                <Image Source="{Binding Image}" Width="18" Height="18" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                                       Visibility="{Binding HasImage, Converter={StaticResource BoolToVisibility}}"/>
                                                                 <TextBlock Text="{Binding Count}" FontSize="12.5" VerticalAlignment="Center"/>
                                                             </StackPanel>
                                                         </Button>
@@ -1155,6 +1158,12 @@
                                         Margin="10,0,0,0" VerticalAlignment="Bottom" BorderBrush="{DynamicResource BorderStrong}" Background="{DynamicResource SurfaceRaised}"
                                         ToolTip="Mandar um GIF deste PC" Click="Gif_Click">
                                     <TextBlock Text="GIF" FontSize="12" FontWeight="Bold"/>
+                                </Button>
+                                <!-- (1.7.0) Emojis do servidor: escolhe um e coloca o :nome: na mensagem (só aparece em servidor com emojis) -->
+                                <Button x:Name="EmojiButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="44" Height="44" Visibility="Collapsed"
+                                        Margin="10,0,0,0" VerticalAlignment="Bottom" BorderBrush="{DynamicResource BorderStrong}" Background="{DynamicResource SurfaceRaised}"
+                                        ToolTip="Emojis deste servidor" Click="EmojiButton_Click">
+                                    <TextBlock Text="&#x1F600;" FontSize="17"/>
                                 </Button>
                                 <!-- (1.5.0) As figurinhas: as recentes, as favoritas, os pacotes, criar e importar -->
                                 <Button x:Name="StickerButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE76E;" Width="44" Height="44"

@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
+using ScreenFlow.App.Services;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Room;
 
@@ -30,6 +31,14 @@ public static class LinkText
         if (e.NewValue is not IReadOnlyList<ChatTextPart> parts) return;
         foreach (var part in parts)
         {
+            // (1.7.0) Emoji do servidor: a imagem no lugar do ":nome:" (enquanto o arquivo não chega, o texto fica).
+            if (part.Emoji is { } emoji && AppServices.Room.EmojiImageFor(emoji.Icon.Id) is { } picture)
+            {
+                var image = new System.Windows.Controls.Image { Source = picture, Width = 24, Height = 24, ToolTip = emoji.Code, Stretch = System.Windows.Media.Stretch.Uniform };
+                System.Windows.Media.RenderOptions.SetBitmapScalingMode(image, System.Windows.Media.BitmapScalingMode.HighQuality);
+                block.Inlines.Add(new InlineUIContainer(image) { BaselineAlignment = BaselineAlignment.Center });
+                continue;
+            }
             if (part.Url is not { } url)
             {
                 block.Inlines.Add(new Run(part.Text));
