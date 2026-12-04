@@ -29,8 +29,23 @@ public sealed record PollStartNotice(Guid PollId, Guid Target, long Started, int
 /// <summary>O voto de quem mandou o pacote (assinado com a chave dele, como os cargos).</summary>
 public sealed record PollVoteNotice(Guid PollId, Guid Target, long Started, bool Yes, byte[] Key, byte[] Signature) : ChatControlMessage;
 
+/// <summary>
+/// (1.7.0) Quem mandou o pacote reagiu (ou tirou a reação) com o emoji de número <see cref="Emoji"/> à mensagem. Vai
+/// assinado com a chave de quem reagiu (como a exclusão) e com a hora (<see cref="Time"/>, em ms), para ninguém reagir em
+/// nome de outro nem repetir um pacote antigo.
+/// </summary>
+public sealed record ReactionNotice(Guid Author, ulong MessageId, byte Emoji, bool Add, long Time, byte[] Signature) : ChatControlMessage
+{
+    public bool Equals(ReactionNotice? other)
+        => other is not null && Author == other.Author && MessageId == other.MessageId && Emoji == other.Emoji && Add == other.Add
+           && Time == other.Time && Signature.AsSpan().SequenceEqual(other.Signature);
+
+    public override int GetHashCode() => HashCode.Combine(Author, MessageId, Emoji, Add, Time);
+}
+
 public static partial class RoomPacket
 {
+    private const byte ControlReaction = 5;
     private const byte ControlTyping = 1;
     private const byte ControlDelete = 2;
     private const byte ControlPollStart = 3;
@@ -72,6 +87,15 @@ public static partial class RoomPacket
                 buffer[offset++] = (byte)(vote.Yes ? 1 : 0);
                 vote.Key.CopyTo(buffer, offset); offset += SpaceSigner.PublicKeyBytes;
                 vote.Signature.CopyTo(buffer, offset); offset += SpaceSigner.SignatureBytes;
+                break;
+            case ReactionNotice reaction when ChatReactionSet.IsValid(reaction.Emoji) && reaction.Signature.Length == SpaceSigner.SignatureBytes:
+                buffer[offset++] = ControlReaction;
+                reaction.Author.TryWriteBytes(buffer.AsSpan(offset, 16), bigEndian: true, out _); offset += 16;
+                BinaryPrimitives.WriteUInt64BigEndian(buffer.AsSpan(offset), reaction.MessageId); offset += 8;
+                buffer[offset++] = reaction.Emoji;
+                buffer[offset++] = (byte)(reaction.Add ? 1 : 0);
+                BinaryPrimitives.WriteInt64BigEndian(buffer.AsSpan(offset), reaction.Time); offset += 8;
+                reaction.Signature.CopyTo(buffer, offset); offset += SpaceSigner.SignatureBytes;
                 break;
             default:
                 throw new ArgumentException("Aviso do chat inválido.", nameof(message));
@@ -130,6 +154,15 @@ public static partial class RoomPacket
                     rest.Slice(41 + SpaceSigner.PublicKeyBytes, SpaceSigner.SignatureBytes).ToArray());
                 return true;
             }
+            case ControlReaction:
+            {
+                if (rest.Length != 34 + SpaceSigner.SignatureBytes) return false;
+                var author = new Guid(rest[..16], bigEndian: true);
+                if (author == Guid.Empty || !ChatReactionSet.IsValid(rest[24]) || rest[25] > 1) return false;
+                message = new ReactionNotice(author, BinaryPrimitives.ReadUInt64BigEndian(rest[16..]), rest[24], rest[25] == 1,
+                    BinaryPrimitives.ReadInt64BigEndian(rest[26..]), rest.Slice(34, SpaceSigner.SignatureBytes).ToArray());
+                return true;
+            }
             default:
                 return false;
         }
@@ -148,6 +181,20 @@ public static class ChatControlSigning
         actor.TryWriteBytes(data.AsSpan(9, 16), bigEndian: true, out _);
         author.TryWriteBytes(data.AsSpan(25, 16), bigEndian: true, out _);
         BinaryPrimitives.WriteUInt64BigEndian(data.AsSpan(41), messageId);
+        return data;
+    }
+
+    /// <summary>(1.7.0) A assinatura da reação prende quem reagiu, a mensagem, o emoji, se é colocar ou tirar e a hora.</summary>
+    public static byte[] ReactionStatement(Guid actor, Guid author, ulong messageId, byte emoji, bool add, long time)
+    {
+        var data = new byte[8 + 16 + 16 + 8 + 1 + 1 + 8];
+        "SFREACT1"u8.CopyTo(data);
+        actor.TryWriteBytes(data.AsSpan(8, 16), bigEndian: true, out _);
+        author.TryWriteBytes(data.AsSpan(24, 16), bigEndian: true, out _);
+        BinaryPrimitives.WriteUInt64BigEndian(data.AsSpan(40), messageId);
+        data[48] = emoji;
+        data[49] = (byte)(add ? 1 : 0);
+        BinaryPrimitives.WriteInt64BigEndian(data.AsSpan(50), time);
         return data;
     }
 }
