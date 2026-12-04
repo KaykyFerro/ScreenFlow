@@ -213,11 +213,18 @@ public sealed partial class HostSession : IAsyncDisposable
     public event Action<RemoteRequest>? RemoteRequested;
     public Func<ApprovalRequest, CancellationToken, Task<bool>>? ApprovalHandler { get; set; }
 
-    public IReadOnlyList<ViewerInfo> Viewers => _viewers.Values.Select(v => v.Info).OrderBy(v => v.IsServer ? 0 : 1).ThenBy(v => v.Name).ToArray();
+    /// <summary>
+    /// (1.7.2) A chave para quem transmite assistir a própria tela: só vale numa conexão do próprio PC e só fica na memória
+    /// deste processo. Quem chega com ela não passa por PIN, aprovação nem limite, e não conta como alguém assistindo.
+    /// Quem cria a sessão pode passar a mesma chave para as próximas (a troca de modo não derruba quem vê a própria tela).
+    /// </summary>
+    public string SelfViewToken { get; init; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+
+    public IReadOnlyList<ViewerInfo> Viewers => _viewers.Values.Where(v => !v.IsSelf).Select(v => v.Info).OrderBy(v => v.IsServer ? 0 : 1).ThenBy(v => v.Name).ToArray();
     public HostOptions Options => _options;
 
     /// <summary>Quantas pessoas estão assistindo: as diretas e as que assistem pelo servidor.</summary>
-    public int WatchingCount => _viewers.Values.Where(v => v.State == ViewerState.Streaming).Sum(v => v.IsServer ? v.Audience : 1);
+    public int WatchingCount => _viewers.Values.Where(v => v.State == ViewerState.Streaming && !v.IsSelf).Sum(v => v.IsServer ? v.Audience : 1);
 
     // ───────────────────────── Pelo servidor (1.4.1) ─────────────────────────
 
@@ -536,6 +543,21 @@ public sealed partial class HostSession : IAsyncDisposable
     }
 
     /// <summary>
+    /// (1.7.2) A conexão vem deste PC (o endereço de origem é o mesmo de chegada, ou o loopback) e traz a chave de
+    /// <see cref="SelfViewToken"/>, comparada em tempo constante.
+    /// </summary>
+    private bool IsSelfView(TcpClient client, IPEndPoint remote, HelloMessage hello)
+    {
+        var local = (client.Client.LocalEndPoint as IPEndPoint)?.Address;
+        var samePc = IPAddress.IsLoopback(remote.Address) || (local is not null && local.Equals(remote.Address));
+        if (!samePc || hello.Features is null) return false;
+        var expected = System.Text.Encoding.ASCII.GetBytes(StreamModes.SelfViewPrefix + SelfViewToken);
+        foreach (var feature in hello.Features)
+            if (feature is not null && CryptographicOperations.FixedTimeEquals(System.Text.Encoding.ASCII.GetBytes(feature), expected)) return true;
+        return false;
+    }
+
+    /// <summary>
     /// O handshake e a conversa com quem assiste. <paramref name="serverName"/> diferente de null: é o servidor ScreenFlow
     /// (1.4.1), que já provou a senha dele e assiste por todo mundo que está nele, então não tem PIN, aprovação nem limite
     /// de pessoas (o servidor cuida disso). A mídia para ele sai por <paramref name="serverSender"/>.
@@ -561,7 +583,9 @@ public sealed partial class HostSession : IAsyncDisposable
                     $"{_options.DeviceName} está numa festa de música (só áudio). Atualize o ScreenFlow para a versão {AppInfo.DisplayVersion} para ouvir."), token);
                 return;
             }
-            if (!isServer && _viewers.Values.Count(v => !v.IsServer) >= _options.MaxViewers)
+            // (1.7.2) Quem transmite assistindo a própria tela: do mesmo PC e com a chave deste processo.
+            var isSelf = !isServer && IsSelfView(client, remote, hello);
+            if (!isServer && !isSelf && _viewers.Values.Count(v => !v.IsServer && !v.IsSelf) >= _options.MaxViewers)
             {
                 await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.Busy, $"O host já tem {_options.MaxViewers} pessoas assistindo."), token);
                 return;
@@ -571,8 +595,8 @@ public sealed partial class HostSession : IAsyncDisposable
             var nonce = SessionCrypto.CreateNonce();
             // O servidor já provou a senha dele quando a transmissão foi aceita: com ele não tem PIN.
             // (1.6.0) Só para membros: a chave do servidor entra na prova (junto com o PIN, se tiver) e quem assiste assina.
-            var membersOnly = !isServer && _options.ServerAccess is not null;
-            var pinRequired = !isServer && (!string.IsNullOrEmpty(_options.Pin) || membersOnly);
+            var membersOnly = !isServer && !isSelf && _options.ServerAccess is not null;
+            var pinRequired = !isServer && !isSelf && (!string.IsNullOrEmpty(_options.Pin) || membersOnly);
             await ControlFraming.WriteAsync(stream, new ChallengeMessage(_options.DeviceName, exchange.PublicKey, nonce, pinRequired, membersOnly), token);
             if (await ControlFraming.ReadAsync(stream, handshakeTimeout.Token) is not AuthMessage auth) return;
 
@@ -622,13 +646,14 @@ public sealed partial class HostSession : IAsyncDisposable
                 Member = verifiedMember,
                 MemberKey = verifiedMemberKey,
                 IsServer = isServer,
+                IsSelf = isSelf,
                 Sender = serverSender,
             };
             CryptographicOperations.ZeroMemory(key);
             _viewers[viewer.Id] = viewer;
             ViewersChanged?.Invoke();
 
-            if (_options.ApproveEachViewer && !isServer)
+            if (_options.ApproveEachViewer && !isServer && !isSelf)
             {
                 viewer.State = ViewerState.WaitingApproval;
                 ViewersChanged?.Invoke();
@@ -666,6 +691,7 @@ public sealed partial class HostSession : IAsyncDisposable
             _cameraWake.Set();
             ViewersChanged?.Invoke();
             if (isServer) Log.Info($"Transmitindo pelo servidor {serverName} ({ip}).");
+            else if (isSelf) Log.Info("Quem transmite está vendo a própria tela.");
             else
             {
                 Log.Info($"Viewer {name} ({ip}) conectado. Total: {_viewers.Count}");
@@ -868,7 +894,8 @@ public sealed partial class HostSession : IAsyncDisposable
         // Qualidade fixa: nada muda sozinho, nem a divisão do upload entre quem assiste.
         if (!_options.Adaptive) return target;
         // O servidor conta como uma pessoa: vai uma cópia só para ele, não importa quantos assistem por ele.
-        var watching = Math.Max(1, _viewers.Values.Count(IsWatching));
+        // (1.7.2) Ver a própria tela não usa o upload: não entra na divisão.
+        var watching = Math.Max(1, _viewers.Values.Count(v => IsWatching(v) && !v.IsSelf));
         // A câmera junto usa um pedaço do upload de cada pessoa: a tela fica com o resto.
         var camera = HasCameraOverlay ? Volatile.Read(ref _cameraKbps) : 0;
         var limit = Math.Max(1_000, Quality.PerViewerBitrateKbps(target.BitrateKbps + camera, _options.UploadMbps, watching) - camera);
@@ -1434,6 +1461,9 @@ public sealed partial class HostSession : IAsyncDisposable
 
         /// <summary>É o servidor ScreenFlow (1.4.1).</summary>
         public bool IsServer { get; init; }
+
+        /// <summary>(1.7.2) É quem transmite, vendo a própria tela neste PC.</summary>
+        public bool IsSelf { get; init; }
 
         /// <summary>(1.6.0) Quem é a pessoa no servidor, quando a transmissão é só para membros (assinatura já conferida).</summary>
         public Guid? Member { get; init; }

@@ -16,7 +16,7 @@ namespace ScreenFlow.App.Pages;
 
 /// <summary>
 /// (1.7.0) A chamada, no centro da janela: a grade com as transmissões que você assiste e quem está na voz (clique num
-/// quadro para pôr em foco), o chat ao lado, e a barra de botões (microfone, câmera, tela, festa, controle remoto, mixer e
+/// quadro para pôr em foco), o chat ao lado, e a barra de botões (microfone, câmera, tela, festa, controle remoto e
 /// sair). Num canal chamado "Palco" quem fala é quem está com o microfone ligado; os outros ouvem.
 /// </summary>
 public partial class CallView : UserControl
@@ -29,7 +29,6 @@ public partial class CallView : UserControl
     private System.Collections.ObjectModel.ObservableCollection<ChatRow>? _chatSource;
     private DateTime? _connectedSince;
     private string? _lastChannelKey;
-    private Popup? _mixerPopup;
     private bool _refreshQueued;
 
     public CallView(MainWindow shell, PlayerPane pane)
@@ -83,7 +82,6 @@ public partial class CallView : UserControl
         _clock.Stop();
         if (_chatSource is not null) _chatSource.CollectionChanged -= OnChatChanged;
         _chatSource = null;
-        if (_mixerPopup is not null) _mixerPopup.IsOpen = false;
     }
 
     private void OnActiveServerChanged() => Dispatcher.BeginInvoke(() =>
@@ -139,9 +137,10 @@ public partial class CallView : UserControl
             if (view.PersonId is not { } id) continue;
             watched.Add(id);
             var person = Room.FindPerson(id);
-            var name = person?.Name ?? view.Session.HostName;
-            var what = person?.LiveMode switch { StreamMode.Camera => "câmera", StreamMode.AudioOnly => "festa de música", StreamMode.Screen => "tela", _ => null };
-            view.SetTileInfo(what is null ? name : $"{name} · {what}", person?.Viewers ?? 0);
+            var self = id == Room.SelfId;
+            var name = self ? "Você" : person?.Name ?? view.Session.HostName;
+            var what = (self ? _shell.TransmitPage.LiveMode : person?.LiveMode) switch { StreamMode.Camera => "câmera", StreamMode.AudioOnly => "festa de música", StreamMode.Screen => "tela", _ => null };
+            view.SetTileInfo(what is null ? name : $"{name} · {what}", self ? _shell.TransmitPage.Viewers : person?.Viewers ?? 0);
         }
 
         // Um quadrinho para cada pessoa que está no canal de voz.
@@ -409,38 +408,6 @@ public partial class CallView : UserControl
         QueueRefresh();
     }
 
-    private void Mixer_Click(object sender, RoutedEventArgs e)
-    {
-        if (_mixerPopup is null)
-        {
-            var panel = new MixerPanel(compact: true);
-            var card = new Border
-            {
-                Width = 360,
-                Margin = new Thickness(14, 4, 14, 20),
-                Padding = new Thickness(18, 14, 18, 8),
-                CornerRadius = new CornerRadius(18),
-                BorderThickness = new Thickness(1),
-                Child = panel,
-                Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 32, ShadowDepth = 8, Direction = 270, Opacity = 0.45, Color = Colors.Black },
-            };
-            card.SetResourceReference(Border.BackgroundProperty, "SurfaceRaised");
-            card.SetResourceReference(Border.BorderBrushProperty, "BorderStrong");
-            _mixerPopup = new Popup
-            {
-                PlacementTarget = MixerButton,
-                Placement = PlacementMode.Top,
-                StaysOpen = false,
-                AllowsTransparency = true,
-                PopupAnimation = PopupAnimation.Fade,
-                Child = card,
-            };
-        }
-        if (_mixerPopup.IsOpen) { _mixerPopup.IsOpen = false; return; }
-        if (((Border)_mixerPopup.Child).Child is MixerPanel mixer) mixer.Refresh();
-        _mixerPopup.IsOpen = true;
-    }
-
     private async void Leave_Click(object sender, RoutedEventArgs e)
     {
         await Room.LeaveVoiceAsync();
@@ -611,7 +578,9 @@ public partial class CallView : UserControl
             _watch.Click += (_, e) =>
             {
                 e.Handled = true;
-                if (Room.FindPerson(_member.Id) is { IsLive: true } person) owner._shell.WatchPerson(person);
+                // (1.7.2) No seu quadro: ver a sua própria transmissão, como quem assiste vê.
+                if (_member.IsMe) owner._shell.WatchPage.WatchSelf();
+                else if (Room.FindPerson(_member.Id) is { IsLive: true } person) owner._shell.WatchPerson(person);
             };
             grid.Children.Add(_watch);
             _give.SetResourceReference(StyleProperty, "PrimaryButton");
@@ -677,8 +646,9 @@ public partial class CallView : UserControl
             _give.Content = granted ? "Tirar do palco" : "Dar a palavra";
             // A pessoa da voz pode estar noutro servidor que não o aberto agora: procura em todos.
             var person = Room.FindPerson(_member.Id);
-            _watch.Visibility = !_member.IsMe && person is { IsLive: true } && _give.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
-            _watch.Content = person?.ActionText ?? "Assistir";
+            var selfLive = _member.IsMe && _owner._shell.TransmitPage is { IsRunning: true } transmit && transmit.LiveMode != StreamMode.AudioOnly;
+            _watch.Visibility = ((!_member.IsMe && person is { IsLive: true }) || selfLive) && _give.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+            _watch.Content = selfLive ? "Ver a minha tela" : person?.ActionText ?? "Assistir";
         }
 
         public void SetFocused(bool focused)

@@ -25,8 +25,12 @@ namespace ScreenFlow.App.Pages;
 /// Um pedido para assistir: direto num PC (<see cref="StreamId"/> null) ou, pelo servidor ScreenFlow (1.4.1), a
 /// transmissão de alguém nele (o id da pessoa na sala) com a senha do servidor.
 /// </summary>
-public sealed record WatchRequest(string Host, int Port, string? StreamId = null, string? ServerPassword = null, string? Name = null, StreamMode? Mode = null, Guid? Person = null)
+public sealed record WatchRequest(string Host, int Port, string? StreamId = null, string? ServerPassword = null, string? Name = null, StreamMode? Mode = null, Guid? Person = null,
+    string? SelfViewToken = null)
 {
+    /// <summary>(1.7.2) É a sua própria transmissão, vista deste PC (sem som, para não voltar o som do PC).</summary>
+    public bool IsSelf => SelfViewToken is not null;
+
     public bool ViaServer => StreamId is not null;
 
     /// <summary>Identifica a transmissão (o mesmo PC pode ter várias pelo servidor).</summary>
@@ -194,6 +198,32 @@ public partial class WatchPage : UserControl, IShellPage
     public void ConnectToServer(Services.ServerTarget server, Guid person, string name, StreamMode? expectedMode = null)
         => _ = ConnectAsync(new WatchRequest(server.Address.ToString(), server.ControlPort, person.ToString("N"), server.Password, name, expectedMode, person));
 
+    /// <summary>
+    /// (1.7.2) Ver a sua própria transmissão no seu quadro da chamada, como quem assiste vê: conecta na transmissão deste PC
+    /// com a chave dela (sem PIN nem aprovação, sem contar como alguém assistindo) e sem som.
+    /// </summary>
+    public void WatchSelf()
+    {
+        var transmit = _shell.TransmitPage;
+        if (!transmit.IsRunning || transmit.LiveAddress is not { } address) return;
+        if (transmit.LiveMode == StreamMode.AudioOnly)
+        {
+            _shell.Toast("Na festa de música não há imagem para ver: quem entra ouve o som do seu PC.", ToastKind.Info);
+            return;
+        }
+        _ = ConnectAsync(new WatchRequest(address.ToString(), transmit.ControlPort, Name: "Sua transmissão", Mode: transmit.LiveMode,
+            Person: AppServices.Room.SelfId, SelfViewToken: transmit.SelfViewToken));
+    }
+
+    /// <summary>A sua transmissão acabou: fecha o player dela.</summary>
+    public async Task CloseSelfViewAsync()
+    {
+        foreach (var watched in _watched.Where(w => w.Request.IsSelf).ToList()) await watched.Player.ShutdownAsync();
+    }
+
+    /// <summary>Você está vendo a sua própria transmissão.</summary>
+    public bool WatchingSelf => _watched.Any(w => w.Request.IsSelf);
+
     private void Connect_Click(object sender, RoutedEventArgs e) => _ = ConnectTextAsync(HostBox.Text);
 
     private void HostBox_KeyDown(object sender, KeyEventArgs e)
@@ -251,7 +281,7 @@ public partial class WatchPage : UserControl, IShellPage
         ConnectButton.IsEnabled = false;
         try
         {
-            if (!request.ViaServer)
+            if (!request.ViaServer && !request.IsSelf)
             {
                 Settings.RememberHost(request.Port == Settings.ControlPort ? host : $"{host}:{request.Port}");
                 AppServices.Settings.Save();
@@ -276,14 +306,16 @@ public partial class WatchPage : UserControl, IShellPage
             // transmissão de quem mais assiste. O custo da grade é reduzido só aqui (veja ApplyGridDisplayLimit).
             // (1.6.0) Quem transmite está na sala ou num servidor seu: tenta todos os IPs dele (a rede que funcionar) e, se
             // a transmissão for só para membros, prova que você está no servidor (a chave dele e a sua assinatura).
-            var live = request.ViaServer ? null : AppServices.Room.FindLiveStream(host);
+            var live = request.ViaServer || request.IsSelf ? null : AppServices.Room.FindLiveStream(host);
             var selfId = AppServices.Room.SelfId;
             var options = new ViewerOptions(host, request.Port, Settings.DeviceName, request.ServerPassword, (float)Settings.Volume, decoders,
                 Math.Max(1280, hardware.MonitorWidth), Math.Max(720, hardware.MonitorHeight), Math.Max(60, hardware.MonitorRefreshHz),
                 StreamId: request.StreamId, ViaServer: request.ViaServer,
                 AlternateHosts: live?.Addresses.Select(a => a.ToString()).Where(a => a != host).ToList(),
                 ServerAccess: live?.ServerAccess,
-                MemberProof: live?.ServerAccess is null ? null : transcript => StreamAccess.CreateMemberProof(AppServices.Signer, selfId, transcript));
+                MemberProof: live?.ServerAccess is null ? null : transcript => StreamAccess.CreateMemberProof(AppServices.Signer, selfId, transcript),
+                // (1.7.2) A sua transmissão: sem som (o som do PC voltaria nele mesmo) e com a chave dela.
+                AudioOutput: !request.IsSelf, SelfViewToken: request.SelfViewToken);
             var session = new ViewerSession(options);
             var player = new PlayerView(session, request.Label, expectedMode);
             // (1.7.1) O padrão é o player dentro da chamada, no quadro de quem transmite; numa janela própria só se a pessoa
@@ -304,7 +336,8 @@ public partial class WatchPage : UserControl, IShellPage
             player.Closed += () => Dispatcher.BeginInvoke(() => OnPlayerClosed(watched));
 
             _watched.Add(watched);
-            SetActive(watched);
+            // A sua própria transmissão não tira o som de quem você já está assistindo.
+            if (!request.IsSelf || _active is null) SetActive(watched);
             if (window is null) _shell.AddPlayer(player);
             else window.Show();
             if (_watched.Count > 1) ArrangeGrid();
@@ -391,8 +424,9 @@ public partial class WatchPage : UserControl, IShellPage
         if (_watched.Count > 0)
         {
             // Sobraram outras: o som vai para a última e as que restam se reacomodam na grade.
-            if (_active == watched) SetActive(_watched[^1]);
-            else SetActive(_active ?? _watched[^1]);
+            var next = _watched.LastOrDefault(w => !w.Request.IsSelf) ?? _watched[^1];
+            if (_active == watched) SetActive(next);
+            else SetActive(_active ?? next);
             if (_watched.Count > 1) ArrangeGrid();
             else ApplyGridDisplayLimit();
             UpdateNowCard();

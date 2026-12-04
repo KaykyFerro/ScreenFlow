@@ -123,6 +123,21 @@ public sealed partial class RoomServer : IEmojiSource
     /// <summary>O canal de voz em que você está (null fora da voz). Num servidor por rede, é o id do canal.</summary>
     public string? VoiceChannel => _demo ? (_demoVoice ? _demoVoiceChannel : null) : _room?.VoiceChannel;
 
+    /// <summary>
+    /// (1.7.2) O ping médio (ms) até quem está no seu canal de voz neste servidor; null fora da voz, sozinho ou sem resposta
+    /// (versões antigas não respondem). Na demonstração das capturas, um valor fixo.
+    /// </summary>
+    public double? VoicePing
+    {
+        get
+        {
+            if (_demo) return _demoVoice ? 42 : null;
+            if (_room is not { VoiceChannel: { } channel } room) return null;
+            var pings = room.Peers.Where(p => p.Presence.InVoiceChannel(channel)).Select(p => room.PingTo(p.Id)).OfType<double>().ToList();
+            return pings.Count == 0 ? null : pings.Average();
+        }
+    }
+
     /// <summary>(1.5.0) O nome que aparece de um canal de voz (num servidor por rede, os pacotes levam o id).</summary>
     public string VoiceChannelName(string? channel)
         => _table is { } table ? table.NameOf(RoomChannelKind.Voice, channel) ?? RoomChannels.DefaultVoiceName : channel ?? RoomChannels.DefaultVoiceName;

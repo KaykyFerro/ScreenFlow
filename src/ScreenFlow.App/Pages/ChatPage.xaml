@@ -744,11 +744,15 @@
                             <DockPanel>
                                 <Button x:Name="DockLeaveButton" DockPanel.Dock="Right" Style="{StaticResource DockIconButton}" Content="&#xE778;" ToolTip="Sair da voz"
                                         Click="DockLeave_Click" AutomationProperties.Name="Sair da voz"/>
-                                <Canvas x:Name="DockSignal" Width="16" Height="12" Margin="2,0,8,0" VerticalAlignment="Center">
-                                    <Rectangle Canvas.Left="0" Canvas.Top="8" Width="4" Height="4" RadiusX="1" RadiusY="1" Fill="{DynamicResource Accent}"/>
-                                    <Rectangle Canvas.Left="6" Canvas.Top="4" Width="4" Height="8" RadiusX="1" RadiusY="1" Fill="{DynamicResource Accent}"/>
-                                    <Rectangle Canvas.Left="12" Canvas.Top="0" Width="4" Height="12" RadiusX="1" RadiusY="1" Fill="{DynamicResource Accent}"/>
-                                </Canvas>
+                                <!-- (1.7.2) O sinal da voz: as barras sobem e descem com o ping e mudam de cor (verde, amarelo, vermelho) -->
+                                <StackPanel x:Name="DockSignal" Width="34" Margin="0,0,6,0" VerticalAlignment="Center" Background="Transparent" ToolTip="Medindo o ping…">
+                                    <Canvas Width="16" Height="12" HorizontalAlignment="Center">
+                                        <Rectangle x:Name="DockBar1" Canvas.Left="0" Canvas.Top="8" Width="4" Height="4" RadiusX="1" RadiusY="1" Fill="{DynamicResource TextSubtle}"/>
+                                        <Rectangle x:Name="DockBar2" Canvas.Left="6" Canvas.Top="4" Width="4" Height="8" RadiusX="1" RadiusY="1" Fill="{DynamicResource TextSubtle}"/>
+                                        <Rectangle x:Name="DockBar3" Canvas.Left="12" Canvas.Top="0" Width="4" Height="12" RadiusX="1" RadiusY="1" Fill="{DynamicResource TextSubtle}"/>
+                                    </Canvas>
+                                    <TextBlock x:Name="DockPing" Text="—" FontSize="9.5" FontWeight="SemiBold" Margin="0,2,0,0" HorizontalAlignment="Center" Foreground="{DynamicResource TextSubtle}"/>
+                                </StackPanel>
                                 <StackPanel VerticalAlignment="Center" Cursor="Hand" Background="Transparent" MouseLeftButtonUp="DockVoice_MouseLeftButtonUp" ToolTip="Abrir a chamada">
                                     <TextBlock x:Name="DockVoiceTitle" Text="Voz conectada" FontSize="12.5" FontWeight="Bold" Foreground="{DynamicResource AccentText}"/>
                                     <TextBlock x:Name="DockVoiceText" FontSize="11" Foreground="{DynamicResource TextSubtle}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
