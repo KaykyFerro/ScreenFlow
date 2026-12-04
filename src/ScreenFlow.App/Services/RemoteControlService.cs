@@ -119,6 +119,14 @@ public sealed class RemoteControlService(Dispatcher dispatcher)
         return outcome;
     }
 
+    /// <summary>(1.7.7) Liga ou desliga só o controle de jogo de uma pessoa (a janela do controle remoto, ao liberar o acesso).</summary>
+    public GrantOutcome? SetGamepad(Guid viewerId, bool enabled)
+    {
+        var outcome = _session?.SetGamepadControl(viewerId, enabled);
+        Changed?.Invoke();
+        return outcome;
+    }
+
     /// <summary>Corta o mouse e o teclado de uma pessoa; com <paramref name="includeGamepad"/>, também o controle de jogo dela.</summary>
     public void Revoke(Guid viewerId, bool includeGamepad = false)
     {
