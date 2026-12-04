@@ -109,9 +109,21 @@ public sealed class RoomPersonRow(Guid id) : RoomRowBase, IRoomRow
     private bool _viaServer;
     private bool _canMessage;
     private ImageSource? _photo;
+    private UserStatus _presence;
+    private string? _activity;
 
     public Guid Id { get; } = id;
     public AvatarColors Avatar { get; } = AvatarColors.For(id);
+    /// <summary>(1.7.0) O status que a pessoa escolheu (Disponível, Ausente, Não perturbar ou Invisível).</summary>
+    public UserStatus Presence { get => _presence; private set => Set(ref _presence, value, nameof(Presence)); }
+    /// <summary>(1.7.0) O jogo ou programa que a pessoa está usando, se ela deixou (null: nada).</summary>
+    public string? Activity { get => _activity; private set => Set(ref _activity, value, nameof(Activity)); }
+    /// <summary>(1.7.0) Desde quando esta pessoa está na sala (a primeira vez que o app a viu nesta sessão).</summary>
+    public DateTimeOffset Since { get; private set; }
+    /// <summary>(1.7.0) O canal de voz em que está (null fora da voz).</summary>
+    public string? VoiceChannel { get; private set; }
+    /// <summary>(1.7.0) O que está transmitindo, sem o "Ao vivo · " ("agora" se não está ao vivo).</summary>
+    public string LiveDescription { get; private set; } = "agora";
     public string Name { get => _name; private set => Set(ref _name, value, nameof(Name), nameof(Initial)); }
     public string Initial => AvatarColors.Initial(_name);
     /// <summary>A foto do perfil (null: sem foto, ou ainda baixando).</summary>
@@ -149,7 +161,23 @@ public sealed class RoomPersonRow(Guid id) : RoomRowBase, IRoomRow
         if (presence.CurrentVoiceChannel is { } channel)
             status += presence.Deafened ? $" · na voz: {channel}, sem som" : presence.Muted ? $" · na voz: {channel}, mudo" : $" · na voz: {channel}";
         if (!presence.SupportsChannels) status += " · versão antiga, só vê o #geral";
-        StatusText = status;
+        LiveDescription = status.StartsWith("Ao vivo · ", StringComparison.Ordinal) ? status["Ao vivo · ".Length..] : "agora";
+        Presence = presence.Status;
+        Activity = presence.Activity;
+        Since = peer.FirstSeen;
+        VoiceChannel = presence.CurrentVoiceChannel;
+        StatusText = Decorate(status, presence.Status, presence.Activity);
+    }
+
+    /// <summary>(1.7.0) O texto da lista: o status (se não é Disponível) e o que a pessoa faz; transmitir e voz têm prioridade.</summary>
+    private static string Decorate(string core, UserStatus status, string? activity)
+    {
+        var parts = new List<string>(3);
+        if (status == UserStatus.Idle) parts.Add("Ausente");
+        else if (status == UserStatus.DoNotDisturb) parts.Add("Não perturbar");
+        if (core != "Online") parts.Add(core);
+        else if (!string.IsNullOrWhiteSpace(activity)) parts.Add(activity);
+        return parts.Count == 0 ? "Online" : string.Join(" · ", parts);
     }
 
     internal static RoomPersonRow Demo(Guid id, string name, string status, bool live, StreamMode mode, string? address, bool inVoice, ImageSource? photo = null)

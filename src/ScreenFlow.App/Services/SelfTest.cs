@@ -344,6 +344,17 @@ public static partial class SelfTest
             }
             line($"Presença: A vê \"{a.Peers[0].Presence.Name}\" e B vê \"{b.Peers[0].Presence.Name}\".");
 
+            // (1.7.0) O status e a atividade de A chegam em B pela presença (e o status Invisível esconde a atividade).
+            a.UpdateLocal(a.Local with { Status = UserStatus.DoNotDisturb, Activity = "Jogo do autoteste" });
+            var statusOk = await WaitAsync(() => b.Peers.FirstOrDefault(p => p.Id == a.SelfId)?.Presence is { Status: UserStatus.DoNotDisturb, Activity: "Jogo do autoteste" }, 8);
+            line(statusOk ? "Status: B viu A em \"Não perturbar\" usando \"Jogo do autoteste\"." : "FALHOU: o status de A não chegou em B.");
+            if (!statusOk) return false;
+            a.UpdateLocal(a.Local with { Status = UserStatus.Invisible });
+            var hiddenOk = await WaitAsync(() => b.Peers.FirstOrDefault(p => p.Id == a.SelfId)?.Presence is { Status: UserStatus.Invisible, Activity: null }, 8);
+            line(hiddenOk ? "Status: invisível, B vê A sem atividade." : "FALHOU: o status Invisível de A não chegou em B (ou vazou a atividade).");
+            if (!hiddenOk) return false;
+            a.UpdateLocal(a.Local with { Status = UserStatus.Available, Activity = null });
+
             var received = new TaskCompletionSource<RoomChatMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
             b.MessageReceived += message =>
             {

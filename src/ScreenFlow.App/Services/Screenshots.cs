@@ -72,6 +72,23 @@ public static class Screenshots
         }
 
         await Shot("01-visao-geral.png", () => Go(window, window.OverviewPage));
+        // (1.7.0) Início e amigos: online agora, pedidos esperando e as transmissões com o selo da rede.
+        await Shot("50-inicio-e-amigos.png", () =>
+        {
+            window.HomePage.ShowTab(HomeTab.Available);
+            return Go(window, window.HomePage, 500);
+        });
+        await Shot("51-amigos-pendentes.png", () =>
+        {
+            window.HomePage.ShowTab(HomeTab.Pending);
+            return Go(window, window.HomePage, 300);
+        });
+        await Shot("52-amigos-transmissoes.png", () =>
+        {
+            window.HomePage.ShowTab(HomeTab.Streams);
+            return Go(window, window.HomePage, 300);
+        });
+        window.HomePage.ShowTab(HomeTab.Available);
         await Shot("02-transmissao-ao-vivo.png", () =>
         {
             window.Navigate(window.TransmitPage);

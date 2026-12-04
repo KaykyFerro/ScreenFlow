@@ -25,6 +25,23 @@ public sealed class AppSettings
     /// <summary>A sua foto do perfil (id do arquivo guardado na pasta de imagens). Null: aparece a inicial do nome.</summary>
     public string? AvatarId { get; set; }
 
+    // Presença, atividade, atalhos e avisos (1.7.0)
+    /// <summary>O status que você escolheu (o Ausente por inatividade é calculado e não é guardado aqui).</summary>
+    public UserStatus Status { get; set; } = UserStatus.Available;
+    /// <summary>Mostra para os outros o jogo ou programa que você está usando (só o nome do programa, nunca o título da janela).</summary>
+    public bool ShowActivity { get; set; } = true;
+    /// <summary>Minutos sem teclado nem mouse para virar Ausente sozinho. 0 desliga.</summary>
+    public int AutoIdleMinutes { get; set; } = Presence.PresenceRules.DefaultIdleMinutes;
+    /// <summary>Atalhos globais (funcionam com qualquer programa em primeiro plano). Desligados até a pessoa ligar.</summary>
+    public bool GlobalHotkeys { get; set; }
+    public string MuteHotkey { get; set; } = "Ctrl+Shift+M";
+    public string DeafenHotkey { get; set; } = "Ctrl+Shift+D";
+    public string DoNotDisturbHotkey { get; set; } = string.Empty;
+    /// <summary>Aviso na tela e na bandeja para mensagem direta, mensagem de canal e quando alguém começa a transmitir.</summary>
+    public bool NotifyDirectMessages { get; set; } = true;
+    public bool NotifyChannelMessages { get; set; } = true;
+    public bool NotifyPersonLive { get; set; } = true;
+
     // Rede
     public int MediaPort { get; set; } = AppInfo.DefaultMediaPort;
     public int ControlPort { get; set; } = AppInfo.DefaultControlPort;
@@ -358,6 +375,11 @@ public sealed class AppSettings
         if (string.IsNullOrWhiteSpace(MicrophoneId)) MicrophoneId = null;
         if (string.IsNullOrWhiteSpace(SpeakerId)) SpeakerId = null;
         if (string.IsNullOrWhiteSpace(PushToTalkKey) || PushToTalkKey.Length > 32) PushToTalkKey = "F8";
+        if (!Enum.IsDefined(Status)) Status = UserStatus.Available;
+        AutoIdleMinutes = Presence.PresenceRules.CleanIdleMinutes(AutoIdleMinutes);
+        MuteHotkey = Presence.HotkeySpec.Clean(MuteHotkey);
+        DeafenHotkey = Presence.HotkeySpec.Clean(DeafenHotkey);
+        DoNotDisturbHotkey = Presence.HotkeySpec.Clean(DoNotDisturbHotkey);
         CaptureRegion = CaptureRegion?.Clean();
         CaptureMasks = (CaptureMasks ?? []).Where(m => m is not null).Select(m => m.Clean()).OfType<RelativeRect>().Take(CaptureArea.MaxMasks - 1).ToList();
         VoiceSensitivity = Math.Clamp(VoiceSensitivity, 0, 1);
