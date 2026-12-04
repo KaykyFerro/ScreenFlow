@@ -306,8 +306,9 @@ public sealed partial class HostSession : IAsyncDisposable
     /// </summary>
     public GrantOutcome? GrantControl(Guid viewerId, RemoteControlScope scope)
     {
+        // (1.7.6) Quem vê a própria tela não controla: o ponteiro dele andaria dentro do vídeo da própria tela, que mostra o ponteiro...
         if (RemoteInput is not { } control || !_viewers.TryGetValue(viewerId, out var viewer)
-            || viewer.State != ViewerState.Streaming || viewer.IsServer || !viewer.RemoteInput) return null;
+            || viewer.State != ViewerState.Streaming || viewer.IsServer || viewer.IsSelf || !viewer.RemoteInput) return null;
         var outcome = control.Grant(viewerId, viewer.Name, scope, viewer.Member);
         if (outcome != GrantOutcome.NotAllowed)
             SendQuietly(viewer, new ControlGrantMessage((int)control.ScopeOf(viewerId), outcome == GrantOutcome.GrantedWithoutGamepad ? ControlGrantMessage.NoteNoGamepadDriver : null));
@@ -788,10 +789,10 @@ public sealed partial class HostSession : IAsyncDisposable
                 case QualityRequestMessage or MediaCommandMessage or AudioAppsRequestMessage:
                     HandleRemoteRequest(viewer, message);
                     break;
-                case ControlInputMessage input when viewer.RemoteInput && !viewer.IsServer:
+                case ControlInputMessage input when viewer.RemoteInput && !viewer.IsServer && !viewer.IsSelf:
                     HandleControlInput(viewer, input);
                     break;
-                case ControlRequestMessage ask when viewer.RemoteInput && !viewer.IsServer && viewer.State == ViewerState.Streaming:
+                case ControlRequestMessage ask when viewer.RemoteInput && !viewer.IsServer && !viewer.IsSelf && viewer.State == ViewerState.Streaming:
                     if (RemoteInput is not { } remote || !viewer.Limiter.TryTake(Environment.TickCount64)) break;
                     if (remote.MayRequest(viewer.Member)) ControlRequested?.Invoke(viewer.Id, viewer.Name, ask.WantsGamepad);
                     // (1.6.3) Antes o pedido sumia em silêncio e quem pediu ficava esperando para sempre.

@@ -10,8 +10,11 @@ using ScreenFlow.Core.Diagnostics;
 
 namespace ScreenFlow.App.Windows;
 
-/// <summary>Uma pessoa que está assistindo: o nome e a foto do perfil (null: aparece a inicial).</summary>
-public sealed record LiveViewer(string Name, ImageSource? Photo, Guid Key);
+/// <summary>
+/// Uma pessoa que está assistindo: o nome e a foto do perfil (null: aparece a inicial). (1.7.6) <paramref name="Link"/> é a
+/// conexão dela: com perda de pacotes ou ping acima de 100 ms, a perda aparece embaixo da foto.
+/// </summary>
+public sealed record LiveViewer(string Name, ImageSource? Photo, Guid Key, Core.Media.LinkQuality Link = default);
 
 /// <summary>
 /// (1.6.0) O aviso "AO VIVO" e as fotos de quem está assistindo, quase transparentes, por cima de tudo na tela de quem
@@ -67,7 +70,6 @@ public sealed class LiveOverlayWindow : Window
             Opacity = PillOpacity,
             Child = row,
         };
-        _faces.Opacity = FaceOpacity;
         _stack.Margin = new Thickness(6);
         _stack.Children.Add(pill);
         _stack.Children.Add(_faces);
@@ -103,14 +105,34 @@ public sealed class LiveOverlayWindow : Window
             {
                 Width = 40,
                 Height = 40,
-                Margin = new Thickness(6, 0, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Center,
                 Colors = AvatarColors.For(viewer.Key),
                 Initial = AvatarColors.Initial(viewer.Name),
                 Photo = viewer.Photo,
                 ToolTip = null,
+                Opacity = FaceOpacity,
             };
             System.Windows.Documents.TextElement.SetFontSize(face, 17);
-            _faces.Children.Add(face);
+            var column = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top };
+            column.Children.Add(face);
+            // (1.7.6) Quem está perdendo pacotes (ou com o ping acima de 100 ms) mostra a perda embaixo da foto: amarelo, ou vermelho se for grave.
+            if (viewer.Link.Poor)
+            {
+                var color = viewer.Link.Severe ? Color.FromRgb(0xFF, 0x4D, 0x6D) : Color.FromRgb(0xFF, 0xC8, 0x4A);
+                column.Children.Add(new Border
+                {
+                    Background = new SolidColorBrush(Color.FromArgb(0xE0, 0x0B, 0x10, 0x22)),
+                    BorderBrush = new SolidColorBrush(color),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(6, 1, 6, 2),
+                    Margin = new Thickness(0, 4, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Opacity = PillOpacity + 0.2,
+                    Child = new TextBlock { Text = viewer.Link.Describe(), FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(color) },
+                });
+            }
+            _faces.Children.Add(column);
         }
         if (viewers.Count > MaxFaces)
         {

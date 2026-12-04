@@ -13,7 +13,13 @@ public sealed class RemotePointerTests
     {
         public List<RemoteInputEvent> Events { get; } = [];
         public (ushort X, ushort Y)? Cursor { get; set; } = (111, 222);
-        public void Inject(RemoteInputEvent e) => Events.Add(e);
+        public void Inject(RemoteInputEvent e)
+        {
+            Events.Add(e);
+            // Como o Windows: um movimento absoluto leva o ponteiro real até lá.
+            if (e.Kind == RemoteInputKind.MouseMove && e.VirtualDesk) Cursor = (e.X, e.Y);
+        }
+
         public (ushort X, ushort Y)? CursorPosition() => Cursor;
     }
 
@@ -332,5 +338,59 @@ public sealed class RemotePointerTests
         for (var i = 0; i < PointerPalette.Colors.Length; i++) Assert.True(used.Add(PointerPalette.Pick(used, random)));
         Assert.Contains(PointerPalette.Pick(used, random), PointerPalette.Colors);
         Assert.Equal(PointerPalette.Colors.Length, PointerPalette.Colors.Distinct().Count());
+    }
+
+    [Fact]
+    public void IfTheHostMovesTheirOwnMouseDuringAClickItIsNotPulledBack()
+    {
+        var injector = new Injector();
+        using var host = NewHost(injector);
+        host.Grant(Alice, "Alice", RemoteControlScope.Mouse);
+        host.Apply(Alice, [RemoteInputEvent.Move(30000, 40000), Down()], 0);
+        // Quem transmite mexeu o próprio mouse enquanto o botão estava pressionado.
+        injector.Cursor = (5000, 6000);
+        injector.Events.Clear();
+        host.Apply(Alice, [Up()], 1);
+        // O botão foi solto, mas o ponteiro não foi puxado de volta contra a mão do host.
+        Assert.Equal([RemoteInputKind.MouseButton], injector.Events.Select(e => e.Kind));
+        Assert.Equal(((ushort)5000, (ushort)6000), injector.Cursor);
+    }
+
+    [Fact]
+    public void AHoldWhoseReleaseWasLostEndsByItselfEvenWhileTheArrowKeepsMoving()
+    {
+        var injector = new Injector();
+        using var host = NewHost(injector);
+        host.Grant(Alice, "Alice", RemoteControlScope.Mouse);
+        host.Apply(Alice, [RemoteInputEvent.Move(30000, 40000), Down()], 0);
+        // O "soltar" se perdeu, mas ela continua mexendo o mouse: nada de outra pessoa clicando para destravar.
+        for (var t = 1_000; t < RemoteControlHost.MaxHoldMs; t += 1_000) host.Apply(Alice, [RemoteInputEvent.Move(30000, (ushort)(40000 + t / 10))], t);
+        host.Tick(RemoteControlHost.MaxHoldMs - 1);
+        Assert.Contains(host.Pointers, p => p.Holding);
+        injector.Events.Clear();
+        host.Tick(RemoteControlHost.MaxHoldMs);
+        // Botão solto e o ponteiro real devolvido ao lugar de antes.
+        Assert.Equal([RemoteInputKind.MouseButton, RemoteInputKind.MouseMove], injector.Events.Select(e => e.Kind));
+        Assert.Equal(((ushort)111, (ushort)222), injector.Cursor);
+        Assert.DoesNotContain(host.Pointers, p => p.Holding);
+        // Mexer o mouse depois disso só mexe a seta.
+        injector.Events.Clear();
+        host.Apply(Alice, [RemoteInputEvent.Move(100, 100)], RemoteControlHost.MaxHoldMs + 5);
+        Assert.Empty(injector.Events);
+    }
+
+    [Fact]
+    public void ASilentHolderLosesTheTurnOnTheTimerEvenWithNobodyElseClicking()
+    {
+        var injector = new Injector();
+        using var host = NewHost(injector);
+        host.Grant(Alice, "Alice", RemoteControlScope.Mouse);
+        host.Apply(Alice, [RemoteInputEvent.Move(30000, 40000), Down()], 0);
+        injector.Events.Clear();
+        host.Tick(RemoteControlHost.StaleHoldMs - 1);
+        Assert.Empty(injector.Events);
+        host.Tick(RemoteControlHost.StaleHoldMs);
+        Assert.Equal([RemoteInputKind.MouseButton, RemoteInputKind.MouseMove], injector.Events.Select(e => e.Kind));
+        Assert.Equal(((ushort)111, (ushort)222), injector.Cursor);
     }
 }

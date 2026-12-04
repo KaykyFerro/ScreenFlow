@@ -457,7 +457,10 @@ public sealed class ViewerSession : IAsyncDisposable
     public event Action<RemoteControlScope, string?>? ControlChanged;
 
     /// <summary>Conectado a um host que entende o controle remoto do PC.</summary>
-    public bool ControlAvailable => _inputSealer is not null && _connection is not null;
+    public bool ControlAvailable => _inputSealer is not null && _connection is not null && !IsSelfView;
+
+    /// <summary>(1.7.6) Quem transmite vendo a própria tela: não há o que controlar (o clique cairia no próprio vídeo, que mostra a própria tela).</summary>
+    public bool IsSelfView => _options.SelfViewToken is not null;
 
     private void SetControlGrant(ControlGrantMessage grant)
     {

@@ -56,6 +56,9 @@ public partial class PlayerView : UserControl
     private double _displayFps;
     private bool _controlsShown = true;
     private bool _statsShown;
+    // (1.7.6) O quadro é pequeno demais para a barra de controles / as estatísticas / as etiquetas: elas somem em vez de sair do quadro.
+    private bool _barTooSmall, _statsTooSmall, _chromeTiny;
+    private bool _tileQualityWanted, _tileRateWanted;
     private bool _shuttingDown;
     private bool _cleaned;
     private bool _gridSilent;
@@ -148,6 +151,7 @@ public partial class PlayerView : UserControl
         SizeChanged += (_, _) =>
         {
             ResizeCameraPip();
+            UpdateSmallTile();
             FitControlBar();
             RepositionOverlays();
         };
@@ -221,12 +225,15 @@ public partial class PlayerView : UserControl
     /// <summary>As etiquetas do quadro só aparecem dentro da chamada e com a transmissão chegando.</summary>
     private void UpdateTileChrome()
     {
-        var show = _embedded && !_shuttingDown && (_demo || Session.State == ConnectionState.Connected);
+        var show = _embedded && !_shuttingDown && !_chromeTiny && (_demo || Session.State == ConnectionState.Connected);
         var named = show && TileNameText.Text.Length > 0;
         if (_badgesOverlay is not null) _badgesOverlay.Visibility = show && IsVisible ? Visibility.Visible : Visibility.Hidden;
         else TileBadges.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (_nameOverlay is not null) _nameOverlay.Visibility = named && IsVisible ? Visibility.Visible : Visibility.Hidden;
         else TileName.Visibility = named ? Visibility.Visible : Visibility.Collapsed;
+        // (1.7.6) A qualidade e a bitrate (1080p · 88 FPS · 7,1 Mbps) são estatísticas: só aparecem depois do clique no botão delas.
+        TileQualityChip.Visibility = _statsShown && _tileQualityWanted ? Visibility.Visible : Visibility.Collapsed;
+        TileRateChip.Visibility = _statsShown && _tileRateWanted ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>A janela onde o player está agora (a própria ou a do ScreenFlow).</summary>
@@ -278,8 +285,8 @@ public partial class PlayerView : UserControl
     private void UpdateOverlayVisibility()
     {
         var visible = IsVisible && !_shuttingDown;
-        foreach (var overlay in new[] { _controlsOverlay, _statsOverlay })
-            if (overlay is not null) overlay.Visibility = visible ? Visibility.Visible : Visibility.Hidden;
+        if (_controlsOverlay is not null) _controlsOverlay.Visibility = visible && !_barTooSmall ? Visibility.Visible : Visibility.Hidden;
+        if (_statsOverlay is not null) _statsOverlay.Visibility = visible && _statsShown && !_statsTooSmall ? Visibility.Visible : Visibility.Hidden;
         UpdateTileChrome();
         UpdateCameraPip();
         if (visible) RepositionOverlays();
@@ -323,7 +330,9 @@ public partial class PlayerView : UserControl
         StartSystemMedia();
         if (Embedded) Focus();
         if (_demo || AppServices.DemoMode) return;
-        if (AppServices.Settings.Current.GpuVideoRenderer) CreateSurface();
+        // (1.7.6) O player muda de lugar na árvore (tela cheia, trocar de página, abrir e fechar a chamada) e o Loaded vem de novo:
+        // criar outra superfície trocava a janela de vídeo que o D3D já usava, e o vídeo ficava preto ou parado.
+        if (_surface is null && _presenter is null && AppServices.Settings.Current.GpuVideoRenderer) CreateSurface();
     }
 
     /// <summary>Cria a janela nativa do vídeo; o swapchain é criado assim que ela existir.</summary>
@@ -839,9 +848,11 @@ public partial class PlayerView : UserControl
         // (1.7.1) As etiquetas do quadro da chamada: "1440p · 165 FPS" e "12 Mbps" (na festa, a qualidade do som).
         var partyStats = s.Mode == StreamMode.AudioOnly || s.Width == 0;
         TileQualityText.Text = partyStats ? $"Festa de música · {Math.Max(0, s.AudioKbps / 2):0} kbps" : $"{s.Height}p · {s.Fps:0} FPS";
-        TileQualityChip.Visibility = partyStats ? (s.AudioKbps > 0 ? Visibility.Visible : Visibility.Collapsed) : Visibility.Visible;
+        _tileQualityWanted = partyStats ? s.AudioKbps > 0 : true;
         TileRateText.Text = $"{s.BitrateMbps:0.#} Mbps";
-        TileRateChip.Visibility = !partyStats && s.BitrateMbps > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _tileRateWanted = !partyStats && s.BitrateMbps > 0;
+        TileQualityChip.Visibility = _statsShown && _tileQualityWanted ? Visibility.Visible : Visibility.Collapsed;
+        TileRateChip.Visibility = _statsShown && _tileRateWanted ? Visibility.Visible : Visibility.Collapsed;
         if (partyStats)
         {
             PartyQuality.Text = s.AudioKbps > 0 ? $"{s.AudioKbps / 2:0} kbps" : "—";
@@ -926,8 +937,9 @@ public partial class PlayerView : UserControl
     private void UpdateStatsVisibility()
     {
         StatsButton.SetResourceReference(ForegroundProperty, _statsShown ? "AccentText" : "Text");
-        if (_statsOverlay is not null) _statsOverlay.Visibility = _statsShown ? Visibility.Visible : Visibility.Hidden;
-        else StatsPanel.Visibility = _statsShown ? Visibility.Visible : Visibility.Collapsed;
+        if (_statsOverlay is not null) _statsOverlay.Visibility = _statsShown && !_statsTooSmall && IsVisible && !_shuttingDown ? Visibility.Visible : Visibility.Hidden;
+        else StatsPanel.Visibility = _statsShown && !_statsTooSmall ? Visibility.Visible : Visibility.Collapsed;
+        UpdateTileChrome();
     }
 
     private void Fullscreen_Click(object sender, RoutedEventArgs e) => ToggleFullscreen();
@@ -1286,6 +1298,18 @@ public partial class PlayerView : UserControl
         UpdateSystemMedia();
     }
 
+    /// <summary>(1.7.6) Quadros pequenos não têm lugar para as estatísticas nem para as etiquetas: somem em vez de sair do quadro.</summary>
+    private void UpdateSmallTile()
+    {
+        var statsSmall = ActualWidth > 0 && (ActualWidth < 300 || ActualHeight < 200);
+        var tiny = ActualWidth > 0 && (ActualWidth < 190 || ActualHeight < 110);
+        if (statsSmall == _statsTooSmall && tiny == _chromeTiny) return;
+        _statsTooSmall = statsSmall;
+        _chromeTiny = tiny;
+        UpdateStatsVisibility();
+        UpdateOverlayVisibility();
+    }
+
     /// <summary>
     /// A barra tem tamanho fixo: tudo nela tem largura fixa, menos o nome da música, que fica com o espaço que sobra (até
     /// 260). Assim ela só muda de tamanho quando a janela muda ou quando aparece um botão novo, nunca porque a música
@@ -1298,6 +1322,19 @@ public partial class PlayerView : UserControl
         BarContent.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var fixedWidth = BarContent.DesiredSize.Width + ControlBar.Padding.Left + ControlBar.Padding.Right + 2;
         var window = ActualWidth > 0 ? ActualWidth : Width;
+        // (1.7.6) Num quadro estreito (a fileira ao lado do quadro em foco, a grade da chamada) a barra encolhe para caber dentro
+        // dele; se nem encolhida couber, ela some (clicar no quadro o põe em foco, onde a barra aparece inteira).
+        const double minScale = 0.6;
+        var fits = window <= 0 || fixedWidth <= window - 24;
+        var scale = fits ? 1 : Math.Clamp((window - 24) / fixedWidth, minScale, 1);
+        ControlBar.LayoutTransform = scale < 1 ? new ScaleTransform(scale, scale) : Transform.Identity;
+        var tooSmall = window > 0 && (window - 24 < fixedWidth * minScale || (ActualHeight > 0 && ActualHeight < 150));
+        if (tooSmall != _barTooSmall)
+        {
+            _barTooSmall = tooSmall;
+            UpdateOverlayVisibility();
+        }
+        if (!fits) return;
         var room = Math.Floor(window - 48 - fixedWidth - BarMediaInfo.Margin.Left - BarMediaInfo.Margin.Right);
         if (_barMediaShown && room >= 110)
         {

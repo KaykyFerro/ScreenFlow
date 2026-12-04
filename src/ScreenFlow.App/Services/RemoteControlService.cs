@@ -18,6 +18,7 @@ public sealed class RemoteControlService(Dispatcher dispatcher)
     private HostSession? _session;
     private PanicHotkey? _panic;
     private Windows.RemotePointerOverlay? _pointers;
+    private DispatcherTimer? _holdWatch;
     private readonly Dictionary<Guid, (string Name, bool Gamepad)> _requests = [];
 
     /// <summary>Ponto de integração com os cargos do servidor: a permissão "liberar controle remoto". O padrão deixa o host decidir.</summary>
@@ -49,6 +50,11 @@ public sealed class RemoteControlService(Dispatcher dispatcher)
         // (1.7.5) Cada pessoa que controla o mouse ganha uma seta própria por cima da tela (o ponteiro de quem transmite não é usado).
         _pointers = new Windows.RemotePointerOverlay(_host);
         session.RemoteInput = _host;
+        // (1.7.6) Uma vez por segundo: quem ficou com o ponteiro real de quem transmite por um botão que nunca foi solto perde a vez.
+        var host = _host;
+        _holdWatch = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromSeconds(1) };
+        _holdWatch.Tick += (_, _) => host.Tick(Environment.TickCount64);
+        _holdWatch.Start();
         session.ControlRequested += OnRequested;
         session.ViewersChanged += OnViewersChanged;
         try { _panic = new PanicHotkey(Panic); }
@@ -67,6 +73,8 @@ public sealed class RemoteControlService(Dispatcher dispatcher)
             session.RemoteInput = null;
         }
         _session = null;
+        _holdWatch?.Stop();
+        _holdWatch = null;
         _panic?.Dispose();
         _panic = null;
         _pointers?.Dispose();

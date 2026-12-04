@@ -43,7 +43,7 @@ public partial class MainWindow
     {
         var call = Call;
         PlayerPaneHost.Add(view);
-        view.FullscreenRequested += () => TogglePlayerFullscreen();
+        view.FullscreenRequested += () => TogglePlayerFullscreen(view);
         view.Clicked += call.OnPlayerClicked;
         view.Closed += () => Dispatcher.BeginInvoke(() => RemovePlayer(view));
         ShowPlayers();
@@ -115,7 +115,7 @@ public partial class MainWindow
     public bool PlayersShown => _callOpen;
 
     /// <summary>Tela cheia: some o menu e a barra de cima, e a janela cobre a tela toda (como o player em janela própria).</summary>
-    private void TogglePlayerFullscreen()
+    private void TogglePlayerFullscreen(PlayerView? requester = null)
     {
         var chrome = WindowChrome.GetWindowChrome(this);
         if (!_playerFullscreen)
@@ -135,16 +135,23 @@ public partial class MainWindow
             WindowState = WindowState.Normal; // necessário para cobrir a barra de tarefas
             WindowState = WindowState.Maximized;
             Root.Margin = new Thickness(0);
-            // Em tela cheia só a grade aparece, por cima da janela toda.
+            // (1.7.6) Em tela cheia aparece só o vídeo que pediu, por cima da janela toda: a faixa de 36 px da barra de título (agora
+            // escondida) ficava de fora, e os outros quadros da chamada dividiam a tela com ele.
+            PlayerPaneHost.Solo = requester ?? PlayerPaneHost.Focused ?? PlayerPaneHost.Views.FirstOrDefault();
+            Grid.SetRow(PlayerLayer, 0);
+            Grid.SetRowSpan(PlayerLayer, 2);
             if (_call is not null && !_paneInOverlay)
             {
                 PlayerLayer.Child = _call.TakePane();
                 PlayerLayer.Visibility = Visibility.Visible;
                 _paneInOverlay = true;
             }
+            FocusPlayerLater(PlayerPaneHost.Solo as PlayerView);
         }
         else
         {
+            var wasSolo = PlayerPaneHost.Solo as PlayerView;
+            PlayerPaneHost.Solo = null;
             if (_paneInOverlay && _call is not null)
             {
                 PlayerLayer.Visibility = Visibility.Collapsed;
@@ -152,6 +159,9 @@ public partial class MainWindow
                 _call.ReturnPane();
                 _paneInOverlay = false;
             }
+            Grid.SetRow(PlayerLayer, 1);
+            Grid.SetRowSpan(PlayerLayer, 1);
+            FocusPlayerLater(wasSolo);
             _playerFullscreen = false;
             WindowStyle = WindowStyle.SingleBorderWindow;
             ResizeMode = ResizeMode.CanResize;
@@ -163,5 +173,18 @@ public partial class MainWindow
             Root.Margin = WindowState == WindowState.Maximized ? SystemParameters.WindowResizeBorderThickness : new Thickness(0);
         }
         foreach (var view in PlayerPaneHost.Views) view.SetFullscreenState(_playerFullscreen);
+    }
+
+    /// <summary>
+    /// O player muda de lugar na árvore ao entrar e sair da tela cheia e perde o foco do teclado: sem ele, F, Esc e as setas não
+    /// funcionariam (e ficar sem sair da tela cheia só pelo botão). O foco volta quando o layout terminar.
+    /// </summary>
+    private void FocusPlayerLater(PlayerView? view)
+    {
+        if (view is null) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (view.IsVisible) view.Focus();
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 }

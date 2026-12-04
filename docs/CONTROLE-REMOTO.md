@@ -25,6 +25,12 @@ Quem transmite pode deixar uma pessoa que assiste mexer no PC dele: mouse, tecla
 - **Como o clique chega ao Windows**: o Windows só tem um ponteiro, então o clique de uma seta leva o ponteiro real até ela,
   clica e devolve o ponteiro onde o host o deixou (`RemoteControlHost`). Só uma pessoa segura um botão por vez (quem
   segura também arrasta o ponteiro real); enquanto isso, os cliques e a rolagem das outras esperam e são descartados.
+  (1.7.6) O ponteiro de quem transmite não fica mais preso na seta: um relógio de 1 s solta o botão de quem some por 10 s
+  ou segura por mais de 30 s (mesmo mexendo o mouse) e devolve o ponteiro; e no fim do clique o ponteiro só volta ao lugar
+  de antes se o host não tiver mexido o próprio mouse no meio.
+- **Ver a própria tela não controla** (1.7.6): quem transmite e abre "Ver a minha tela" não pede nem recebe controle (o
+  clique cairia no próprio vídeo, que mostra a própria tela, num espelho dentro do espelho). O botão não aparece e o host
+  ignora pedido e entrada vindos da própria tela.
   Sem seta (ainda não mexeu o mouse) ou sem área transmitida, o clique não vale. Soltar sempre vale.
 
 ## Regras de segurança
