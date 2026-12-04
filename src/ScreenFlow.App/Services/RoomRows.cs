@@ -7,6 +7,7 @@ using ScreenFlow.Core;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Media;
 using ScreenFlow.Core.Network;
+using ScreenFlow.Core.Presence;
 using ScreenFlow.Core.Room;
 using ScreenFlow.Infrastructure.Room;
 
@@ -269,6 +270,16 @@ public sealed class TextChannelRow(RoomChannel channel) : RoomRowBase
     public int Unread { get => _unread; set => Set(ref _unread, Math.Max(0, value), nameof(Unread), nameof(HasUnread), nameof(UnreadText)); }
     public bool HasUnread => _unread > 0;
     public string UnreadText => _unread > 99 ? "99+" : _unread.ToString(CultureInfo.InvariantCulture);
+
+    private ChannelNotifyMode _notify;
+
+    /// <summary>(1.7.0) Como este canal avisa neste PC (todas, só menções ou silenciado).</summary>
+    public ChannelNotifyMode NotifyMode { get => _notify; set => Set(ref _notify, value, nameof(NotifyMode), nameof(NotifyBadge), nameof(HasNotifyBadge), nameof(NotifyHint)); }
+
+    /// <summary>O sinal ao lado do canal quando ele não avisa tudo: "@" (só menções) ou o sino cortado (silenciado).</summary>
+    public string NotifyBadge => _notify switch { ChannelNotifyMode.MentionsOnly => "@", ChannelNotifyMode.Muted => "🔕", _ => string.Empty };
+    public bool HasNotifyBadge => _notify != ChannelNotifyMode.All;
+    public string NotifyHint => ChannelNotifications.Label(_notify);
     public bool IsSelected { get => _selected; set => Set(ref _selected, value, nameof(IsSelected)); }
     public bool IsMine { get => _mine; set => Set(ref _mine, value, nameof(IsMine), nameof(Topic), nameof(CanEdit)); }
     /// <summary>(1.4.1) A sala está no servidor ScreenFlow.</summary>

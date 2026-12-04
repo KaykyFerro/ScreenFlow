@@ -470,6 +470,9 @@
                                                         Visibility="{Binding HasUnread, Converter={StaticResource BoolToVisibility}}">
                                                     <TextBlock Text="{Binding UnreadText}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                                 </Border>
+                                                <TextBlock DockPanel.Dock="Right" Text="{Binding NotifyBadge}" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextSubtle}" ToolTip="{Binding NotifyHint}"
+                                                           Visibility="{Binding HasNotifyBadge, Converter={StaticResource BoolToVisibility}}"/>
                                                 <TextBlock x:Name="Hash" Text="#" FontSize="18" Width="14" Foreground="{DynamicResource TextSubtle}" VerticalAlignment="Center"
                                                            Margin="0,0,0,2"/>
                                                 <TextBlock x:Name="ChannelName" Text="{Binding DisplayName}" FontSize="14" Margin="8,0,0,0" VerticalAlignment="Center"

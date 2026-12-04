@@ -12,6 +12,7 @@ using Microsoft.Win32;
 using ScreenFlow.App.Services;
 using ScreenFlow.App.Windows;
 using ScreenFlow.Core.Diagnostics;
+using ScreenFlow.Core.Presence;
 using ScreenFlow.Core.Room;
 using ScreenFlow.Infrastructure.Room;
 
@@ -518,6 +519,16 @@ public partial class ChatPage : UserControl, IShellPage
         var menu = new ContextMenu { PlacementTarget = element };
         menu.Items.Add(MenuItemFor("Abrir o canal", "", () => AppServices.Room.SelectText(channel.Name)));
         if (channel.HasUnread) menu.Items.Add(MenuItemFor("Marcar como lido", "", () => channel.Unread = 0));
+        // (1.7.0) Avisos deste canal: só neste PC.
+        var notify = new MenuItem { Header = "Avisos deste canal" };
+        foreach (var mode in new[] { ChannelNotifyMode.All, ChannelNotifyMode.MentionsOnly, ChannelNotifyMode.Muted })
+        {
+            var picked = mode;
+            var item = new MenuItem { Header = ChannelNotifications.Label(mode), ToolTip = ChannelNotifications.Description(mode), IsCheckable = true, IsChecked = channel.NotifyMode == mode };
+            item.Click += (_, _) => AppServices.Room.Active.SetChannelNotify(channel, picked);
+            notify.Items.Add(item);
+        }
+        menu.Items.Add(notify);
         if (channel.CanEdit)
         {
             menu.Items.Add(new Separator());

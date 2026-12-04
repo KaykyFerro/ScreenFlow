@@ -11,6 +11,7 @@ using ScreenFlow.Core;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Media;
 using ScreenFlow.Core.Network;
+using ScreenFlow.Core.Presence;
 using ScreenFlow.Core.Room;
 using ScreenFlow.Core.Security;
 using ScreenFlow.Core.Server;
@@ -1238,8 +1239,32 @@ public sealed partial class RoomServer : IEmojiSource
         var key = RoomChannels.Key(clean);
         if (_textRows.TryGetValue(key, out var known)) return known;
         var channel = RoomChannels.Defaults.FirstOrDefault(c => c.Kind == RoomChannelKind.Text && c.Key == key) ?? new RoomChannel(RoomChannelKind.Text, clean);
-        if (!_textRows.TryGetValue(channel.Key, out var row)) _textRows[channel.Key] = row = new TextChannelRow(channel);
+        if (!_textRows.TryGetValue(channel.Key, out var row))
+            _textRows[channel.Key] = row = new TextChannelRow(channel) { NotifyMode = NotifyModeOf(channel.Name) };
         return row;
+    }
+
+    /// <summary>(1.7.0) Como o canal avisa neste PC (a escolha é só sua e fica nas configurações).</summary>
+    private ChannelNotifyMode NotifyModeOf(string? channelName)
+        => ChannelNotifications.Get(AppServices.Settings.Current.ChannelNotifications, ChannelNotifications.Key(Space?.Id, channelName));
+
+    /// <summary>(1.7.0) Escolhe como um canal de texto avisa (todas as mensagens, só menções ou silenciado).</summary>
+    public void SetChannelNotify(TextChannelRow channel, ChannelNotifyMode mode)
+    {
+        if (!Enum.IsDefined(mode)) return;
+        var settings = AppServices.Settings.Current;
+        var key = ChannelNotifications.Key(Space?.Id, channel.Name);
+        if (mode == ChannelNotifyMode.All) settings.ChannelNotifications.Remove(key);
+        else if (settings.ChannelNotifications.ContainsKey(key) || settings.ChannelNotifications.Count < ChannelNotifications.MaxEntries) settings.ChannelNotifications[key] = (byte)mode;
+        else return;
+        AppServices.Settings.Save();
+        channel.NotifyMode = mode;
+        // O canal silenciado não deixa a bolinha da mensagem antiga: o que já estava contado sai.
+        if (mode == ChannelNotifyMode.Muted && channel.Unread > 0)
+        {
+            channel.Unread = 0;
+            UnreadChanged?.Invoke();
+        }
     }
 
     private VoiceChannelRow VoiceRow(RoomChannel channel)
@@ -1600,6 +1625,8 @@ public sealed partial class RoomServer : IEmojiSource
         _history?.Append(message with { History = false });
         if (row.IsMine || message.History) return;
         var channel = TextRow(row.ChannelName);
+        // (1.7.0) Canal silenciado, ou só com menções: a mensagem que não chama você não vira bolinha, som nem aviso.
+        if (!ChannelNotifications.Counts(channel.NotifyMode, row.MentionsMe)) return;
         if (!IsShowing(channel))
         {
             channel.Unread++;
