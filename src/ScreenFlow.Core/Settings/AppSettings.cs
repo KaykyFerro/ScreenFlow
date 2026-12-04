@@ -341,7 +341,7 @@ public sealed class AppSettings
     /// <summary>(1.7.2) Um id aleatório deste app para o KLIPY (pedido pela API; não diz nada sobre a pessoa).</summary>
     public string? KlipyCustomerId { get; set; }
     /// <summary>
-    /// (1.6.0) A rede preferida para a sua transmissão e para a call: "auto" (Radmin, depois Tailscale, depois a rede
+    /// (1.6.0) A rede preferida para a sua transmissão e para a call: "auto" (1.7.3: Tailscale, depois Radmin, depois a rede
     /// local), "radmin", "tailscale" ou "local". Se a escolhida não estiver ligada, volta para o automático.
     /// </summary>
     public string PreferredNetwork { get; set; } = "auto";

@@ -882,12 +882,20 @@ public sealed class ServerRailRow(RoomServer server) : RoomRowBase
     public bool HasNetworkBadge => NetworkBadge.Length > 0;
     public bool IsTailscale => NetworkLabel == "TAILSCALE";
 
-    /// <summary>Qual rede o servidor usa: o adaptador escolhido (null ou "*" é o Radmin VPN).</summary>
+    /// <summary>
+    /// Qual rede o servidor usa: o adaptador escolhido. (1.7.3) No automático (null) e em "todas" ("*"), a que está
+    /// valendo agora: o Tailscale quando ele está ligado, senão o Radmin VPN.
+    /// </summary>
     public static string NetworkLabelOf(RoomServer server)
     {
         if (server.Space is not { } space) return string.Empty;
         var adapter = space.Adapter;
-        if (adapter is null or "*") return "RADMIN";
+        if (adapter is null or "*")
+        {
+            if (AppServices.DemoMode) return "RADMIN";
+            try { return RoomServer.SpaceAdapters(null).FirstOrDefault()?.IsTailscale == true ? "TAILSCALE" : "RADMIN"; }
+            catch (Exception) { return "RADMIN"; }
+        }
         if (adapter.Contains("tailscale", StringComparison.OrdinalIgnoreCase)) return "TAILSCALE";
         if (adapter.Contains("radmin", StringComparison.OrdinalIgnoreCase)) return "RADMIN";
         return "REDE LOCAL";

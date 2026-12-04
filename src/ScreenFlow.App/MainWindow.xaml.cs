@@ -278,7 +278,8 @@ public partial class MainWindow : Window
             SettingsTab.Network => "network",
             SettingsTab.Player => "player",
             SettingsTab.Server => "server",
-            _ => "account",
+            // (1.7.3) "Minha conta" saiu (era igual ao Perfil): a aba geral marca o Perfil.
+            _ => "profile",
         });
     }
 
@@ -300,8 +301,8 @@ public partial class MainWindow : Window
             Pages.UpdatesPage => "updates",
             Pages.MonitorPage => "monitor",
             Pages.OverviewPage => "overview",
-            // Abrir as Configurações sem aba marca "Minha conta" (o OpenSettings marca a aba certa logo depois).
-            _ => "account",
+            // Abrir as Configurações sem aba marca o Perfil (o OpenSettings marca a aba certa logo depois).
+            _ => "profile",
         });
         (page as IShellPage)?.OnShown();
     }
@@ -346,7 +347,6 @@ public partial class MainWindow : Window
         }
         switch (tag)
         {
-            case "account": Settings(SettingsTab.General); break;
             case "profile": Settings(SettingsTab.General, "Seu perfil"); break;
             case "themes": Settings(SettingsTab.General, "Aparência e janela"); break;
             case "voice": Settings(SettingsTab.Voice); break;
@@ -496,6 +496,12 @@ public partial class MainWindow : Window
         _networkTimer.Start();
         if (AppServices.DemoMode) return;
         SetupTray();
+        if (AppServices.StartInTray)
+        {
+            // (1.7.3) Aberto junto com o Windows: some para a bandeja; sem bandeja, fica minimizado na barra de tarefas.
+            _restoreState = WindowState.Normal;
+            if (_tray is not null) HideToTray();
+        }
         try
         {
             // O servidor (1.4.1) primeiro: a sala já abre indo por ele quando ele está configurado.

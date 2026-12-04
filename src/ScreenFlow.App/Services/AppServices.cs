@@ -132,6 +132,9 @@ public static class AppServices
     /// <summary>(1.4.1) O que o instalador pediu ao abrir o ScreenFlow (instalar o Tailscale ou o Radmin VPN junto).</summary>
     public static StartupOptions Startup { get; set; } = StartupOptions.None;
 
+    /// <summary>(1.7.3) O Windows abriu o ScreenFlow junto com o PC: fica só na bandeja até a pessoa clicar no ícone.</summary>
+    public static bool StartInTray { get; set; }
+
     /// <summary>Modo das capturas de tela do CI: telas com dados de exemplo, sem tocar em rede nem em hardware.</summary>
     public static bool DemoMode { get; set; }
 

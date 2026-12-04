@@ -596,7 +596,8 @@ public partial class TransmitPage : UserControl, IShellPage
         var radmin = adapters.FirstOrDefault(a => a.IsRadmin && Core.Network.RadminAddress.IsRadmin(a.Address));
         var tailscale = adapters.FirstOrDefault(a => a.IsTailscale);
         var previous = AdapterCombo.Value<NetworkAdapterInfo>();
-        // (1.4.1) A rede que chega no servidor em uso vem primeiro; depois o Radmin VPN, o Tailscale e a rede local.
+        // (1.4.1) A rede que chega no servidor em uso vem primeiro. (1.7.3) Depois o Tailscale; o Radmin VPN só quando o
+        // Tailscale não está ligado; por fim a rede local.
         var toServer = AppServices.Server.Target is { ThisPc: false } server && Core.Network.LocalNetworks.RouteTo(server.Address) is { } route
             ? adapters.FirstOrDefault(a => a.Address.Equals(route))
             : null;
@@ -605,7 +606,7 @@ public partial class TransmitPage : UserControl, IShellPage
         var preferred = Core.Network.NetworkPreference.KindOf(Settings.PreferredNetwork) is { } wanted
             ? adapters.FirstOrDefault(a => a.Kind == wanted)
             : null;
-        AdapterCombo.SelectValue(adapters.FirstOrDefault(a => a.Address.Equals(previous?.Address)) ?? preferred ?? toServer ?? radmin ?? tailscale ?? adapters.FirstOrDefault()!);
+        AdapterCombo.SelectValue(adapters.FirstOrDefault(a => a.Address.Equals(previous?.Address)) ?? preferred ?? toServer ?? tailscale ?? radmin ?? adapters.FirstOrDefault()!);
         RadminMissing.Visibility = radmin is null && tailscale is null && AppServices.Server.Target is null ? Visibility.Visible : Visibility.Collapsed;
         UpdateIp();
         UpdateRadminPanel();
