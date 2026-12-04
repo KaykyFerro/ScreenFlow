@@ -80,6 +80,12 @@ public partial class TransmitPage : UserControl, IShellPage
         QualityCombo.Fill(Resolution.All.Select(r => new Choice<Resolution>(r, $"{r.Label} · {r.Width} × {r.Height}")));
         FpsCombo.Fill(Quality.FrameRates.Select(f => new Choice<int>(f, $"{f} FPS")));
         CameraQualityCombo.Fill(OverviewPage.CameraQualities);
+        foreach (var combo in new[] { CameraEffectCombo, OverlayEffectCombo })
+        {
+            combo.Fill([new Choice<string>("none", "Sem efeito"), new Choice<string>("blur", "Desfocar o fundo"), new Choice<string>("image", "Trocar o fundo por uma imagem")]);
+            combo.SelectionChanged += CameraEffect_Changed;
+        }
+        LoadCameraEffect(); // a câmera ligada pelo botão da chamada (sem abrir esta tela) já sai com o efeito escolhido
         MusicCombo.Fill(AudioProfile.MusicBitrates.Select(k => new Choice<int>(k, OverviewPage.MusicLabel(k))));
         QualityCombo.SelectionChanged += (_, _) => QualityChanged();
         FpsCombo.SelectionChanged += (_, _) => QualityChanged();
@@ -172,6 +178,7 @@ public partial class TransmitPage : UserControl, IShellPage
         AudioToggle.IsChecked = Settings.AudioEnabled;
         FixedQualityToggle.IsChecked = !Settings.AdaptiveQuality;
         CameraWithScreenToggle.IsChecked = Settings.CameraWithScreen;
+        LoadCameraEffect();
         _loadingArea = true;
         CursorToggle.IsChecked = Settings.CaptureShowCursor;
         MaskNotificationsToggle.IsChecked = Settings.MaskNotifications;
@@ -355,6 +362,63 @@ public partial class TransmitPage : UserControl, IShellPage
     private SystemAudioOptions AudioOptions(StreamMode mode)
         => new(Settings.SeparateAppAudio, Settings.MutedApps, mode == StreamMode.AudioOnly ? Settings.PartyApp : null,
             Settings.KeepStreamVolume);
+
+    // ───────────────────────── Fundo da câmera (1.7.0) ─────────────────────────
+
+    private bool _loadingEffect;
+
+    private void LoadCameraEffect()
+    {
+        _loadingEffect = true;
+        foreach (var combo in new[] { CameraEffectCombo, OverlayEffectCombo }) combo.SelectValue(Settings.CameraEffect);
+        _loadingEffect = false;
+        ApplyCameraEffect();
+    }
+
+    /// <summary>Passa o efeito escolhido para a câmera que estiver ligada (vale na hora, sem reiniciar a transmissão).</summary>
+    private void ApplyCameraEffect()
+    {
+        var mode = Settings.CameraEffect switch { "blur" => CameraEffectMode.Blur, "image" when Settings.CameraBackgroundImage is not null => CameraEffectMode.Image, _ => CameraEffectMode.None };
+        CameraEffects.ImagePath = Settings.CameraBackgroundImage;
+        CameraEffects.Mode = mode;
+        foreach (var pick in new[] { CameraEffectPick, OverlayEffectPick })
+        {
+            pick.IsEnabled = Settings.CameraEffect == "image";
+            pick.ToolTip = Settings.CameraBackgroundImage is { } path ? $"Imagem do fundo: {System.IO.Path.GetFileName(path)} (clique para trocar)" : "Escolher a imagem do fundo";
+        }
+    }
+
+    private void CameraEffect_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingEffect || sender is not ComboBox combo || combo.Value<string>() is not { } value) return;
+        _loadingEffect = true;
+        foreach (var other in new[] { CameraEffectCombo, OverlayEffectCombo }) other.SelectValue(value);
+        _loadingEffect = false;
+        Settings.CameraEffect = value;
+        AppServices.Settings.Save();
+        ApplyCameraEffect();
+        // Escolheu "imagem" e ainda não tem uma: abre a escolha.
+        if (value == "image" && Settings.CameraBackgroundImage is null) PickBackground_Click(sender, e);
+    }
+
+    private void PickBackground_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Escolha a imagem do fundo da câmera",
+            Filter = "Imagens|" + string.Join(";", CameraBackgroundImage.Extensions.Select(x => "*" + x)),
+        };
+        if (dialog.ShowDialog() != true) return;
+        // Confere já o arquivo (tamanho, tipo e se abre), para não ligar o efeito com uma imagem que não serve.
+        if (CameraBackgroundImage.Load(dialog.FileName, 64, 36) is null)
+        {
+            _shell.Toast("Esta imagem não serve como fundo (use PNG, JPG, BMP ou GIF de até 25 MB).", ToastKind.Warning);
+            return;
+        }
+        Settings.CameraBackgroundImage = dialog.FileName;
+        AppServices.Settings.Save();
+        ApplyCameraEffect();
+    }
 
     /// <summary>"Mandar a câmera junto": mostra a escolha da câmera e já procura as câmeras do PC.</summary>
     private void CameraWithScreen_Changed(object sender, RoutedEventArgs e)
@@ -729,7 +793,34 @@ public partial class TransmitPage : UserControl, IShellPage
         await StartAsync();
     }
 
+    /// <summary>(1.7.0) Barra da chamada: começa a transmitir já no modo escolhido (tela, câmera ou festa), com as escolhas salvas.</summary>
+    /// <param name="cameraWithScreen">Liga ou tira a câmera junto da tela; null mantém o que está escolhido na tela de transmissão.</param>
+    public async Task StartQuickAsync(StreamMode mode, bool? cameraWithScreen = null)
+    {
+        if (_session is not null) return;
+        Settings.Mode = mode;
+        if (cameraWithScreen is { } camera) Settings.CameraWithScreen = camera;
+        await StartFromSettingsAsync();
+    }
+
+    /// <summary>(1.7.0) Barra da chamada: liga ou desliga a câmera junto da tela que está sendo transmitida (reinicia a transmissão por alguns segundos).</summary>
+    public async Task ToggleCameraWithScreenAsync()
+    {
+        if (_session is null || Settings.Mode != StreamMode.Screen) return;
+        var wanted = !LiveCamera;
+        await StopAsync(StopKind.Switching);
+        await StartQuickAsync(StreamMode.Screen, wanted);
+    }
+
     private async void Start_Click(object sender, RoutedEventArgs e) => await StartAsync();
+
+    /// <summary>(1.7.0) Começa pelo atalho global. false: a tela ainda não carregou as escolhas (ou já está no ar) e a pessoa precisa clicar em Iniciar.</summary>
+    public async Task<bool> StartFromHotkeyAsync()
+    {
+        if (!_loaded || _session is not null || _starting) return false;
+        await StartAsync();
+        return _session is not null;
+    }
 
     private async Task StartAsync()
     {

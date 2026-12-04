@@ -11,6 +11,7 @@ using ScreenFlow.Core;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Media;
 using ScreenFlow.Core.Network;
+using ScreenFlow.Core.Presence;
 using ScreenFlow.Core.Room;
 using ScreenFlow.Core.Security;
 using ScreenFlow.Core.Server;
@@ -28,7 +29,7 @@ namespace ScreenFlow.App.Services;
 /// interface; o que chega da rede é trazido para cá antes de mexer nas listas. Quem junta os servidores é o
 /// <see cref="RoomService"/>.
 /// </summary>
-public sealed partial class RoomServer
+public sealed partial class RoomServer : IEmojiSource
 {
     private static readonly TimeSpan GroupWindow = TimeSpan.FromMinutes(5);
     private static readonly StringComparer Names = StringComparer.Create(CultureInfo.GetCultureInfo("pt-BR"), ignoreCase: true);
@@ -126,6 +127,37 @@ public sealed partial class RoomServer
     public string VoiceChannelName(string? channel)
         => _table is { } table ? table.NameOf(RoomChannelKind.Voice, channel) ?? RoomChannels.DefaultVoiceName : channel ?? RoomChannels.DefaultVoiceName;
 
+    /// <summary>
+    /// (1.7.0) <paramref name="member"/> é ouvido no canal de voz em que você está: fora do Palco todo mundo; no Palco de um
+    /// servidor com dono, só quem modera (<see cref="StageRules"/>).
+    /// </summary>
+    public bool CanBeHeard(Guid member)
+        => _room is not { VoiceChannel: { } channel } room || !StageRules.IsStage(VoiceChannelName(channel)) || StageRules.CanSpeak(room.Governance?.State, member)
+           || room.Stage.IsGranted(member, channel, DateTimeOffset.UtcNow);
+
+    /// <summary>(1.7.0) Os cargos ou as mãos do Palco mudaram (para a chamada se redesenhar).</summary>
+    public event Action? StageChanged;
+
+    /// <summary>(1.7.0) Você pode dar a palavra no Palco (dono, ou cargo que pode expulsar).</summary>
+    public bool CanGiveStageFloor => _room is { } room && room.CanGiveStageFloor;
+
+    /// <summary>(1.7.0) Você está com a mão levantada no Palco.</summary>
+    public bool HandRaised => _room is { HandRaised: true };
+
+    /// <summary>(1.7.0) <paramref name="member"/> está com a mão levantada no canal de voz atual.</summary>
+    public bool HasHandUp(Guid member)
+        => _room is { VoiceChannel: { } channel } room && room.Stage.HasHand(member, channel, DateTimeOffset.UtcNow);
+
+    /// <summary>(1.7.0) A palavra de <paramref name="member"/> foi dada por quem modera (convidado ao palco).</summary>
+    public bool HasStageFloor(Guid member)
+        => _room is { VoiceChannel: { } channel } room && room.Stage.IsGranted(member, channel, DateTimeOffset.UtcNow);
+
+    /// <summary>(1.7.0) Levanta ou baixa a mão. Devolve por que não deu, ou null.</summary>
+    public string? SetHand(bool raised) => _room is { } room ? room.SetHand(raised) : "Entre numa sala primeiro.";
+
+    /// <summary>(1.7.0) Dá ou tira a palavra de alguém no Palco. Devolve por que não deu, ou null.</summary>
+    public string? GrantFloor(Guid member, bool allowed) => _room is { } room ? room.GrantFloor(member, allowed) : "Entre numa sala primeiro.";
+
     /// <summary>(1.5.0) O nome que aparece de um canal de texto.</summary>
     public string TextChannelName(string? channel)
         => _table is { } table ? table.NameOf(RoomChannelKind.Text, channel) ?? RoomChannels.DefaultTextName
@@ -211,7 +243,7 @@ public sealed partial class RoomServer
         var stickers = AppServices.Stickers.Library;
         // (1.6.0) Os cargos e o dono do servidor abrem antes da sala (ela manda a certidão para quem chega).
         if (Space is { Secret: { } spaceSecret }) StartGovernance(spaceSecret);
-        var room = new NetworkRoom(SelfId, settings.DiscoveryPort, new RoomLocalState(settings.DeviceName, Avatar: SelfAvatarRef()), hub)
+        var room = new NetworkRoom(SelfId, settings.DiscoveryPort, WithPresence(new RoomLocalState(settings.DeviceName, Avatar: SelfAvatarRef())), hub)
         {
             MicrophoneId = settings.MicrophoneId,
             SpeakerId = settings.SpeakerId,
@@ -220,6 +252,7 @@ public sealed partial class RoomServer
             Sensitivity = settings.VoiceSensitivity,
             MicGainDb = settings.MicGainDb,
             AutoGain = settings.VoiceAutoGain,
+            NoiseSuppression = settings.VoiceNoiseSuppression,
             Leveler = settings.VoiceLeveler,
             SoundsEnabled = settings.VoiceSounds,
             // Quem pede um arquivo que este PC tem (a sua foto, uma imagem do chat) recebe daqui.
@@ -240,6 +273,9 @@ public sealed partial class RoomServer
             PollSigner = IsSpace ? AppServices.Signer : null,
             SpaceTag = Space?.Tag,
         };
+        // (1.7.0) Palco: num servidor com dono, só toca a voz de quem modera (StageRules).
+        room.VoiceSpeakerAllowed = sender => !StageRules.IsStage(VoiceChannelName(room.VoiceChannel)) || StageRules.CanSpeak(room.Governance?.State, sender)
+            || (room.VoiceChannel is { } stageChannel && room.Stage.IsGranted(sender, stageChannel, DateTimeOffset.UtcNow));
         // O volume de cada pessoa que você ajustou continua o mesmo nas próximas vezes.
         foreach (var (key, volume) in settings.PeerVolumes)
             if (Guid.TryParseExact(key, "N", out var peer)) room.SetPeerVolume(peer, (float)volume);
@@ -437,6 +473,7 @@ public sealed partial class RoomServer
         room.Sensitivity = settings.VoiceSensitivity;
         room.MicGainDb = settings.MicGainDb;
         room.AutoGain = settings.VoiceAutoGain;
+        room.NoiseSuppression = settings.VoiceNoiseSuppression;
         room.Leveler = settings.VoiceLeveler;
         room.SoundsEnabled = settings.VoiceSounds;
         if (!IsSpace) room.CreatedChannels = settings.MyChannels;
@@ -470,7 +507,22 @@ public sealed partial class RoomServer
     public void UpdateLocal(RoomLocalState state)
     {
         if (_room is not { } room) return;
-        room.UpdateLocal(state with { Name = SelfName, Avatar = SelfAvatarRef() });
+        room.UpdateLocal(WithPresence(state with { Name = SelfName, Avatar = SelfAvatarRef() }));
+    }
+
+    /// <summary>(1.7.0) O status e a atividade que este PC mostra (de <see cref="PresenceService"/>) entram em todo estado anunciado.</summary>
+    private static RoomLocalState WithPresence(RoomLocalState state)
+    {
+        if (AppServices.DemoMode) return state;
+        var presence = AppServices.Presence;
+        return state with { Status = presence.Effective, Activity = presence.PublishedActivity, CustomStatus = presence.CustomStatus };
+    }
+
+    /// <summary>(1.7.0) O status ou a atividade mudaram: anuncia agora, sem esperar outra mudança.</summary>
+    public void RefreshPresence()
+    {
+        if (_room is not { } room) return;
+        room.UpdateLocal(WithPresence(room.Local));
     }
 
     // ───────────────────────── Perfil ─────────────────────────
@@ -502,6 +554,7 @@ public sealed partial class RoomServer
             // O cabeçalho dos canais também mostra a foto: atualiza na hora em que ela chega.
             Changed?.Invoke();
         }
+        if (IsSpace && Rules.Emojis.Values.Any(e => e.Icon.Id == id)) RefreshEmojiRows();
         var referenced = false;
         var voiced = false;
         var stuck = false;
@@ -1213,8 +1266,32 @@ public sealed partial class RoomServer
         var key = RoomChannels.Key(clean);
         if (_textRows.TryGetValue(key, out var known)) return known;
         var channel = RoomChannels.Defaults.FirstOrDefault(c => c.Kind == RoomChannelKind.Text && c.Key == key) ?? new RoomChannel(RoomChannelKind.Text, clean);
-        if (!_textRows.TryGetValue(channel.Key, out var row)) _textRows[channel.Key] = row = new TextChannelRow(channel);
+        if (!_textRows.TryGetValue(channel.Key, out var row))
+            _textRows[channel.Key] = row = new TextChannelRow(channel) { NotifyMode = NotifyModeOf(channel.Name) };
         return row;
+    }
+
+    /// <summary>(1.7.0) Como o canal avisa neste PC (a escolha é só sua e fica nas configurações).</summary>
+    private ChannelNotifyMode NotifyModeOf(string? channelName)
+        => ChannelNotifications.Get(AppServices.Settings.Current.ChannelNotifications, ChannelNotifications.Key(Space?.Id, channelName));
+
+    /// <summary>(1.7.0) Escolhe como um canal de texto avisa (todas as mensagens, só menções ou silenciado).</summary>
+    public void SetChannelNotify(TextChannelRow channel, ChannelNotifyMode mode)
+    {
+        if (!Enum.IsDefined(mode)) return;
+        var settings = AppServices.Settings.Current;
+        var key = ChannelNotifications.Key(Space?.Id, channel.Name);
+        if (mode == ChannelNotifyMode.All) settings.ChannelNotifications.Remove(key);
+        else if (settings.ChannelNotifications.ContainsKey(key) || settings.ChannelNotifications.Count < ChannelNotifications.MaxEntries) settings.ChannelNotifications[key] = (byte)mode;
+        else return;
+        AppServices.Settings.Save();
+        channel.NotifyMode = mode;
+        // O canal silenciado não deixa a bolinha da mensagem antiga: o que já estava contado sai.
+        if (mode == ChannelNotifyMode.Muted && channel.Unread > 0)
+        {
+            channel.Unread = 0;
+            UnreadChanged?.Invoke();
+        }
     }
 
     private VoiceChannelRow VoiceRow(RoomChannel channel)
@@ -1575,6 +1652,8 @@ public sealed partial class RoomServer
         _history?.Append(message with { History = false });
         if (row.IsMine || message.History) return;
         var channel = TextRow(row.ChannelName);
+        // (1.7.0) Canal silenciado, ou só com menções: a mensagem que não chama você não vira bolinha, som nem aviso.
+        if (!ChannelNotifications.Counts(channel.NotifyMode, row.MentionsMe)) return;
         if (!IsShowing(channel))
         {
             channel.Unread++;
@@ -1594,8 +1673,11 @@ public sealed partial class RoomServer
             ChannelName = name,
             ServerId = Space?.Id,
             ServerName = IsSpace ? DisplayName : null,
+            Emojis = IsSpace ? this : null,
             ChannelDisplay = TextChannelName(name),
+            MentionsMe = message.AuthorId != SelfId && ChatMentions.Mentions(message.Caption, SelfName),
         };
+        row.IsPinned = AppServices.Pins.IsPinned(row.AuthorId, row.MessageId);
         var messages = channel.Messages;
         var index = messages.Count;
         while (index > 0 && messages[index - 1].Time > row.Time) index--;
@@ -1786,7 +1868,8 @@ public sealed partial class RoomServer
         }
         // (1.6.0) Quem passou pelo servidor fica anotado (nome e chave de assinatura) para a tela de cargos.
         ObserveMembers(peers);
-        Sync(People, peers.Select(p => (p.Id, p)), id => new RoomPersonRow(id), (row, peer) =>
+        // (1.7.0) Quem está Invisível aparece como desconectado, a não ser que esteja na voz ou ao vivo (aí já se mostrou).
+        Sync(People, peers.Where(p => UserStatuses.AppearsOnline(p.Presence.Status) || p.Presence.Live || p.Presence.InAnyVoice).Select(p => (p.Id, p)), id => new RoomPersonRow(id), (row, peer) =>
         {
             row.Update(peer);
             row.Photo = PhotoFor(peer.Presence.Avatar?.Id);

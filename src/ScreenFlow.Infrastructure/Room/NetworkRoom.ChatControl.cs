@@ -13,6 +13,8 @@ public sealed partial class NetworkRoom
 {
     private static readonly TimeSpan DeleteRepeatInterval = TimeSpan.FromMilliseconds(700);
     private const int DeleteRepeats = 3;
+    /// <summary>(1.7.0) Uma reação vale até 5 minutos depois de assinada (relógios um pouco fora também passam).</summary>
+    private static readonly TimeSpan ReactionMaxAge = TimeSpan.FromMinutes(5);
 
     private readonly RateLimiter<Guid> _controlLimit = new(burst: 30, perSecond: 6);
     private readonly TypingSender _typingSender = new();
@@ -26,6 +28,12 @@ public sealed partial class NetworkRoom
 
     /// <summary>Uma mensagem foi excluída por alguém (autor e id). Chamado fora da thread da interface.</summary>
     public event Action<Guid, ulong>? MessageDeleted;
+
+    /// <summary>(1.7.0) Alguém reagiu a uma mensagem (autor e id). Chamado fora da thread da interface.</summary>
+    public event Action<Guid, ulong>? ReactionsChanged;
+
+    /// <summary>(1.7.0) As reações às mensagens (só na memória; não voltam para quem entra depois).</summary>
+    public ReactionBook Reactions { get; } = new();
 
     /// <summary>As mensagens que esta sala guarda agora (de todos os canais).</summary>
     public IReadOnlyList<RoomChatMessage> ChatMessages => _history.All();
@@ -77,6 +85,7 @@ public sealed partial class NetworkRoom
         var removed = RemoveMessage(author, messageId);
         if (!removed && !pending) return "Esta mensagem já não está no histórico.";
         _outbox.Cancel(author, messageId);
+        Reactions.Forget(author, messageId);
         var signature = signer.Sign(ChatControlSigning.DeleteStatement(SelfId, author, messageId));
         var packet = RoomPacket.ChatControl(SelfId, new DeleteNotice(author, messageId, signature));
         SendToMany(packet, _peers.All().ToList());
@@ -100,6 +109,27 @@ public sealed partial class NetworkRoom
     }
 
     private bool RemoveMessage(Guid author, ulong messageId) => _history.Remove(author, messageId) is not null;
+
+    // ───────────────────────── Reações ─────────────────────────
+
+    /// <summary>
+    /// Reage à mensagem com o emoji de número <paramref name="emoji"/> (de <see cref="ChatReactionSet"/>), ou tira a reação se
+    /// já era sua. Devolve por que não deu, ou null.
+    /// </summary>
+    public string? ToggleReaction(Guid author, ulong messageId, int emoji)
+    {
+        if (!ChatReactionSet.IsValid(emoji)) return "Esta reação não existe.";
+        if (ControlSigner is not { } signer) return "A identidade de assinatura ainda não está disponível.";
+        if (!_history.Contains(author, messageId)) return "Esta mensagem já não está no histórico.";
+        var add = !Reactions.Has(author, messageId, emoji, SelfId);
+        // A hora vai assinada e sempre cresce: quem recebe ignora um pacote igual ou mais velho (repetido por alguém).
+        var time = Math.Max(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), Reactions.LastStamp(author, messageId, emoji, SelfId) + 1);
+        if (!Reactions.Set(author, messageId, emoji, SelfId, add, time)) return "Esta mensagem já tem reações demais deste tipo.";
+        var signature = signer.Sign(ChatControlSigning.ReactionStatement(SelfId, author, messageId, (byte)emoji, add, time));
+        SendToMany(RoomPacket.ChatControl(SelfId, new ReactionNotice(author, messageId, (byte)emoji, add, time, signature)), _peers.All().ToList());
+        ReactionsChanged?.Invoke(author, messageId);
+        return null;
+    }
 
     // ───────────────────────── Enquete de expulsão ─────────────────────────
 
@@ -190,6 +220,23 @@ public sealed partial class NetworkRoom
                 _outbox.Cancel(delete.Author, delete.MessageId);
                 MessageDeleted?.Invoke(delete.Author, delete.MessageId);
                 break;
+            case ReactionNotice reaction:
+                // (1.7.0) Assinada por quem reagiu (com a chave fixada do membro, nos servidores), recente e numa mensagem que existe.
+                if (SpaceSigner.DecodePublicKey(peer.Presence.SigningKey) is not { } reactorKey) return;
+                if (Governance is not null && (KnownMemberKey?.Invoke(sender) is not { } pinnedKey || !pinnedKey.AsSpan().SequenceEqual(reactorKey))) return;
+                if (Math.Abs(now.ToUnixTimeMilliseconds() - reaction.Time) > (long)ReactionMaxAge.TotalMilliseconds) return;
+                if (!_history.Contains(reaction.Author, reaction.MessageId)) return;
+                if (!SpaceSigner.Verify(reactorKey, ChatControlSigning.ReactionStatement(sender, reaction.Author, reaction.MessageId, reaction.Emoji, reaction.Add, reaction.Time),
+                        reaction.Signature)) return;
+                if (Reactions.Set(reaction.Author, reaction.MessageId, reaction.Emoji, sender, reaction.Add, reaction.Time))
+                    ReactionsChanged?.Invoke(reaction.Author, reaction.MessageId);
+                break;
+            case StageHandNotice hand:
+                OnStageHand(sender, peer, hand, now);
+                break;
+            case StageGrantNotice grant:
+                OnStageGrant(sender, peer, grant, now);
+                break;
             case PollStartNotice start when Governance is { } governance:
                 if (!KickPolls.VerifyStart(governance.Tag, governance.State, sender, start)) return;
                 Polls.Start(governance.State, sender, start.PollId, start.Target, start.Started, start.Eligible, now);
@@ -213,5 +260,6 @@ public sealed partial class NetworkRoom
             if (item.Left > 1) _repeats.Enqueue((item.Packet, item.Left - 1, now + DeleteRepeatInterval));
         }
         if (Typing.Expire(now)) TypingChanged?.Invoke();
+        StageTick(now);
     }
 }

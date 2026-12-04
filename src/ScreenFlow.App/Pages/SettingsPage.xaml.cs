@@ -223,6 +223,7 @@ public partial class SettingsPage : UserControl, IShellPage
         MicGainSlider.Value = s.MicGainDb;
         AutoGainToggle.IsChecked = s.VoiceAutoGain;
         LevelerToggle.IsChecked = s.VoiceLeveler;
+        NoiseToggle.IsChecked = s.VoiceNoiseSuppression;
         lock (_micProcessor) _micProcessor.ManualGainDb = s.MicGainDb;
         VoiceSoundsToggle.IsChecked = s.VoiceSounds;
         MessageSoundsToggle.IsChecked = s.MessageSounds;
@@ -326,6 +327,7 @@ public partial class SettingsPage : UserControl, IShellPage
         s.MicGainDb = MicGainSlider.Value;
         s.VoiceAutoGain = AutoGainToggle.IsChecked == true;
         s.VoiceLeveler = LevelerToggle.IsChecked == true;
+        s.VoiceNoiseSuppression = NoiseToggle.IsChecked == true;
         s.VoiceSounds = VoiceSoundsToggle.IsChecked == true;
         s.MessageSounds = MessageSoundsToggle.IsChecked == true;
         s.StickerAnimate = StickerAnimateToggle.IsChecked == true;

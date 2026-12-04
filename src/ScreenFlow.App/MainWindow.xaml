@@ -35,7 +35,7 @@
 
                 <!-- Você: foto, nome e o Radmin (clique para trocar o nome e a foto) -->
                 <Border x:Name="MachineCard" DockPanel.Dock="Bottom" Background="{DynamicResource SurfaceSunken}" BorderBrush="{DynamicResource Border}" BorderThickness="1"
-                        CornerRadius="14" Padding="12" Cursor="Hand" ToolTip="Trocar seu nome e sua foto" MouseLeftButtonUp="MachineCard_MouseLeftButtonUp">
+                        CornerRadius="14" Padding="12" Cursor="Hand" ToolTip="Escolher o status, trocar o nome e a foto" MouseLeftButtonUp="MachineCard_MouseLeftButtonUp">
                     <DockPanel>
                         <controls:AvatarView x:Name="ProfileAvatar" Width="38" Height="38" TextElement.FontSize="15" VerticalAlignment="Center"/>
                         <StackPanel x:Name="MachinePanel" Margin="12,0,0,0" VerticalAlignment="Center">
@@ -87,7 +87,7 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <Border x:Name="Row" CornerRadius="8" Padding="6,4" Margin="0,0,0,1" Background="Transparent" ToolTip="{Binding Hint}"
-                                            MouseRightButtonUp="VoiceMember_MouseRightButtonUp">
+                                            MouseRightButtonUp="VoiceMember_MouseRightButtonUp" MouseLeftButtonUp="VoiceMember_MouseLeftButtonUp">
                                         <DockPanel>
                                             <Grid Width="24" Height="24">
                                                 <Ellipse x:Name="Ring" Margin="-3" Stroke="{DynamicResource Success}" StrokeThickness="2" Opacity="0"/>
@@ -158,6 +158,7 @@
                 <!-- Navegação (rola quando a janela é baixa e a voz está aberta) -->
                 <ScrollViewer x:Name="NavScroll" Style="{StaticResource PageScroll}">
                     <StackPanel x:Name="Nav">
+                        <RadioButton x:Name="NavHome" GroupName="nav" Style="{StaticResource NavItem}" Tag="&#xE716;" Content="Início e amigos" Checked="Nav_Checked"/>
                         <RadioButton x:Name="NavOverview" GroupName="nav" Style="{StaticResource NavItem}" Tag="&#xF0E2;" Content="Visão geral" Checked="Nav_Checked"/>
                         <RadioButton x:Name="NavTransmit" GroupName="nav" Style="{StaticResource NavItem}" Tag="&#xE714;" Content="Transmissão" Checked="Nav_Checked"/>
                         <RadioButton x:Name="NavWatch" GroupName="nav" Style="{StaticResource NavItem}" Tag="&#xE768;" Content="Assistir" Checked="Nav_Checked"/>

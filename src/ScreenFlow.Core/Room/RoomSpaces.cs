@@ -419,6 +419,12 @@ public sealed class RoomSpace
     /// <summary>A cor do ícone na lista de servidores (0 a 5).</summary>
     public int Color { get; set; }
 
+    /// <summary>
+    /// (1.7.0) Só para o dono: o servidor aparece na lista de "Descobrir servidores" de quem está na mesma rede (Radmin,
+    /// Tailscale ou rede local) e quem pedir recebe o convite. Desligado por padrão.
+    /// </summary>
+    public bool PublicListing { get; set; }
+
     [JsonInclude, JsonPropertyName("SecretProtected")]
     private string? SecretProtected
     {

@@ -322,7 +322,7 @@ public sealed class RoomKeyExchange : IDisposable
             aes.Decrypt(wrapped[..RoomSeal.NonceBytes], wrapped.Slice(RoomSeal.NonceBytes, RoomKeys.SecretBytes), wrapped[^RoomSeal.TagBytes..], secret, Associated(self, epoch));
             return secret;
         }
-        catch (Exception exception) when (exception is CryptographicException or FormatException or ArgumentException) { return null; }
+        catch (Exception exception) when (exception is CryptographicException or PlatformNotSupportedException or FormatException or ArgumentException) { return null; }
     }
 
     private static byte[] Associated(Guid recipient, uint epoch)

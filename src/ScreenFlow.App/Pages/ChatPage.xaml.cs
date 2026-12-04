@@ -12,6 +12,7 @@ using Microsoft.Win32;
 using ScreenFlow.App.Services;
 using ScreenFlow.App.Windows;
 using ScreenFlow.Core.Diagnostics;
+using ScreenFlow.Core.Presence;
 using ScreenFlow.Core.Room;
 using ScreenFlow.Infrastructure.Room;
 
@@ -251,6 +252,7 @@ public partial class ChatPage : UserControl, IShellPage
         if ((sender as FrameworkElement)?.DataContext is not ServerRailRow row) return;
         AppServices.Direct.Showing = false;
         AppServices.Room.ShowServer(row.Server);
+        BringConversationToFront();
     }
 
     private void Server_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
@@ -273,6 +275,7 @@ public partial class ChatPage : UserControl, IShellPage
         {
             menu.Items.Add(MenuItemFor("Configurações da rede", "", () => _shell.OpenSettings(SettingsTab.Network)));
             menu.Items.Add(MenuItemFor("Adicionar um servidor…", "", () => AddServer()));
+            menu.Items.Add(MenuItemFor("Descobrir servidores na rede…", "", () => DiscoverServersWindow.Show(Window.GetWindow(this))));
             menu.IsOpen = true;
             return;
         }
@@ -306,7 +309,14 @@ public partial class ChatPage : UserControl, IShellPage
         return -1;
     }
 
-    private void AddServer_Click(object sender, RoutedEventArgs e) => AddServer();
+    private void AddServer_Click(object sender, RoutedEventArgs e)
+    {
+        // (1.7.0) O botão "+" oferece adicionar um servidor ou descobrir os públicos da rede.
+        var menu = new ContextMenu { PlacementTarget = sender as UIElement, Placement = System.Windows.Controls.Primitives.PlacementMode.Right };
+        menu.Items.Add(MenuItemFor("Adicionar um servidor…", "", () => AddServer()));
+        menu.Items.Add(MenuItemFor("Descobrir servidores na rede…", "", () => DiscoverServersWindow.Show(Window.GetWindow(this))));
+        menu.IsOpen = true;
+    }
 
     private void AddServer(ServerDialogs.AddMode mode = ServerDialogs.AddMode.Network)
     {
@@ -368,7 +378,7 @@ public partial class ChatPage : UserControl, IShellPage
         var width = ActualWidth;
         var wide = width >= 1400;
         ChannelsColumn.Width = new GridLength(wide ? 256 : width >= 1040 ? 236 : 216);
-        var showPeople = _peopleWanted ?? width >= 1040;
+        var showPeople = !_embedded && (_peopleWanted ?? width >= 1040);
         // (1.5.0) Nas mensagens diretas, no lugar de quem está no servidor fica quem é a pessoa da conversa.
         var direct = DirectMode;
         PeopleCard.Visibility = showPeople && !direct ? Visibility.Visible : Visibility.Collapsed;
@@ -376,6 +386,27 @@ public partial class ChatPage : UserControl, IShellPage
         PeopleGap.Width = new GridLength(showPeople ? 14 : 0);
         PeopleColumn.Width = new GridLength(showPeople ? wide ? 290 : 256 : 0);
         PeopleToggle.IsChecked = showPeople;
+    }
+
+    private bool _embedded;
+
+    /// <summary>
+    /// (1.7.0) Escolheu um servidor, um canal de texto ou uma conversa na coluna da esquerda com outra tela (ou a chamada)
+    /// no centro: a conversa volta para o centro, como na prévia. Antes o canal mudava, mas a conversa continuava escondida.
+    /// </summary>
+    private void BringConversationToFront()
+    {
+        if (_embedded) _shell.Navigate(this);
+    }
+
+    /// <summary>(1.7.0) Abre outra tela no centro, no lugar da conversa (null volta a conversa).</summary>
+    public void ShowEmbedded(UserControl? page)
+    {
+        _embedded = page is not null;
+        PageHost.Content = page;
+        PageHost.Visibility = _embedded ? Visibility.Visible : Visibility.Collapsed;
+        ConversationCard.Visibility = _embedded ? Visibility.Collapsed : Visibility.Visible;
+        UpdateColumns();
     }
 
     private void PeopleToggle_Click(object sender, RoutedEventArgs e)
@@ -485,6 +516,7 @@ public partial class ChatPage : UserControl, IShellPage
     {
         if ((sender as FrameworkElement)?.DataContext is not TextChannelRow channel) return;
         AppServices.Room.SelectText(channel.Name);
+        BringConversationToFront();
         if (!AppServices.DemoMode) Composer.Focus();
     }
 
@@ -495,6 +527,16 @@ public partial class ChatPage : UserControl, IShellPage
         var menu = new ContextMenu { PlacementTarget = element };
         menu.Items.Add(MenuItemFor("Abrir o canal", "", () => AppServices.Room.SelectText(channel.Name)));
         if (channel.HasUnread) menu.Items.Add(MenuItemFor("Marcar como lido", "", () => channel.Unread = 0));
+        // (1.7.0) Avisos deste canal: só neste PC.
+        var notify = new MenuItem { Header = "Avisos deste canal" };
+        foreach (var mode in new[] { ChannelNotifyMode.All, ChannelNotifyMode.MentionsOnly, ChannelNotifyMode.Muted })
+        {
+            var picked = mode;
+            var item = new MenuItem { Header = ChannelNotifications.Label(mode), ToolTip = ChannelNotifications.Description(mode), IsCheckable = true, IsChecked = channel.NotifyMode == mode };
+            item.Click += (_, _) => AppServices.Room.Active.SetChannelNotify(channel, picked);
+            notify.Items.Add(item);
+        }
+        menu.Items.Add(notify);
         if (channel.CanEdit)
         {
             menu.Items.Add(new Separator());
@@ -506,8 +548,10 @@ public partial class ChatPage : UserControl, IShellPage
 
     private async void VoiceChannel_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is not VoiceChannelRow channel || channel.IsCurrent) return;
-        await JoinVoiceAsync(channel.Name);
+        if ((sender as FrameworkElement)?.DataContext is not VoiceChannelRow channel) return;
+        // O canal em que você já está só traz a chamada de volta para o centro da janela.
+        if (channel.IsCurrent) _shell.OpenCall();
+        else await JoinVoiceAsync(channel.Name);
     }
 
     private void VoiceChannel_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
@@ -529,7 +573,11 @@ public partial class ChatPage : UserControl, IShellPage
 
     private async Task JoinVoiceAsync(string channel)
     {
-        if (await AppServices.Room.JoinVoiceAsync(channel) is not { } error) return;
+        if (await AppServices.Room.JoinVoiceAsync(channel) is not { } error)
+        {
+            _shell.OpenCall();
+            return;
+        }
         _shell.Toast(error, ToastKind.Warning, "Escolher o microfone", () => _shell.OpenSettings(SettingsTab.Voice));
     }
 
@@ -661,6 +709,12 @@ public partial class ChatPage : UserControl, IShellPage
 
     private void Composer_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // (1.7.0) A lista de menções (@) fica com as setas, Tab, Enter e Esc enquanto está aberta.
+        if (MentionKey(e))
+        {
+            e.Handled = true;
+            return;
+        }
         // (1.6.0) Esc cancela a resposta.
         if (e.Key == Key.Escape && _reply is not null && _stickerDraft is null)
         {
@@ -792,6 +846,7 @@ public partial class ChatPage : UserControl, IShellPage
     {
         UpdateComposer();
         NotifyTyping();
+        UpdateMentions();
     }
 
     private void UpdateComposer()
@@ -1149,12 +1204,14 @@ public partial class ChatPage : UserControl, IShellPage
         // Abre a conversa mais recente, como quem volta para onde estava.
         if (direct.Current is null && direct.Conversations.FirstOrDefault() is { } latest) direct.Show(latest);
         DirectButton.IsChecked = true;
+        BringConversationToFront();
     }
 
     /// <summary>Entrou ou saiu das mensagens diretas: a coluna da esquerda, a conversa e a caixa de escrever mudam juntas.</summary>
     private void OnDirectModeChanged()
     {
         SwitchComposer();
+        UpdateEmojiButton();
         _stickToBottom = true;
         ShowChannel();
         UpdateAll();
@@ -1280,6 +1337,7 @@ public partial class ChatPage : UserControl, IShellPage
     {
         if ((sender as FrameworkElement)?.DataContext is not DirectConversationRow row) return;
         AppServices.Direct.Show(row);
+        BringConversationToFront();
         if (!AppServices.DemoMode) Composer.Focus();
     }
 
@@ -1374,6 +1432,7 @@ public partial class ChatPage : UserControl, IShellPage
             if (problem is not null) _shell.Toast(problem, ToastKind.Info);
             return;
         }
+        BringConversationToFront();
         if (IsVisible && !AppServices.DemoMode) Composer.Focus();
     }
 

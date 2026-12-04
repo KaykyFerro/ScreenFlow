@@ -15,6 +15,7 @@ using ScreenFlow.App.Windows;
 using ScreenFlow.Core;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Media;
+using ScreenFlow.Core.Presence;
 using ScreenFlow.Core.Room;
 using ScreenFlow.Core.Settings;
 using ScreenFlow.Core.Updates;
@@ -31,6 +32,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _networkTimer = new() { Interval = TimeSpan.FromSeconds(30) };
     private readonly DispatcherTimer _updateTimer = new() { Interval = UpdateService.Interval };
     private readonly Dictionary<RadioButton, string> _navLabels = [];
+    private HomePage? _home;
     private OverviewPage? _overview;
     private TransmitPage? _transmit;
     private WatchPage? _watch;
@@ -75,6 +77,15 @@ public partial class MainWindow : Window
         room.PersonWentLive += OnPersonWentLive;
         room.ProfileChanged += UpdateProfile;
         room.ArchiveFailed += OnArchiveFailed;
+        // (1.7.0) Status, atividade e atalhos globais (desligados no modo de demonstração das capturas).
+        if (!AppServices.DemoMode)
+        {
+            AppServices.Presence.Changed += UpdateProfile;
+            AppServices.Presence.Feedback += message => Toast(message, ToastKind.Info);
+            AppServices.Presence.ToggleBroadcastRequested += () => Dispatcher.BeginInvoke(ToggleBroadcastFromHotkey);
+            AppServices.Presence.Start();
+            AppServices.PublicServers.Start();
+        }
         UpdateProfile();
         // (1.5.0) Com as mensagens diretas abertas, os canais do servidor não estão na frente (e o contrário também).
         room.IsChatInFront = () => ChatInFront() && !AppServices.Direct.Showing;
@@ -82,11 +93,12 @@ public partial class MainWindow : Window
         direct.IsChatInFront = ChatInFront;
         direct.UnreadChanged += UpdateChatBadge;
         direct.MessageArrived += OnDirectMessage;
+        direct.FriendRequestArrived += OnFriendRequest;
         // (1.5.0) Um arquivo do chat terminou de baixar (conferido) ou parou de vez.
         AppServices.Files.Finished += OnFileFinished;
         Activated += (_, _) =>
         {
-            if (Host.Content is not Pages.ChatPage) return;
+            if (_page is not Pages.ChatPage) return;
             if (AppServices.Direct.Showing) AppServices.Direct.MarkRead();
             else AppServices.Room.MarkRead();
         };
@@ -117,14 +129,18 @@ public partial class MainWindow : Window
         Loaded += async (_, _) => await OnLoadedAsync();
         Closed += (_, _) =>
         {
+            AppServices.Presence.Stop();
+            AppServices.PublicServers.Stop();
             _tray?.Dispose();
             _tray = null;
         };
-        Navigate(OverviewPage);
+        Navigate(HomePage);
+        WatchVoiceForCall();
     }
 
     // ───────────────────────── Páginas ─────────────────────────
 
+    public HomePage HomePage => _home ??= new HomePage(this);
     public OverviewPage OverviewPage => _overview ??= new OverviewPage(this);
     public TransmitPage TransmitPage => _transmit ??= new TransmitPage(this);
     public WatchPage WatchPage => _watch ??= new WatchPage(this);
@@ -168,23 +184,19 @@ public partial class MainWindow : Window
 
     public void Navigate(UserControl page)
     {
-        if (Host.Content == page) return;
+        if (_page == page && !PlayersShown) return;
         HidePlayers();
-        Host.Content = page;
-        var (nav, title) = page switch
-        {
-            Pages.TransmitPage => (NavTransmit, "Transmissão"),
-            Pages.WatchPage => (NavWatch, "Assistir"),
-            Pages.ChatPage => (NavChat, "Sala da rede"),
-            Pages.MonitorPage => (NavMonitor, "Monitoramento"),
-            Pages.SettingsPage => (NavSettings, "Configurações"),
-            Pages.UpdatesPage => (NavUpdates, "Atualizações"),
-            _ => (NavOverview, "Visão geral"),
-        };
+        _page = page;
+        // (1.7.0) A Sala da rede é a moldura da janela (servidores, canais e pessoas à esquerda); as outras telas abrem no centro dela.
+        if (Host.Content != ChatPage) Host.Content = ChatPage;
+        ChatPage.ShowEmbedded(page is Pages.ChatPage ? null : page);
+        var (nav, title) = NavOf(page);
         _navigating = true;
         nav.IsChecked = true;
         _navigating = false;
         CrumbPage.Text = title;
+        // (1.7.0) Com a moldura sempre na tela, o menu da esquerda fica recolhido (a menos que você o abra de propósito).
+        if (!_compact && !_sidebarChosen) SetCompact(true);
         (page as IShellPage)?.OnShown();
 
         if (!AppServices.DemoMode)
@@ -193,6 +205,36 @@ public partial class MainWindow : Window
             Host.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
             HostTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(240)) { EasingFunction = ease });
         }
+    }
+
+    /// <summary>O item do menu e o título de cada tela.</summary>
+    private (RadioButton Nav, string Title) NavOf(UserControl page) => page switch
+    {
+        Pages.HomePage => (NavHome, "Início e amigos"),
+        Pages.TransmitPage => (NavTransmit, "Transmissão"),
+        Pages.WatchPage => (NavWatch, "Assistir"),
+        Pages.ChatPage => (NavChat, "Sala da rede"),
+        Pages.MonitorPage => (NavMonitor, "Monitoramento"),
+        Pages.SettingsPage => (NavSettings, "Configurações"),
+        Pages.UpdatesPage => (NavUpdates, "Atualizações"),
+        _ => (NavOverview, "Visão geral"),
+    };
+
+    /// <summary>
+    /// (1.7.0) Marca no menu a tela que está no centro, ou nenhuma (null: a chamada está no centro). Sem isso, com a chamada
+    /// aberta por cima da Transmissão, clicar em "Transmissão" não fazia nada (o item já estava marcado).
+    /// </summary>
+    private void MarkNav(UserControl? page)
+    {
+        _navigating = true;
+        try
+        {
+            if (page is not null) NavOf(page).Nav.IsChecked = true;
+            else
+                foreach (var item in Nav.Children.OfType<RadioButton>())
+                    item.IsChecked = false;
+        }
+        finally { _navigating = false; }
     }
 
     /// <summary>Abre as Configurações direto numa aba (a voz, o perfil, a rede...).</summary>
@@ -207,6 +249,7 @@ public partial class MainWindow : Window
         if (_navigating || !IsInitialized) return;
         Navigate(sender switch
         {
+            RadioButton r when r == NavHome => HomePage,
             RadioButton r when r == NavTransmit => TransmitPage,
             RadioButton r when r == NavWatch => WatchPage,
             RadioButton r when r == NavChat => ChatPage,
@@ -363,7 +406,7 @@ public partial class MainWindow : Window
                 var result = await AppServices.AutoConfigureAsync();
                 Toast($"Configurado para este PC: {result.Resolution.Label} a {result.Fps} FPS em {Quality.CodecLabel(result.Codec)} ({result.Encoder}).",
                     ToastKind.Success, "Ver detalhes", () => OpenSettings(SettingsTab.Stream));
-                (Host.Content as IShellPage)?.OnShown();
+                (_page as IShellPage)?.OnShown();
             }
             catch (Exception exception)
             {
@@ -575,7 +618,14 @@ public partial class MainWindow : Window
 
     // ───────────────────────── Janela ─────────────────────────
 
-    private void ToggleSidebar_Click(object sender, RoutedEventArgs e) => SetCompact(!_compact);
+    private bool _sidebarChosen;
+    private UserControl? _page;
+
+    private void ToggleSidebar_Click(object sender, RoutedEventArgs e)
+    {
+        _sidebarChosen = true; // o menu agora é escolha sua
+        SetCompact(!_compact);
+    }
 
     private void SetCompact(bool compact)
     {
@@ -680,6 +730,25 @@ public partial class MainWindow : Window
             _tray.ShowBalloon("O ScreenFlow continua aberto aqui",
                 "Clique no ícone para voltar. Para fechar de vez, clique com o botão direito no ícone e escolha Sair do ScreenFlow.", quiet: true);
         }
+    }
+
+    /// <summary>(1.7.0) Atalho global de transmissão: encerra a que está no ar, ou abre a tela de transmissão e começa com o que está escolhido nela.</summary>
+    private void ToggleBroadcastFromHotkey()
+    {
+        if (_cleanedUp || AppServices.DemoMode) return;
+        if (IsTransmitting)
+        {
+            _ = TransmitPage.StopAsync(TransmitPage.StopKind.Ended);
+            Toast("Transmissão encerrada.", ToastKind.Info);
+            return;
+        }
+        ShowFromTray(TransmitPage);
+        // Espera a tela de transmissão carregar as escolhas (fonte, qualidade, rede) antes de começar.
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, async () =>
+        {
+            if (!await TransmitPage.StartFromHotkeyAsync())
+                Toast("Escolha o que transmitir e clique em Iniciar.", ToastKind.Info);
+        });
     }
 
     /// <summary>Volta da bandeja (ou traz para a frente), opcionalmente já numa página.</summary>
@@ -879,10 +948,43 @@ public partial class MainWindow : Window
         ProfileAvatar.Initial = AvatarColors.Initial(name);
         ProfileAvatar.Photo = room.SelfPhoto;
         ProfileName.Text = name;
-        MachineCard.ToolTip = _compact ? $"{name} · trocar seu nome e sua foto" : "Trocar seu nome e sua foto";
+        // (1.7.0) A bolinha do status na foto e o status (e o que você está usando) no lugar do nome do Windows, que fica na dica.
+        var presence = AppServices.Presence;
+        ProfileAvatar.Status = presence.Effective;
+        MachineText.Text = presence.Summary;
+        MachineText.ToolTip = $"{AppServices.OsName} · {presence.Summary}";
+        MachineCard.ToolTip = _compact ? $"{name} · {presence.Summary} · escolher o status" : "Escolher o status, trocar o nome e a foto";
     }
 
-    private void MachineCard_MouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e) => OpenSettings(SettingsTab.General);
+    /// <summary>(1.7.0) Clicar no seu cartão abre o menu do perfil: status, atividade e avisos, e o nome e a foto.</summary>
+    private void MachineCard_MouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        => StatusMenu.Show(MachineCard, this, () => OpenSettings(SettingsTab.General));
+
+    /// <summary>Para as capturas: abre o menu de status do canto do menu e devolve o que ficou aberto.</summary>
+    internal System.Windows.Controls.Primitives.Popup ShowStatusMenuForCapture()
+        => StatusMenu.Show(MachineCard, this, () => { });
+
+    /// <summary>Para as capturas: abre o cartão de perfil de alguém da sala e devolve o que ficou aberto.</summary>
+    internal System.Windows.Controls.Primitives.Popup? ShowProfileCardForCapture(RoomPersonRow person)
+        => ProfileCard.Show(MachineCard, ProfileCardData.From(person, () => { }, () => { }), System.Windows.Controls.Primitives.PlacementMode.Right);
+
+    /// <summary>Para as capturas: abre o chat ao lado da chamada.</summary>
+    internal void ShowCallChatForCapture() => Call.ShowChatForCapture();
+
+    /// <summary>(1.7.0) Clicar em alguém da voz abre o cartão de perfil (o botão direito segue sendo o volume).</summary>
+    private void VoiceMember_MouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement element || element.DataContext is not VoiceMemberRow member) return;
+        e.Handled = true;
+        if (member.IsMe)
+        {
+            ProfileCard.Show(element, ProfileCardData.Self(), System.Windows.Controls.Primitives.PlacementMode.Right);
+            return;
+        }
+        if (AppServices.Room.FindPerson(member.Id) is not { } person) return;
+        ProfileCard.Show(element, ProfileCardData.From(person, () => OpenDirect(person.Id, person.Name), () => WatchPerson(person)),
+            System.Windows.Controls.Primitives.PlacementMode.Right);
+    }
 
     /// <summary>Botão direito em alguém da voz no menu lateral: o volume dessa pessoa só para você.</summary>
     private void VoiceMember_MouseRightButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -893,7 +995,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>A tela do chat está aberta e na frente de quem usa.</summary>
-    private bool ChatInFront() => Host.Content is Pages.ChatPage && IsVisible && IsActive && WindowState != WindowState.Minimized;
+    private bool ChatInFront() => _page is Pages.ChatPage && IsVisible && IsActive && WindowState != WindowState.Minimized;
 
     private void UpdateChatBadge()
     {
@@ -959,11 +1061,14 @@ public partial class MainWindow : Window
     private void OnDirectMessage(DirectArrival arrival)
     {
         var now = DateTimeOffset.UtcNow;
-        if (AppServices.Settings.Current.MessageSounds && now - _lastMessageSound > TimeSpan.FromSeconds(2))
+        // (1.7.0) Não perturbar corta o som e o aviso; cada tipo de aviso também pode ser desligado nas configurações.
+        var decision = AppServices.Presence.Decide(NoticeSource.DirectMessage);
+        if (decision.Sound && now - _lastMessageSound > TimeSpan.FromSeconds(2))
         {
             _lastMessageSound = now;
             AppSoundPlayer.Shared.Play(AppSound.DirectMessage);
         }
+        if (!decision.Toast) return;
         var peer = arrival.Peer;
         var preview = Preview(arrival.Preview, 110);
         if (IsInBackground)
@@ -1002,11 +1107,13 @@ public partial class MainWindow : Window
         if (AppServices.Room.IsChatInFront?.Invoke() == true) return;
         var now = DateTimeOffset.UtcNow;
         // (1.5.0) Som de mensagem nova (no volume "Sons do aplicativo"), no máximo um a cada 2 segundos.
-        if (AppServices.Settings.Current.MessageSounds && now - _lastMessageSound > TimeSpan.FromSeconds(2))
+        var decision = AppServices.Presence.Decide(NoticeSource.ChannelMessage);
+        if (decision.Sound && now - _lastMessageSound > TimeSpan.FromSeconds(2))
         {
             _lastMessageSound = now;
             AppSoundPlayer.Shared.Play(AppSound.Message);
         }
+        if (!decision.Toast) return;
         var preview = row.Transfer is { } file
             ? (row.HasText ? $"📎 {Preview(row.Text, 100)}" : $"📎 mandou {file.Name} ({file.File.SizeText})")
             : row.HasImage
@@ -1048,7 +1155,8 @@ public partial class MainWindow : Window
 
     private void OnPersonWentLive(RoomPersonRow person)
     {
-        var what = person.StatusText.StartsWith("Ao vivo · ", StringComparison.Ordinal) ? person.StatusText["Ao vivo · ".Length..] : "agora";
+        if (!AppServices.Presence.Decide(NoticeSource.PersonLive).Toast) return;
+        var what = person.LiveDescription;
         if (IsInBackground) TrayNotify($"{person.Name} está ao vivo", $"Transmitindo {what}. Clique para {person.ActionText.ToLowerInvariant()}.", () => WatchPerson(person));
         else Toast($"{person.Name} começou a transmitir: {what}.", ToastKind.Info, person.ActionText, () => WatchPerson(person));
     }

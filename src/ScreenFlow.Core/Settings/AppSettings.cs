@@ -25,6 +25,27 @@ public sealed class AppSettings
     /// <summary>A sua foto do perfil (id do arquivo guardado na pasta de imagens). Null: aparece a inicial do nome.</summary>
     public string? AvatarId { get; set; }
 
+    // Presença, atividade, atalhos e avisos (1.7.0)
+    /// <summary>O status que você escolheu (o Ausente por inatividade é calculado e não é guardado aqui).</summary>
+    public UserStatus Status { get; set; } = UserStatus.Available;
+    /// <summary>Mostra para os outros o jogo ou programa que você está usando (só o nome do programa, nunca o título da janela).</summary>
+    public bool ShowActivity { get; set; } = true;
+    /// <summary>(1.7.0) O status personalizado (texto com emoji, até <see cref="Room.UserStatuses.MaxCustomLength"/> letras). Vazio: nenhum.</summary>
+    public string CustomStatus { get; set; } = string.Empty;
+    /// <summary>Minutos sem teclado nem mouse para virar Ausente sozinho. 0 desliga.</summary>
+    public int AutoIdleMinutes { get; set; } = Presence.PresenceRules.DefaultIdleMinutes;
+    /// <summary>Atalhos globais (funcionam com qualquer programa em primeiro plano). Desligados até a pessoa ligar.</summary>
+    public bool GlobalHotkeys { get; set; }
+    public string MuteHotkey { get; set; } = "Ctrl+Shift+M";
+    public string DeafenHotkey { get; set; } = "Ctrl+Shift+D";
+    public string DoNotDisturbHotkey { get; set; } = string.Empty;
+    /// <summary>(1.7.0) Atalho global que inicia e para a transmissão (vazio: desligado).</summary>
+    public string BroadcastHotkey { get; set; } = string.Empty;
+    /// <summary>Aviso na tela e na bandeja para mensagem direta, mensagem de canal e quando alguém começa a transmitir.</summary>
+    public bool NotifyDirectMessages { get; set; } = true;
+    public bool NotifyChannelMessages { get; set; } = true;
+    public bool NotifyPersonLive { get; set; } = true;
+
     // Rede
     public int MediaPort { get; set; } = AppInfo.DefaultMediaPort;
     public int ControlPort { get; set; } = AppInfo.DefaultControlPort;
@@ -57,6 +78,10 @@ public sealed class AppSettings
     public int MusicBitrateKbps { get; set; } = 256;
     /// <summary>No modo tela, manda a câmera junto (quem assiste vê num quadrinho por cima da tela).</summary>
     public bool CameraWithScreen { get; set; }
+    /// <summary>(1.7.0) Efeito no fundo da câmera: "none" (sem efeito), "blur" (desfocado) ou "image" (imagem sua).</summary>
+    public string CameraEffect { get; set; } = "none";
+    /// <summary>(1.7.0) A imagem do fundo da câmera (usada com o efeito "image").</summary>
+    public string? CameraBackgroundImage { get; set; }
 
     // O que a captura mostra (1.4.0)
     /// <summary>Mostra o cursor do mouse na transmissão (no DXGI, a captura de reserva, ele nunca aparece).</summary>
@@ -151,6 +176,8 @@ public sealed class AppSettings
     public double MicGainDb { get; set; }
     /// <summary>(1.5.0) Ajuste automático do volume do microfone: leva a fala ao nível de uma chamada, sem estourar.</summary>
     public bool VoiceAutoGain { get; set; } = true;
+    /// <summary>(1.7.0) Cancelamento de ruído do microfone (teclado, ventilador, barulho de fundo). Desligado por padrão.</summary>
+    public bool VoiceNoiseSuppression { get; set; }
     /// <summary>(1.5.0) Iguala o volume de quem fala baixo (ou ainda está numa versão antiga) com o de quem fala no nível certo.</summary>
     public bool VoiceLeveler { get; set; } = true;
     /// <summary>(1.5.0) Som curto quando chega mensagem no chat ou numa conversa privada (nos Sons do aplicativo).</summary>
@@ -190,6 +217,8 @@ public sealed class AppSettings
     public Guid? LastServerId { get; set; }
     /// <summary>Volume de cada pessoa na voz, só para você (id da pessoa → 0 a 2; sem a pessoa = 1).</summary>
     public Dictionary<string, double> PeerVolumes { get; set; } = [];
+    /// <summary>(1.7.0) Como cada canal de texto avisa neste PC (chave de <see cref="Presence.ChannelNotifications.Key"/> → <see cref="Presence.ChannelNotifyMode"/>). Sem a chave: todas as mensagens.</summary>
+    public Dictionary<string, byte> ChannelNotifications { get; set; } = [];
 
     // Sala privada e moderação (1.4.0). Independentes do PIN e da aprovação para assistir à transmissão.
     /// <summary>O convite da sala privada em uso (o código "SF1-…"). Null: sala aberta. Gravado cifrado (1.5.0).</summary>
@@ -341,6 +370,8 @@ public sealed class AppSettings
         if (!Quality.CameraFrameRates.Contains(CameraFps)) CameraFps = 30;
         MusicBitrateKbps = Math.Clamp(MusicBitrateKbps, AudioProfile.MinMusicKbps, AudioProfile.MaxMusicKbps);
         if (string.IsNullOrWhiteSpace(CameraId)) CameraId = null;
+        CameraEffect = CameraEffect is "blur" or "image" ? CameraEffect : "none";
+        if (string.IsNullOrWhiteSpace(CameraBackgroundImage)) CameraBackgroundImage = null;
         if (PlayerCameraCorner is < 0 or > 2) PlayerCameraCorner = 0;
         BitrateKbps = BitrateKbps <= 0 ? 0 : Math.Clamp(BitrateKbps, 1_000, 200_000);
         AudioBitrateKbps = Math.Clamp(AudioBitrateKbps, 64, 256);
@@ -358,6 +389,12 @@ public sealed class AppSettings
         if (string.IsNullOrWhiteSpace(MicrophoneId)) MicrophoneId = null;
         if (string.IsNullOrWhiteSpace(SpeakerId)) SpeakerId = null;
         if (string.IsNullOrWhiteSpace(PushToTalkKey) || PushToTalkKey.Length > 32) PushToTalkKey = "F8";
+        if (!Enum.IsDefined(Status)) Status = UserStatus.Available;
+        AutoIdleMinutes = Presence.PresenceRules.CleanIdleMinutes(AutoIdleMinutes);
+        MuteHotkey = Presence.HotkeySpec.Clean(MuteHotkey);
+        DeafenHotkey = Presence.HotkeySpec.Clean(DeafenHotkey);
+        DoNotDisturbHotkey = Presence.HotkeySpec.Clean(DoNotDisturbHotkey);
+        BroadcastHotkey = Presence.HotkeySpec.Clean(BroadcastHotkey);
         CaptureRegion = CaptureRegion?.Clean();
         CaptureMasks = (CaptureMasks ?? []).Where(m => m is not null).Select(m => m.Clean()).OfType<RelativeRect>().Take(CaptureArea.MaxMasks - 1).ToList();
         VoiceSensitivity = Math.Clamp(VoiceSensitivity, 0, 1);
@@ -381,6 +418,7 @@ public sealed class AppSettings
             .Where(p => Guid.TryParseExact(p.Key, "N", out _) && double.IsFinite(p.Value) && Math.Abs(p.Value - 1) > 0.001)
             .Take(256)
             .ToDictionary(p => p.Key, p => Math.Clamp(p.Value, 0, 2));
+        ChannelNotifications = Presence.ChannelNotifications.Normalize(ChannelNotifications);
         if (!Enum.IsDefined(ServerRole)) ServerRole = ServerRole.None;
         ServerAddress = string.IsNullOrWhiteSpace(ServerAddress) || ServerAddress.Trim().Length > 255 ? null : ServerAddress.Trim();
         ServerPassword = CleanPassword(ServerPassword);

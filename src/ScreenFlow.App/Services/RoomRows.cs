@@ -7,6 +7,7 @@ using ScreenFlow.Core;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Media;
 using ScreenFlow.Core.Network;
+using ScreenFlow.Core.Presence;
 using ScreenFlow.Core.Room;
 using ScreenFlow.Infrastructure.Room;
 
@@ -109,9 +110,24 @@ public sealed class RoomPersonRow(Guid id) : RoomRowBase, IRoomRow
     private bool _viaServer;
     private bool _canMessage;
     private ImageSource? _photo;
+    private UserStatus _presence;
+    private string? _activity;
+    private string? _customStatus;
 
     public Guid Id { get; } = id;
     public AvatarColors Avatar { get; } = AvatarColors.For(id);
+    /// <summary>(1.7.0) O status que a pessoa escolheu (Disponível, Ausente, Não perturbar ou Invisível).</summary>
+    public UserStatus Presence { get => _presence; private set => Set(ref _presence, value, nameof(Presence)); }
+    /// <summary>(1.7.0) O jogo ou programa que a pessoa está usando, se ela deixou (null: nada).</summary>
+    public string? Activity { get => _activity; private set => Set(ref _activity, value, nameof(Activity)); }
+    /// <summary>(1.7.0) O status personalizado que a pessoa escreveu (null: nenhum).</summary>
+    public string? CustomStatus { get => _customStatus; private set => Set(ref _customStatus, value, nameof(CustomStatus)); }
+    /// <summary>(1.7.0) Desde quando esta pessoa está na sala (a primeira vez que o app a viu nesta sessão).</summary>
+    public DateTimeOffset Since { get; private set; }
+    /// <summary>(1.7.0) O canal de voz em que está (null fora da voz).</summary>
+    public string? VoiceChannel { get; private set; }
+    /// <summary>(1.7.0) O que está transmitindo, sem o "Ao vivo · " ("agora" se não está ao vivo).</summary>
+    public string LiveDescription { get; private set; } = "agora";
     public string Name { get => _name; private set => Set(ref _name, value, nameof(Name), nameof(Initial)); }
     public string Initial => AvatarColors.Initial(_name);
     /// <summary>A foto do perfil (null: sem foto, ou ainda baixando).</summary>
@@ -149,7 +165,24 @@ public sealed class RoomPersonRow(Guid id) : RoomRowBase, IRoomRow
         if (presence.CurrentVoiceChannel is { } channel)
             status += presence.Deafened ? $" · na voz: {channel}, sem som" : presence.Muted ? $" · na voz: {channel}, mudo" : $" · na voz: {channel}";
         if (!presence.SupportsChannels) status += " · versão antiga, só vê o #geral";
-        StatusText = status;
+        LiveDescription = status.StartsWith("Ao vivo · ", StringComparison.Ordinal) ? status["Ao vivo · ".Length..] : "agora";
+        Presence = presence.Status;
+        Activity = presence.Activity;
+        CustomStatus = presence.CustomStatus;
+        Since = peer.FirstSeen;
+        VoiceChannel = presence.CurrentVoiceChannel;
+        StatusText = Decorate(status, presence.Status, presence.CustomStatus ?? presence.Activity);
+    }
+
+    /// <summary>(1.7.0) O texto da lista: o status (se não é Disponível) e o que a pessoa faz; transmitir e voz têm prioridade.</summary>
+    private static string Decorate(string core, UserStatus status, string? activity)
+    {
+        var parts = new List<string>(3);
+        if (status == UserStatus.Idle) parts.Add("Ausente");
+        else if (status == UserStatus.DoNotDisturb) parts.Add("Não perturbar");
+        if (core != "Online") parts.Add(core);
+        else if (!string.IsNullOrWhiteSpace(activity)) parts.Add(activity);
+        return parts.Count == 0 ? "Online" : string.Join(" · ", parts);
     }
 
     internal static RoomPersonRow Demo(Guid id, string name, string status, bool live, StreamMode mode, string? address, bool inVoice, ImageSource? photo = null)
@@ -237,6 +270,16 @@ public sealed class TextChannelRow(RoomChannel channel) : RoomRowBase
     public int Unread { get => _unread; set => Set(ref _unread, Math.Max(0, value), nameof(Unread), nameof(HasUnread), nameof(UnreadText)); }
     public bool HasUnread => _unread > 0;
     public string UnreadText => _unread > 99 ? "99+" : _unread.ToString(CultureInfo.InvariantCulture);
+
+    private ChannelNotifyMode _notify;
+
+    /// <summary>(1.7.0) Como este canal avisa neste PC (todas, só menções ou silenciado).</summary>
+    public ChannelNotifyMode NotifyMode { get => _notify; set => Set(ref _notify, value, nameof(NotifyMode), nameof(NotifyBadge), nameof(HasNotifyBadge), nameof(NotifyHint)); }
+
+    /// <summary>O sinal ao lado do canal quando ele não avisa tudo: "@" (só menções) ou o sino cortado (silenciado).</summary>
+    public string NotifyBadge => _notify switch { ChannelNotifyMode.MentionsOnly => "@", ChannelNotifyMode.Muted => "🔕", _ => string.Empty };
+    public bool HasNotifyBadge => _notify != ChannelNotifyMode.All;
+    public string NotifyHint => ChannelNotifications.Label(_notify);
     public bool IsSelected { get => _selected; set => Set(ref _selected, value, nameof(IsSelected)); }
     public bool IsMine { get => _mine; set => Set(ref _mine, value, nameof(IsMine), nameof(Topic), nameof(CanEdit)); }
     /// <summary>(1.4.1) A sala está no servidor ScreenFlow.</summary>
@@ -302,7 +345,48 @@ public sealed class VoiceChannelRow : RoomRowBase
     public string CountText => Members.Count == 0 ? string.Empty : Members.Count.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>Você está neste canal.</summary>
-    public bool IsCurrent { get => _current; set => Set(ref _current, value, nameof(IsCurrent), nameof(Hint)); }
+    public bool IsCurrent
+    {
+        get => _current;
+        set
+        {
+            if (_current == value) return;
+            Set(ref _current, value, nameof(IsCurrent), nameof(Hint));
+            if (value) StartClock(); else StopClock();
+        }
+    }
+
+    // (1.7.0) Tempo conectado neste canal (h:mm:ss), mostrado ao lado do nome enquanto você está nele.
+    private DateTime _since;
+    private System.Windows.Threading.DispatcherTimer? _clock;
+
+    /// <summary>O tempo desde que você entrou no canal; vazio quando você não está nele.</summary>
+    public string TimeText => _current ? FormatElapsed(DateTime.UtcNow - _since) : string.Empty;
+
+    public static string FormatElapsed(TimeSpan span)
+    {
+        if (span < TimeSpan.Zero) span = TimeSpan.Zero;
+        return string.Create(CultureInfo.InvariantCulture, $"{(int)span.TotalHours}:{span.Minutes:00}:{span.Seconds:00}");
+    }
+
+    private void StartClock()
+    {
+        _since = DateTime.UtcNow;
+        _clock ??= new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _clock.Tick -= OnClockTick;
+        _clock.Tick += OnClockTick;
+        _clock.Start();
+        Notify(nameof(TimeText));
+    }
+
+    private void StopClock()
+    {
+        _clock?.Stop();
+        Notify(nameof(TimeText));
+    }
+
+    private void OnClockTick(object? sender, EventArgs e) => Notify(nameof(TimeText));
+
     public bool IsMine { get => _mine; set => Set(ref _mine, value, nameof(IsMine), nameof(Hint), nameof(CanEdit)); }
     /// <summary>(1.4.1) É um canal do servidor (qualquer pessoa nele muda o nome ou apaga).</summary>
     public bool OnServer { get => _onServer; set => Set(ref _onServer, value, nameof(OnServer), nameof(Hint), nameof(CanEdit)); }
@@ -423,6 +507,43 @@ public sealed class ChatRow : RoomRowBase
 
     public bool HasVoice => Message.Voice is { IsValid: true };
 
+    // ───────────── (1.7.0) Reações, fixadas e menções ─────────────
+
+    private bool _pinned;
+
+    /// <summary>As reações com emoji que a mensagem recebeu (só nas mensagens dos canais).</summary>
+    public ObservableCollection<ReactionChip> Reactions { get; } = [];
+
+    public bool HasReactions => Reactions.Count > 0;
+
+    /// <summary>Dá para reagir e fixar: só nas mensagens dos canais (as das conversas privadas não).</summary>
+    public bool CanReact => DirectPeer is null;
+
+    /// <summary>O começo do texto, para as listas de busca, fixadas e respostas.</summary>
+    public string Snippet
+    {
+        get
+        {
+            var text = Text.Length > 0 ? string.Join(' ', Text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)) : "Imagem, arquivo ou figurinha";
+            return text.Length > 110 ? text[..110] + "…" : text;
+        }
+    }
+
+    /// <summary>Você fixou esta mensagem (só neste PC).</summary>
+    public bool IsPinned { get => _pinned; set => Set(ref _pinned, value, nameof(IsPinned)); }
+
+    /// <summary>A mensagem chama você com @ (ou todos).</summary>
+    public bool MentionsMe { get; init; }
+
+    /// <summary>Troca as reações mostradas pelas de agora.</summary>
+    internal void SetReactions(IReadOnlyList<(int Emoji, int Count, bool Mine)> now)
+    {
+        _lastReactions = now;
+        Reactions.Clear();
+        foreach (var (emoji, count, mine) in now) Reactions.Add(new ReactionChip(emoji, count, mine, Emojis));
+        Notify(nameof(HasReactions));
+    }
+
     // ───────────── (1.6.0) Resposta, links e convite ─────────────
 
     private IReadOnlyList<ChatTextPart>? _parts;
@@ -461,7 +582,36 @@ public sealed class ChatRow : RoomRowBase
     public bool HasBody => BodyText.Length > 0;
 
     /// <summary>O texto em pedaços, com os links separados (só http e https).</summary>
-    public IReadOnlyList<ChatTextPart> TextParts => _parts ??= ChatLinks.Split(BodyText);
+    public IReadOnlyList<ChatTextPart> TextParts => _parts ??= WithEmojis(ChatLinks.Split(BodyText));
+
+    /// <summary>(1.7.0) De onde vêm os emojis do servidor (null: nenhum, como no privado e na sala da rede).</summary>
+    internal IEmojiSource? Emojis { get; init; }
+
+    private IReadOnlyList<ChatTextPart> WithEmojis(IReadOnlyList<ChatTextPart> parts)
+    {
+        if (Emojis is not { } source || !BodyText.Contains(':', StringComparison.Ordinal)) return parts;
+        var result = new List<ChatTextPart>(parts.Count + 4);
+        foreach (var part in parts)
+        {
+            if (part.IsLink) { result.Add(part); continue; }
+            foreach (var (text, emoji) in SpaceEmojis.Split(part.Text, source.EmojiNamed)) result.Add(new ChatTextPart(text, null, emoji));
+        }
+        return result;
+    }
+
+    /// <summary>(1.7.0) Os emojis do servidor mudaram ou uma imagem chegou: o texto e as reações se refazem.</summary>
+    internal void RefreshEmojis()
+    {
+        if (Emojis is null) return;
+        if (BodyText.Contains(':', StringComparison.Ordinal))
+        {
+            _parts = null;
+            Notify(nameof(TextParts), nameof(HasPlainBody), nameof(HasLinkBody));
+        }
+        if (Reactions.Count > 0) SetReactions(_lastReactions);
+    }
+
+    private IReadOnlyList<(int Emoji, int Count, bool Mine)> _lastReactions = [];
 
     /// <summary>(1.6.3) O primeiro link da mensagem que tem player embutido (YouTube, Instagram, TikTok, Google...); null se não houver.</summary>
     public EmbedInfo? Embed
@@ -511,7 +661,7 @@ public sealed class ChatRow : RoomRowBase
     public string EmbedTitle => Embed?.Title ?? string.Empty;
     public string EmbedHint => Embed is { } e ? $"{e.Provider} · toque para assistir aqui, sem sair do ScreenFlow" : string.Empty;
 
-    private bool HasLinks => TextParts.Any(part => part.IsLink);
+    private bool HasLinks => TextParts.Any(part => part.IsLink || part.IsEmoji);
 
     /// <summary>Texto comum (selecionável).</summary>
     public bool HasPlainBody => HasBody && !HasLinks;

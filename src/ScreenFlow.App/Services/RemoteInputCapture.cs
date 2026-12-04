@@ -11,7 +11,11 @@ namespace ScreenFlow.App.Services;
 /// <param name="Window">A janela de cima que mostra o player (a própria ou a do ScreenFlow, no modo janela única).</param>
 /// <param name="View">A área do player na tela, em pixels físicos.</param>
 /// <param name="PassThrough">Partes da tela onde o clique fica com quem assiste (a barra de controles do player, quando aparece).</param>
-internal sealed record CaptureGeometry(nint Window, ScreenRect View, int VideoWidth, int VideoHeight, ScreenRect[] PassThrough);
+/// <param name="KeysToHost">
+/// (1.7.0) O foco do teclado está no player. Na chamada o chat e os outros quadros ficam na mesma janela: com o foco num
+/// deles, o que a pessoa digita fica no PC dela e não vai para o host.
+/// </param>
+internal sealed record CaptureGeometry(nint Window, ScreenRect View, int VideoWidth, int VideoHeight, ScreenRect[] PassThrough, bool KeysToHost = true);
 
 /// <summary>
 /// (1.6.0) Lado de quem assiste do controle remoto: enquanto o host deixa e a pessoa ligou "Controlar", pega o mouse sobre o
@@ -51,6 +55,7 @@ internal sealed class RemoteInputCapture : IDisposable
     private volatile uint _hookThreadId;
     private long _pendingMove = -1;
     private volatile bool _wasForeground;
+    private bool _wasKeys;
     private int _padIndex = -1;
 
     public RemoteInputCapture(ViewerSession session, Dispatcher dispatcher, Action stopped)
@@ -66,6 +71,12 @@ internal sealed class RemoteInputCapture : IDisposable
 
     /// <summary>A pessoa apertou Ctrl+Alt+Home (na thread da interface, antes de parar).</summary>
     public event Action? ExitPressed;
+
+    /// <summary>
+    /// (1.7.0) Clicou no vídeo com o foco do teclado fora do player (o clique não chega à interface, ele vai para o host):
+    /// na thread da interface, o player pega o foco para o teclado voltar a ir para o host.
+    /// </summary>
+    public event Action? VideoClicked;
 
     /// <summary>Atualiza onde está o player (na thread da interface, sempre que ele muda de lugar ou de tamanho).</summary>
     public void Update(CaptureGeometry? geometry) => _geometry = geometry;
@@ -127,6 +138,9 @@ internal sealed class RemoteInputCapture : IDisposable
 
     private bool InForeground(CaptureGeometry? geometry) => geometry is not null && GetForegroundWindow() == geometry.Window;
 
+    /// <summary>(1.7.0) O teclado vai para o host: o player está na frente e com o foco do teclado.</summary>
+    private bool KeysToHost(CaptureGeometry? geometry) => InForeground(geometry) && geometry!.KeysToHost;
+
     // ───────────────────────── Teclado ─────────────────────────
 
     private nint KeyboardHook(int code, nint wParam, nint lParam)
@@ -151,6 +165,8 @@ internal sealed class RemoteInputCapture : IDisposable
         }
         // Sem o teclado liberado, a tecla fica no PC de quem assiste.
         if (!Scope.HasFlag(RemoteControlScope.Keyboard)) return CallNextHookEx(0, code, wParam, lParam);
+        // (1.7.0) Foco no chat da chamada (ou noutro quadro): a tecla fica com quem assiste, não vai parar no PC do host.
+        if (!geometry!.KeysToHost) return CallNextHookEx(0, code, wParam, lParam);
         if (vk is > 0 and < 256)
         {
             _queue.Enqueue(RemoteInputEvent.KeyEvent((ushort)vk, (ushort)data.ScanCode, down, (data.Flags & KeyExtended) != 0));
@@ -194,6 +210,8 @@ internal sealed class RemoteInputCapture : IDisposable
             _buttonsDown[button] = down;
             // O clique vai no lugar certo: a posição vai antes do botão.
             if (point is { } at) _queue.Enqueue(RemoteInputEvent.Move(at.X, at.Y));
+            // (1.7.0) Clicou no vídeo com o foco em outro lugar (o chat da chamada): o player pega o foco de volta.
+            if (down && point is not null && !geometry!.KeysToHost) _dispatcher.BeginInvoke(() => VideoClicked?.Invoke());
             _queue.Enqueue(RemoteInputEvent.MouseButtonEvent(button, down));
             return 1;
         }
@@ -222,6 +240,15 @@ internal sealed class RemoteInputCapture : IDisposable
         {
             try { await Task.Delay(8, token); } catch (OperationCanceledException) { return; }
             var foreground = InForeground(_geometry);
+            var keys = KeysToHost(_geometry);
+            if (_wasKeys && !keys && foreground)
+            {
+                // (1.7.0) O foco saiu do player (foi para o chat da chamada): solta no host as teclas que estavam apertadas.
+                // Vai no fim da fila, depois das teclas que já estavam esperando (a repetição de uma tecla segurada que
+                // chegasse depois do "soltar tudo" deixaria a tecla presa no host).
+                _queue.Enqueue(RemoteInputEvent.ReleaseAll);
+            }
+            _wasKeys = keys;
             if (_wasForeground && !foreground)
             {
                 // O player saiu da frente: solta tudo no host e esquece o que estava pressionado.

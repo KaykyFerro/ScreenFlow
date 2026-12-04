@@ -48,6 +48,9 @@ public sealed unsafe class CameraCapture : ICaptureSource
     private readonly AutoResetEvent _frameReady = new(false);
     private readonly object _gate = new();
     private long _lastTimestampUs;
+    // (1.7.0) Fundo desfocado ou trocado: criado só quando o efeito é ligado; o quadro tratado vai para _work.
+    private CameraBackgroundProcessor? _background;
+    private byte[]? _work;
     private volatile bool _disposed;
 
     public CameraCapture(GpuDevice gpu, string deviceId, int width, int height, int fps)
@@ -179,7 +182,17 @@ public sealed unsafe class CameraCapture : ICaptureSource
                 lock (_gate)
                 {
                     if (_disposed) return;
-                    _gpu.Context.UpdateSubresource(Texture, 0, new Vortice.Mathematics.Box(0, 0, 0, Width, Height, 1), (nint)(data + plane.StartIndex), (uint)plane.Stride, 0);
+                    var source = data + plane.StartIndex;
+                    var stride = (uint)plane.Stride;
+                    if (CameraEffects.Mode != CameraEffectMode.None)
+                    {
+                        _background ??= new CameraBackgroundProcessor(CameraBackgroundImage.Load);
+                        _work ??= new byte[Width * Height * 4];
+                        _background.Process(source, (int)stride, Width, Height, _work, CameraEffects.Mode, CameraEffects.Version);
+                        fixed (byte* processed = _work)
+                            _gpu.Context.UpdateSubresource(Texture, 0, new Vortice.Mathematics.Box(0, 0, 0, Width, Height, 1), (nint)processed, (uint)(Width * 4), 0);
+                    }
+                    else _gpu.Context.UpdateSubresource(Texture, 0, new Vortice.Mathematics.Box(0, 0, 0, Width, Height, 1), (nint)source, stride, 0);
                 }
             }
             finally
@@ -218,6 +231,7 @@ public sealed unsafe class CameraCapture : ICaptureSource
             try { _reader.Dispose(); } catch { }
         }
         try { _capture.Dispose(); } catch { }
+        lock (_gate) _background?.Dispose();
         Texture?.Dispose();
         _frameReady.Dispose();
         Log.Info("Câmera desligada.");

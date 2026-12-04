@@ -29,8 +29,37 @@ public sealed record PollStartNotice(Guid PollId, Guid Target, long Started, int
 /// <summary>O voto de quem mandou o pacote (assinado com a chave dele, como os cargos).</summary>
 public sealed record PollVoteNotice(Guid PollId, Guid Target, long Started, bool Yes, byte[] Key, byte[] Signature) : ChatControlMessage;
 
+/// <summary>
+/// (1.7.0) Quem mandou o pacote reagiu (ou tirou a reação) com o emoji de número <see cref="Emoji"/> à mensagem. Vai
+/// assinado com a chave de quem reagiu (como a exclusão) e com a hora (<see cref="Time"/>, em ms), para ninguém reagir em
+/// nome de outro nem repetir um pacote antigo.
+/// </summary>
+public sealed record ReactionNotice(Guid Author, ulong MessageId, byte Emoji, bool Add, long Time, byte[] Signature) : ChatControlMessage
+{
+    public bool Equals(ReactionNotice? other)
+        => other is not null && Author == other.Author && MessageId == other.MessageId && Emoji == other.Emoji && Add == other.Add
+           && Time == other.Time && Signature.AsSpan().SequenceEqual(other.Signature);
+
+    public override int GetHashCode() => HashCode.Combine(Author, MessageId, Emoji, Add, Time);
+}
+
+/// <summary>
+/// (1.7.0) Quem mandou o pacote levantou (ou baixou) a mão para falar no Palco do canal de voz <see cref="Channel"/>.
+/// Assinado por quem pede e com a hora (<see cref="Time"/>, ms), que só cresce.
+/// </summary>
+public sealed record StageHandNotice(string Channel, bool Raised, long Time, byte[] Signature) : ChatControlMessage;
+
+/// <summary>
+/// (1.7.0) Quem mandou o pacote (dono ou cargo que pode expulsar) deu (ou tirou) a palavra de <see cref="Speaker"/> no Palco.
+/// O PC de quem deu repete o aviso enquanto a pessoa fica; quem recebe confere a assinatura e o cargo de quem deu.
+/// </summary>
+public sealed record StageGrantNotice(Guid Speaker, string Channel, bool Allowed, long Time, byte[] Signature) : ChatControlMessage;
+
 public static partial class RoomPacket
 {
+    private const byte ControlStageHand = 6;
+    private const byte ControlStageGrant = 7;
+    private const byte ControlReaction = 5;
     private const byte ControlTyping = 1;
     private const byte ControlDelete = 2;
     private const byte ControlPollStart = 3;
@@ -72,6 +101,30 @@ public static partial class RoomPacket
                 buffer[offset++] = (byte)(vote.Yes ? 1 : 0);
                 vote.Key.CopyTo(buffer, offset); offset += SpaceSigner.PublicKeyBytes;
                 vote.Signature.CopyTo(buffer, offset); offset += SpaceSigner.SignatureBytes;
+                break;
+            case ReactionNotice reaction when ChatReactionSet.IsValid(reaction.Emoji) && reaction.Signature.Length == SpaceSigner.SignatureBytes:
+                buffer[offset++] = ControlReaction;
+                reaction.Author.TryWriteBytes(buffer.AsSpan(offset, 16), bigEndian: true, out _); offset += 16;
+                BinaryPrimitives.WriteUInt64BigEndian(buffer.AsSpan(offset), reaction.MessageId); offset += 8;
+                buffer[offset++] = reaction.Emoji;
+                buffer[offset++] = (byte)(reaction.Add ? 1 : 0);
+                BinaryPrimitives.WriteInt64BigEndian(buffer.AsSpan(offset), reaction.Time); offset += 8;
+                reaction.Signature.CopyTo(buffer, offset); offset += SpaceSigner.SignatureBytes;
+                break;
+            case StageHandNotice hand when hand.Channel.Length > 0 && hand.Signature.Length == SpaceSigner.SignatureBytes:
+                buffer[offset++] = ControlStageHand;
+                buffer[offset++] = (byte)(hand.Raised ? 1 : 0);
+                BinaryPrimitives.WriteInt64BigEndian(buffer.AsSpan(offset), hand.Time); offset += 8;
+                hand.Signature.CopyTo(buffer, offset); offset += SpaceSigner.SignatureBytes;
+                offset += WriteShortString(buffer.AsSpan(offset), hand.Channel, MaxChannelBytes);
+                break;
+            case StageGrantNotice grant when grant.Channel.Length > 0 && grant.Speaker != Guid.Empty && grant.Signature.Length == SpaceSigner.SignatureBytes:
+                buffer[offset++] = ControlStageGrant;
+                grant.Speaker.TryWriteBytes(buffer.AsSpan(offset, 16), bigEndian: true, out _); offset += 16;
+                buffer[offset++] = (byte)(grant.Allowed ? 1 : 0);
+                BinaryPrimitives.WriteInt64BigEndian(buffer.AsSpan(offset), grant.Time); offset += 8;
+                grant.Signature.CopyTo(buffer, offset); offset += SpaceSigner.SignatureBytes;
+                offset += WriteShortString(buffer.AsSpan(offset), grant.Channel, MaxChannelBytes);
                 break;
             default:
                 throw new ArgumentException("Aviso do chat inválido.", nameof(message));
@@ -130,6 +183,34 @@ public static partial class RoomPacket
                     rest.Slice(41 + SpaceSigner.PublicKeyBytes, SpaceSigner.SignatureBytes).ToArray());
                 return true;
             }
+            case ControlReaction:
+            {
+                if (rest.Length != 34 + SpaceSigner.SignatureBytes) return false;
+                var author = new Guid(rest[..16], bigEndian: true);
+                if (author == Guid.Empty || !ChatReactionSet.IsValid(rest[24]) || rest[25] > 1) return false;
+                message = new ReactionNotice(author, BinaryPrimitives.ReadUInt64BigEndian(rest[16..]), rest[24], rest[25] == 1,
+                    BinaryPrimitives.ReadInt64BigEndian(rest[26..]), rest.Slice(34, SpaceSigner.SignatureBytes).ToArray());
+                return true;
+            }
+            case ControlStageHand:
+            {
+                const int fixedPart = 1 + 8 + SpaceSigner.SignatureBytes;
+                if (rest.Length < fixedPart + 2 || rest[0] > 1) return false;
+                var offset = fixedPart;
+                if (!TryReadShortString(rest, ref offset, out var channel) || channel.Length == 0 || offset != rest.Length) return false;
+                message = new StageHandNotice(channel, rest[0] == 1, BinaryPrimitives.ReadInt64BigEndian(rest[1..]), rest.Slice(9, SpaceSigner.SignatureBytes).ToArray());
+                return true;
+            }
+            case ControlStageGrant:
+            {
+                const int fixedPart = 16 + 1 + 8 + SpaceSigner.SignatureBytes;
+                if (rest.Length < fixedPart + 2 || rest[16] > 1) return false;
+                var speaker = new Guid(rest[..16], bigEndian: true);
+                var offset = fixedPart;
+                if (speaker == Guid.Empty || !TryReadShortString(rest, ref offset, out var channel) || channel.Length == 0 || offset != rest.Length) return false;
+                message = new StageGrantNotice(speaker, channel, rest[16] == 1, BinaryPrimitives.ReadInt64BigEndian(rest[17..]), rest.Slice(25, SpaceSigner.SignatureBytes).ToArray());
+                return true;
+            }
             default:
                 return false;
         }
@@ -148,6 +229,42 @@ public static class ChatControlSigning
         actor.TryWriteBytes(data.AsSpan(9, 16), bigEndian: true, out _);
         author.TryWriteBytes(data.AsSpan(25, 16), bigEndian: true, out _);
         BinaryPrimitives.WriteUInt64BigEndian(data.AsSpan(41), messageId);
+        return data;
+    }
+
+    private static byte[] Statement(string tag, Guid actor, Guid? other, string channel, bool flag, long time)
+    {
+        var channelBytes = System.Text.Encoding.UTF8.GetBytes(channel);
+        var data = new byte[tag.Length + 16 + 16 + 1 + 8 + channelBytes.Length];
+        System.Text.Encoding.ASCII.GetBytes(tag, data);
+        var offset = tag.Length;
+        actor.TryWriteBytes(data.AsSpan(offset, 16), bigEndian: true, out _); offset += 16;
+        (other ?? Guid.Empty).TryWriteBytes(data.AsSpan(offset, 16), bigEndian: true, out _); offset += 16;
+        data[offset++] = (byte)(flag ? 1 : 0);
+        BinaryPrimitives.WriteInt64BigEndian(data.AsSpan(offset), time); offset += 8;
+        channelBytes.CopyTo(data, offset);
+        return data;
+    }
+
+    /// <summary>(1.7.0) A assinatura da mão levantada prende quem pede, o canal, se levantou ou baixou e a hora.</summary>
+    public static byte[] StageHandStatement(Guid actor, string channel, bool raised, long time)
+        => Statement("SFSTAGEHAND1", actor, null, channel, raised, time);
+
+    /// <summary>(1.7.0) A assinatura da palavra prende quem deu, quem recebeu, o canal, se deu ou tirou e a hora.</summary>
+    public static byte[] StageGrantStatement(Guid actor, Guid speaker, string channel, bool allowed, long time)
+        => Statement("SFSTAGEGRANT1", actor, speaker, channel, allowed, time);
+
+    /// <summary>(1.7.0) A assinatura da reação prende quem reagiu, a mensagem, o emoji, se é colocar ou tirar e a hora.</summary>
+    public static byte[] ReactionStatement(Guid actor, Guid author, ulong messageId, byte emoji, bool add, long time)
+    {
+        var data = new byte[8 + 16 + 16 + 8 + 1 + 1 + 8];
+        "SFREACT1"u8.CopyTo(data);
+        actor.TryWriteBytes(data.AsSpan(8, 16), bigEndian: true, out _);
+        author.TryWriteBytes(data.AsSpan(24, 16), bigEndian: true, out _);
+        BinaryPrimitives.WriteUInt64BigEndian(data.AsSpan(40), messageId);
+        data[48] = emoji;
+        data[49] = (byte)(add ? 1 : 0);
+        BinaryPrimitives.WriteInt64BigEndian(data.AsSpan(50), time);
         return data;
     }
 }

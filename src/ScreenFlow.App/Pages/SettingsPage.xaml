@@ -489,6 +489,8 @@
                         </DockPanel>
                         <CheckBox x:Name="AutoGainToggle" Style="{StaticResource Switch}" Margin="0,0,0,8" Click="AutoGain_Click"
                                   Content="Ajustar o volume do microfone sozinho (a sua voz chega no nível de uma chamada, sem estourar)"/>
+                        <CheckBox x:Name="NoiseToggle" Style="{StaticResource Switch}" Margin="0,0,0,8"
+                                  Content="Cancelar ruído do microfone (teclado, ventilador, barulho de fundo; usa um pouco de CPU)"/>
                         <CheckBox x:Name="LevelerToggle" Style="{StaticResource Switch}" Margin="0,0,0,8"
                                   Content="Igualar o volume de quem fala (quem chega baixo, ou numa versão antiga, sobe um pouco)"/>
                         <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,14"

@@ -104,7 +104,7 @@ public sealed class SpaceSigner : IDisposable
                         Q = new ECPoint { X = publicKey[1..33].ToArray(), Y = publicKey[33..].ToArray() },
                     });
                 }
-                catch (CryptographicException) { key = null; }
+                catch (Exception exception) when (exception is CryptographicException or PlatformNotSupportedException) { key = null; } // CNG: ponto fora da curva
                 if (Cache.Count >= 512)
                 {
                     foreach (var old in Cache.Values) old?.Dispose();

@@ -167,10 +167,10 @@ public class RoomSpaceTests
             var history = new EncryptedHistory<RoomChatMessage>(path, key);
             var author = Guid.NewGuid();
             for (var i = 0; i < 5; i++)
-                history.Append(new RoomChatMessage(author, "Ana", (ulong)i, Now.AddMinutes(i), $"mensagem secreta {i}", Channel: "a1b2c3d4e5f6"));
+                history.Append(new RoomChatMessage(author, "Ana Marcadora", (ulong)i, Now.AddMinutes(i), $"mensagem secreta {i}", Channel: "a1b2c3d4e5f6"));
             var bytes = File.ReadAllBytes(path);
             Assert.DoesNotContain("secreta", Encoding.UTF8.GetString(bytes));
-            Assert.DoesNotContain("Ana", Encoding.UTF8.GetString(bytes));
+            Assert.DoesNotContain("Ana Marcadora", Encoding.UTF8.GetString(bytes));
 
             var loaded = new EncryptedHistory<RoomChatMessage>(path, key).Load(3);
             Assert.Equal(3, loaded.Count);

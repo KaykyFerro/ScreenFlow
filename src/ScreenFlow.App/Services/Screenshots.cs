@@ -72,6 +72,23 @@ public static class Screenshots
         }
 
         await Shot("01-visao-geral.png", () => Go(window, window.OverviewPage));
+        // (1.7.0) Início e amigos: online agora, pedidos esperando e as transmissões com o selo da rede.
+        await Shot("50-inicio-e-amigos.png", () =>
+        {
+            window.HomePage.ShowTab(HomeTab.Available);
+            return Go(window, window.HomePage, 500);
+        });
+        await Shot("51-amigos-pendentes.png", () =>
+        {
+            window.HomePage.ShowTab(HomeTab.Pending);
+            return Go(window, window.HomePage, 300);
+        });
+        await Shot("52-amigos-transmissoes.png", () =>
+        {
+            window.HomePage.ShowTab(HomeTab.Streams);
+            return Go(window, window.HomePage, 300);
+        });
+        window.HomePage.ShowTab(HomeTab.Available);
         await Shot("02-transmissao-ao-vivo.png", () =>
         {
             window.Navigate(window.TransmitPage);
@@ -324,6 +341,36 @@ public static class Screenshots
             return Task.Delay(700);
         });
         if (embedded is not null) await embedded.ShutdownAsync();
+
+        // (1.7.0) A chamada no centro da janela: quem está na voz, a barra de botões e o chat ao lado.
+        await Shot("42-chamada.png", () =>
+        {
+            window.Navigate(window.ChatPage);
+            window.OpenCall();
+            return Task.Delay(700);
+        });
+        await Shot("53-chamada-com-chat.png", () =>
+        {
+            window.ShowCallChatForCapture();
+            return Task.Delay(700);
+        });
+        window.HidePlayers();
+
+        // (1.7.0) Presença: o menu de status e o cartão de perfil de alguém da sala.
+        System.Windows.Controls.Primitives.Popup? presencePopup = null;
+        await Shot("54-menu-de-status.png", () =>
+        {
+            presencePopup = window.ShowStatusMenuForCapture();
+            return Task.Delay(500);
+        }, () => (FrameworkElement)presencePopup!.Child);
+        if (presencePopup is not null) presencePopup.IsOpen = false;
+        await Shot("55-cartao-de-perfil.png", () =>
+        {
+            var person = AppServices.Room.People.FirstOrDefault(p => p.Id != AppServices.Room.SelfId);
+            presencePopup = person is null ? null : window.ShowProfileCardForCapture(person);
+            return Task.Delay(500);
+        }, () => (FrameworkElement)presencePopup!.Child);
+        if (presencePopup is not null) presencePopup.IsOpen = false;
 
         // (1.6.0) O aviso "AO VIVO" com a foto de quem assiste (só o desenho; a janela de verdade é excluída da captura do Windows).
         await Shot("41-ao-vivo-fotos.png", () =>

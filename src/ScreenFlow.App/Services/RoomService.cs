@@ -67,6 +67,9 @@ public sealed class RoomService
     /// <summary>A sala da rede e os servidores por rede, na ordem da lista.</summary>
     public IReadOnlyList<RoomServer> AllServers => [Open, .. _spaces];
 
+    /// <summary>(1.7.0) A porta da sala dividida entre a sala da rede e os servidores (null com a sala parada).</summary>
+    internal RoomHub? Hub => _hub;
+
     /// <summary>A lista de servidores à esquerda do chat (a sala da rede primeiro).</summary>
     public ObservableCollection<ServerRailRow> Servers { get; } = [];
 
@@ -100,6 +103,7 @@ public sealed class RoomService
         };
         // (1.6.0) Transmissões só para membros chegam pela sala de cada servidor.
         server.HostsChanged += () => HostsChanged?.Invoke();
+        server.StageChanged += () => { if (server == VoiceServer) StageChanged?.Invoke(); };
         server.Excluded += message => ServerExcluded?.Invoke(server, message);
         if (space is null)
         {
@@ -523,6 +527,20 @@ public sealed class RoomService
         return photo;
     }
 
+    private readonly Dictionary<string, ImageSource?> _emojiImages = [];
+
+    /// <summary>(1.7.0) A imagem de um emoji de servidor (do arquivo com este id), ou null enquanto não chegou.</summary>
+    public ImageSource? EmojiImageFor(string? id)
+    {
+        if (id is null) return null;
+        if (_emojiImages.TryGetValue(id, out var cached) && cached is not null) return cached;
+        if (AppServices.Blobs.Get(id) is not { } data) return null;
+        var image = ImageTools.Decode(data, 96);
+        if (_emojiImages.Count >= 256) _emojiImages.Clear();
+        _emojiImages[id] = image;
+        return image;
+    }
+
     /// <summary>Muda a cada foto nova (as linhas das mensagens trocam as fotos quando muda).</summary>
     internal int PhotosVersion { get; private set; }
 
@@ -540,6 +558,7 @@ public sealed class RoomService
     internal void OnBlobArrived(string id)
     {
         _photos.Remove(id);
+        _emojiImages.Remove(id);
         // Só uma foto de perfil muda as listas de pessoas e as fotos das mensagens. Um anexo não: refazer tudo isso (em todos
         // os servidores e no privado) a cada figurinha ou mensagem de voz que chega deixava a interface mais pesada à toa.
         var photo = IsPhoto(id);
@@ -566,6 +585,9 @@ public sealed class RoomService
     /// <summary>Pessoas, canais, voz ou mudo mudaram no servidor aberto ou no da voz: o painel da voz e a bandeja se atualizam.</summary>
     public event Action? Changed;
     public event Action? UnreadChanged;
+
+    /// <summary>(1.7.0) Mão levantada ou palavra dada no Palco do servidor em que você está na voz.</summary>
+    public event Action? StageChanged;
 
     /// <summary>Mensagem nova de outra pessoa, de qualquer servidor (<see cref="ChatRow.ServerId"/> diz de qual).</summary>
     public event Action<ChatRow>? MessageArrived;
@@ -704,6 +726,16 @@ public sealed class RoomService
             if (membersOnly is not { } scope || !state.Live) server.UpdateLocal(state with { MembersOnly = false });
             else server.UpdateLocal(server.Space?.Id == scope ? state with { MembersOnly = true } : hidden);
         }
+    }
+
+    /// <summary>(1.7.0) A pessoa da sala (de qualquer servidor) com este id, ou null.</summary>
+    public RoomPersonRow? FindPerson(Guid id)
+        => AllServers.Select(server => server.People.FirstOrDefault(p => p.Id == id)).FirstOrDefault(p => p is not null);
+
+    /// <summary>(1.7.0) O status ou a atividade mudaram: todos os servidores anunciam o novo estado.</summary>
+    public void RefreshPresence()
+    {
+        foreach (var server in AllServers) server.RefreshPresence();
     }
 
     // ───────────────────────── Voz ─────────────────────────

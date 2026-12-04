@@ -110,6 +110,14 @@ public static partial class SelfTest
             var stoppedOk = await WaitAsync(() => rooms[1].Typing.Active(null, DateTimeOffset.UtcNow).All(a => a.Id != ids[3]), 6);
             if (!typingOk || !recordingOk || !stoppedOk) line($"FALHOU: o aviso de digitando/gravando não andou (digitando {typingOk}, gravando {recordingOk}, parou {stoppedOk}).");
 
+            // (1.7.0) Reação assinada: a de B chega em todos; tirar também chega.
+            var reacted = rooms[2].ToggleReaction(ids[1], original!.MessageId, 0) is null
+                && await WaitAsync(() => rooms.Where((_, i) => i != 4).All(r => r.Reactions.Has(ids[1], original.MessageId, 0, ids[2])), 6);
+            var unreacted = reacted && rooms[2].ToggleReaction(ids[1], original.MessageId, 0) is null
+                && await WaitAsync(() => rooms.Where((_, i) => i != 4).All(r => !r.Reactions.Has(ids[1], original.MessageId, 0, ids[2])), 6);
+            var reactionOk = reacted && unreacted;
+            if (!reactionOk) line($"FALHOU: a reação assinada não andou (colocou em todos {reacted}, tirou de todos {unreacted}).");
+
             // Excluir: B não pode apagar a mensagem de A (sem permissão); A pode apagar a própria.
             var forbidden = rooms[2].DeleteMessage(ids[1], original!.MessageId) is not null && rooms[1].ChatMessages.Any(m => m.MessageId == original.MessageId);
             var deletedEvent = 0;
@@ -130,9 +138,9 @@ public static partial class SelfTest
             var protectedOwner = governances.All(g => !g.State.IsExcluded(ids[0], DateTimeOffset.UtcNow));
             if (!kicked) line($"FALHOU: com 3 votos o alvo não saiu (votos {poll?.Yes ?? 0} de {poll?.Required ?? 0}).");
 
-            var ok = ownerOk && replyOk && typingOk && recordingOk && stoppedOk && forbidden && deletedOk && ownerSafe && pollOpened && kicked && protectedOwner;
+            var ok = ownerOk && replyOk && typingOk && recordingOk && stoppedOk && reactionOk && forbidden && deletedOk && ownerSafe && pollOpened && kicked && protectedOwner;
             line(ok
-                ? "PASSOU: a resposta chegou com a citação, digitando e gravando apareceram e sumiram, só quem pode excluiu, a enquete com 3 votos assinados tirou o alvo de todos os PCs e o dono ficou protegido."
+                ? "PASSOU: a resposta chegou com a citação, digitando e gravando apareceram e sumiram, a reação assinada chegou e saiu, só quem pode excluiu, a enquete com 3 votos assinados tirou o alvo de todos os PCs e o dono ficou protegido."
                 : "FALHOU: o chat do servidor não funcionou como deveria.");
             return ok;
         }

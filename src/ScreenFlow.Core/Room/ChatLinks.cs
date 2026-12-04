@@ -4,9 +4,12 @@ using System.Text.RegularExpressions;
 namespace ScreenFlow.Core.Room;
 
 /// <summary>Um pedaço do texto de uma mensagem: texto comum ou um link (<see cref="Url"/> preenchido).</summary>
-public readonly record struct ChatTextPart(string Text, Uri? Url)
+public readonly record struct ChatTextPart(string Text, Uri? Url, SpaceEmoji? Emoji = null)
 {
     public bool IsLink => Url is not null;
+
+    /// <summary>(1.7.0) O pedaço é um emoji do servidor (":nome:").</summary>
+    public bool IsEmoji => Emoji is not null;
 }
 
 /// <summary>

@@ -4,6 +4,21 @@ using ScreenFlow.Core.Security;
 
 namespace ScreenFlow.Core.Room;
 
+/// <summary>(1.7.0) Onde a pessoa está na sua lista de amigos.</summary>
+public enum FriendState
+{
+    /// <summary>Só uma conversa (ou nada).</summary>
+    None = 0,
+    /// <summary>Amigos nos dois lados.</summary>
+    Friends = 1,
+    /// <summary>A pessoa pediu para ser sua amiga e você ainda não respondeu.</summary>
+    Incoming = 2,
+    /// <summary>Você pediu e a pessoa ainda não respondeu.</summary>
+    Outgoing = 3,
+    /// <summary>Você não quer pedidos desta pessoa.</summary>
+    Blocked = 4,
+}
+
 /// <summary>Uma pessoa com quem você tem (ou teve) conversa privada, como fica guardada neste PC.</summary>
 public sealed class DirectContact
 {
@@ -21,6 +36,10 @@ public sealed class DirectContact
     public string? LastPreview { get; set; }
     /// <summary>Tem mensagem sua que ainda não chegou (ao abrir, a fila de envio é refeita só com estas conversas).</summary>
     public bool HasPending { get; set; }
+    /// <summary>(1.7.0) Amizade com a pessoa.</summary>
+    public FriendState Friend { get; set; }
+    /// <summary>(1.7.0) A pessoa só apareceu aqui porque pediu amizade: não é conversa até alguém escrever.</summary>
+    public bool FromRequest { get; set; }
 }
 
 /// <summary>
@@ -82,7 +101,7 @@ public sealed class DirectStore
                 if (_contacts.Count >= MaxContacts)
                 {
                     if (!evict) return null;
-                    var oldest = _contacts.Values.OrderBy(c => c.LastActivity).First();
+                    var oldest = _contacts.Values.OrderBy(c => c.Friend is FriendState.Friends or FriendState.Outgoing or FriendState.Incoming ? 1 : 0).ThenBy(c => c.LastActivity).First();
                     RemoveLocked(oldest.Id);
                 }
                 contact = new DirectContact { Id = id, Name = name, LastActivity = DateTimeOffset.UtcNow };
@@ -116,6 +135,20 @@ public sealed class DirectStore
     {
         lock (_gate) RemoveLocked(peer);
         SaveContacts();
+    }
+
+    /// <summary>(1.7.0) Apaga só as mensagens da conversa, mantendo a pessoa (para quem é amigo).</summary>
+    public void ClearHistory(Guid peer)
+    {
+        lock (_gate)
+        {
+            if (_histories.Remove(peer, out var history)) history.Delete();
+            else
+            {
+                try { File.Delete(HistoryPath(peer)); }
+                catch (IOException) { }
+            }
+        }
     }
 
     public void SaveContacts()
@@ -169,6 +202,13 @@ public sealed class DirectStore
                 if (contact.IdentityKey is not null && !DirectIdentity.IsValidPublicKey(contact.IdentityKey)) contact.IdentityKey = null;
                 if (contact.ChangedKey is not null && !DirectIdentity.IsValidPublicKey(contact.ChangedKey)) contact.ChangedKey = null;
                 contact.Unread = Math.Max(0, contact.Unread);
+                if (!Enum.IsDefined(contact.Friend)) contact.Friend = FriendState.None;
+                // Pedido recusado ou cancelado que nunca virou conversa: não precisa ficar guardado.
+                if (contact.FromRequest && contact.Friend == FriendState.None && contact.LastPreview is null && !contact.HasPending)
+                {
+                    RemoveLocked(contact.Id);
+                    continue;
+                }
                 _contacts[contact.Id] = contact;
                 if (_contacts.Count >= MaxContacts) break;
             }

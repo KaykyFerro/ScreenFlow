@@ -35,7 +35,10 @@ public sealed record RoomLocalState(
     RoomBlobRef? Avatar = null,
     bool LiveViaServer = false,
     IReadOnlyList<IPAddress>? LiveAddresses = null,
-    bool MembersOnly = false);
+    bool MembersOnly = false,
+    UserStatus Status = UserStatus.Available,
+    string? Activity = null,
+    string? CustomStatus = null);
 
 /// <summary>
 /// Sala da rede: todo mundo com o ScreenFlow aberto na mesma rede do Radmin se vê, conversa no chat e pode entrar na
@@ -195,7 +198,7 @@ public sealed partial class NetworkRoom : IAsyncDisposable
                 var wrapped = _exchange.Wrap(key, next.Secret, next.Epoch, peer.Id);
                 packets.Add((peer.Id, RoomPacket.Rekey(SelfId, peer.Id, next.Epoch, _exchange.PublicKey, wrapped)));
             }
-            catch (Exception exception) when (exception is FormatException or System.Security.Cryptography.CryptographicException)
+            catch (Exception exception) when (exception is FormatException or PlatformNotSupportedException or System.Security.Cryptography.CryptographicException)
             {
                 Log.Debug($"Sala privada: chave de troca inválida de {peer.Presence.Name}: {exception.Message}");
             }
@@ -264,6 +267,12 @@ public sealed partial class NetworkRoom : IAsyncDisposable
 
     /// <summary>O canal de voz em que você está (null fora da voz).</summary>
     public string? VoiceChannel => _inVoice ? _voiceChannel : null;
+
+    /// <summary>
+    /// (1.7.0) Quem pode ser ouvido no canal de voz em que você está (null: todo mundo). Chamado na thread da rede, a cada
+    /// pacote de voz: tem de ser rápido. O RoomServer liga aqui a regra do Palco (<see cref="StageRules"/>).
+    /// </summary>
+    public Func<Guid, bool>? VoiceSpeakerAllowed { get; set; }
 
     /// <summary>Os canais que você criou (aparecem para todo mundo da sala enquanto você estiver nela).</summary>
     public IReadOnlyList<RoomChannel> CreatedChannels
@@ -517,6 +526,7 @@ public sealed partial class NetworkRoom : IAsyncDisposable
 
     private double _micGainDb;
     private volatile bool _autoGain = true;
+    private volatile bool _noiseSuppression;
     private volatile bool _leveler = true;
 
     /// <summary>(1.5.0) Volume do microfone em dB (−12 a +24). Vale na hora, inclusive com a voz ligada.</summary>
@@ -538,6 +548,17 @@ public sealed partial class NetworkRoom : IAsyncDisposable
         {
             _autoGain = value;
             if (_voice is { } voice) voice.AutoGain = value;
+        }
+    }
+
+    /// <summary>(1.7.0) Cancelamento de ruído do microfone (RNNoise).</summary>
+    public bool NoiseSuppression
+    {
+        get => _noiseSuppression;
+        set
+        {
+            _noiseSuppression = value;
+            if (_voice is { } voice) voice.NoiseSuppression = value;
         }
     }
 
@@ -588,6 +609,7 @@ public sealed partial class NetworkRoom : IAsyncDisposable
                     Deafened = _deafened,
                     MicGainDb = _micGainDb,
                     AutoGain = _autoGain,
+                    NoiseSuppression = _noiseSuppression,
                     Leveler = _leveler,
                 };
                 engine.PushToTalk.Enabled = _pushToTalk;
@@ -728,8 +750,19 @@ public sealed partial class NetworkRoom : IAsyncDisposable
             _inVoice && !defaultVoice ? channel : null, _createdChannels,
             Keys.Active ? _exchange.PublicKey : null, IdentityKey,
             local.Live && local.LiveAddresses is { Count: > 0 } others ? new ValueList<IPAddress>(others) : null,
-            SigningKey);
+            SigningKey, local.Status, local.Status == UserStatus.Invisible ? null : local.Activity,
+            local.Status == UserStatus.Invisible ? null : local.CustomStatus);
     }
+
+    /// <summary>(1.7.0) Manda um pacote aberto para as mesmas redes e PCs que a presença (usado pelo anúncio de servidor público).</summary>
+    internal void BroadcastOpen(byte[] packet)
+    {
+        List<IPEndPoint> targets;
+        lock (_openGate) targets = PresenceTargets().ToList();
+        foreach (var target in targets) SendRaw(packet, target);
+    }
+
+    private readonly object _openGate = new();
 
     private byte[] PresencePacket(bool wantsReply) => RoomPacket.Presence(SelfId, LocalPresence(wantsReply));
 
@@ -1143,6 +1176,8 @@ public sealed partial class NetworkRoom : IAsyncDisposable
         var peer = _peers.Touch(sender, from, now);
         // Só toca a voz de quem está no mesmo canal (uma versão antiga na "Geral" manda para todo mundo na voz dela).
         if (peer is null || !peer.Presence.InVoiceChannel(VoiceChannel)) return;
+        // (1.7.0) No Palco de um servidor, a voz de quem não pode falar não toca (nem acende como "falando").
+        if (VoiceSpeakerAllowed is { } allowed && !allowed(sender)) return;
         peer.RecordVoice(level, now);
         if (!_deafened) _voice?.Receive(sender, sequence, current, previous);
     }
