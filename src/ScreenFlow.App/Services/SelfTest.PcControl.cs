@@ -113,6 +113,18 @@ public static partial class SelfTest
             var blockedAfter = injector.Events.Count(e => e.Kind == RemoteInputKind.Key && e.VirtualKey == 0x5A) == keysBefore;
             ok &= revoked && blockedAfter;
 
+            // (Segurança) A tecla de pânico corta até o controle de jogo que vale sem pedir, e ele só volta quando o host religa.
+            host.RevokeAllControl();
+            var panicCut = await WaitAsync(() => viewer.ControlScope == RemoteControlScope.None, 5);
+            var padsBefore = pads.States.Count;
+            await viewer.SendControlInputAsync([RemoteInputEvent.PadEvent(firstPad)]);
+            await Task.Delay(400);
+            var padBlocked = pads.States.Count == padsBefore;
+            host.ResumeGamepads();
+            var padBack = await WaitAsync(() => viewer.ControlScope == RemoteControlScope.Gamepad, 5);
+            line($"Controle remoto: pânico {(panicCut && padBlocked ? "cortou até o controle de jogo" : "NÃO cortou o controle de jogo")}; religar {(padBack ? "devolveu" : "não devolveu")} o controle de jogo.");
+            ok &= panicCut && padBlocked && padBack;
+
             // O cargo não deixa: o pedido recebe resposta (antes ficava "pedido enviado" para sempre).
             using var denied = new RemoteControlHost(injector, pads, new NobodyMayAsk());
             host.RemoteInput = denied;

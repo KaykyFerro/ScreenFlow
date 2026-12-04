@@ -157,7 +157,7 @@ public sealed class RemotePointerTests
     }
 
     [Fact]
-    public void RevokeAndPanicKeepTheGamepadBaselineButCutMouseAndKeyboard()
+    public void RevokeKeepsTheGamepadBaselineButCutsMouseAndKeyboard()
     {
         var injector = new Injector();
         using var host = NewHost(injector);
@@ -171,14 +171,134 @@ public sealed class RemotePointerTests
         Assert.Equal(RemoteControlScope.Gamepad, host.ScopeOf(Alice));
         Assert.Empty(host.Grants);
         Assert.Equal(1, changed);
-        host.Grant(Alice, "Alice", Pc);
+    }
+
+    [Fact]
+    public void PanicCutsEvenTheUnsolicitedGamepadUntilTheHostTurnsItBackOn()
+    {
+        var pads = new Pads();
+        using var host = NewHost(new Injector(), pads);
+        host.EnsureGamepad(Alice, "Alice");
+        host.EnsureGamepad(Bob, "Bob");
+        host.Grant(Bob, "Bob", Pc);
+        var changed = 0;
+        host.Changed += () => changed++;
         host.RevokeAll();
-        Assert.Equal(RemoteControlScope.Gamepad, host.ScopeOf(Alice));
-        Assert.Empty(host.Grants);
+        Assert.Equal(RemoteControlScope.None, host.ScopeOf(Alice));
+        Assert.Equal(RemoteControlScope.None, host.ScopeOf(Bob));
+        Assert.True(host.GamepadsPaused);
+        Assert.Equal(1, changed);
+        // Quem entra ou reconecta depois do pânico não ganha o controle de jogo sozinho.
+        Assert.False(host.EnsureGamepad(Alice, "Alice"));
+        Assert.Equal(0, host.Apply(Alice, [RemoteInputEvent.PadEvent(new GamepadState(0x1000, 0, 0, 0, 0, 0, 0))], 0));
+        Assert.Empty(pads.Created);
         // Sem nada para cortar, não avisa de novo.
         changed = 0;
         host.RevokeAll();
         Assert.Equal(0, changed);
+        host.ResumeGamepads();
+        Assert.False(host.GamepadsPaused);
+        Assert.True(host.EnsureGamepad(Alice, "Alice"));
+        Assert.Equal(RemoteControlScope.Gamepad, host.ScopeOf(Alice));
+    }
+
+    [Fact]
+    public void HostCutOfOnePersonIncludesTheGamepadAndGrantGivesItBack()
+    {
+        using var host = NewHost(new Injector());
+        host.EnsureGamepad(Alice, "Alice");
+        host.EnsureGamepad(Bob, "Bob");
+        host.Revoke(Alice, includeGamepad: true);
+        Assert.Equal(RemoteControlScope.None, host.ScopeOf(Alice));
+        Assert.Equal(RemoteControlScope.Gamepad, host.ScopeOf(Bob));
+        // Religar depois do pânico não devolve a quem o host cortou uma a uma.
+        host.ResumeGamepads();
+        Assert.False(host.EnsureGamepad(Alice, "Alice"));
+        host.Grant(Alice, "Alice", RemoteControlScope.Mouse);
+        Assert.Equal(RemoteControlScope.Mouse | RemoteControlScope.Gamepad, host.ScopeOf(Alice));
+    }
+
+    [Fact]
+    public void UnsolicitedGamepadCannotPressTheXboxButton()
+    {
+        var pads = new Pads();
+        using var host = NewHost(new Injector(), pads);
+        host.EnsureGamepad(Alice, "Alice");
+        // Guide (0x0400) abre a Game Bar e o Steam; 0x0800 não existe. A (0x1000) passa.
+        host.Apply(Alice, [RemoteInputEvent.PadEvent(new GamepadState(0x1000 | 0x0400 | 0x0800, 0, 0, 0, 0, 0, 0))], 0);
+        Assert.Equal((ushort)0x1000, pads.Created.Single().States.Single().Buttons);
+        // Só o Guide: vira um controle parado, que nem cria o controle virtual de quem ainda não tem.
+        host.EnsureGamepad(Bob, "Bob");
+        host.Apply(Bob, [RemoteInputEvent.PadEvent(new GamepadState(0x0400, 0, 0, 0, 0, 0, 0))], 0);
+        Assert.Single(pads.Created);
+        // Com o "sim" do host (mouse ou teclado), o botão Xbox vale.
+        host.Grant(Alice, "Alice", RemoteControlScope.Keyboard);
+        host.Apply(Alice, [RemoteInputEvent.PadEvent(new GamepadState(0x0400, 0, 0, 0, 0, 0, 0))], 1);
+        Assert.Equal((ushort)0x0400, pads.Created[0].States[^1].Buttons);
+    }
+
+    [Fact]
+    public void UnsolicitedVirtualPadsAreCappedAndSpacedOut()
+    {
+        var pads = new Pads();
+        using var host = NewHost(new Injector(), pads);
+        var press = new GamepadState(0x1000, 0, 0, 0, 0, 0, 0);
+        var people = Enumerable.Range(0, RemoteControlHost.MaxVirtualPads + 2).Select(_ => Guid.NewGuid()).ToList();
+        foreach (var id in people) host.EnsureGamepad(id, "x");
+        // Todos apertam ao mesmo tempo: só um controle virtual nasce agora (um por segundo).
+        foreach (var id in people) host.Apply(id, [RemoteInputEvent.PadEvent(press)], 0);
+        Assert.Single(pads.Created);
+        for (var round = 0; round < people.Count + 2; round++)
+        {
+            Thread.Sleep(RemoteControlHost.PadCreateSpacingMs + 50);
+            foreach (var id in people) host.Apply(id, [RemoteInputEvent.PadEvent(press with { LeftTrigger = (byte)(round + 1) })], round + 1);
+            if (pads.Created.Count >= RemoteControlHost.MaxVirtualPads) break;
+        }
+        Thread.Sleep(RemoteControlHost.PadCreateSpacingMs + 50);
+        foreach (var id in people) host.Apply(id, [RemoteInputEvent.PadEvent(press with { LeftTrigger = 200 })], 100);
+        Assert.Equal(RemoteControlHost.MaxVirtualPads, pads.Created.Count);
+    }
+
+    [Fact]
+    public void CuttingSomeoneHoldingTwoButtonsReleasesBothOnTheHost()
+    {
+        var injector = new Injector();
+        using var host = NewHost(injector);
+        host.Grant(Alice, "Alice", RemoteControlScope.Mouse);
+        host.Apply(Alice, [RemoteInputEvent.Move(30000, 30000), Down(0), Down(1)], 0);
+        host.Revoke(Alice);
+        var buttons = injector.Events.Where(e => e.Kind == RemoteInputKind.MouseButton).ToList();
+        Assert.Equal(4, buttons.Count);
+        Assert.Contains(buttons, e => e.Button == 0 && !e.Down);
+        Assert.Contains(buttons, e => e.Button == 1 && !e.Down);
+        // E o ponteiro real voltou para onde estava.
+        Assert.Equal(((ushort)111, (ushort)222), (injector.Events[^1].X, injector.Events[^1].Y));
+    }
+
+    [Fact]
+    public void AStuckHolderLosesTheTurnAfterGoingQuiet()
+    {
+        var injector = new Injector();
+        using var host = NewHost(injector);
+        host.Grant(Alice, "Alice", RemoteControlScope.Mouse);
+        host.Grant(Bob, "Bob", RemoteControlScope.Mouse);
+        host.Apply(Alice, [RemoteInputEvent.Move(1000, 1000), Down()], 0);
+        host.Apply(Bob, [RemoteInputEvent.Move(50000, 50000)], 0);
+        // Alice ainda está ativa: o clique de Bob espera.
+        host.Apply(Bob, [Down()], RemoteControlHost.StaleHoldMs - 1);
+        Assert.True(host.Pointers.Single(p => p.ViewerId == Alice).Holding);
+        host.Apply(Bob, [Up()], RemoteControlHost.StaleHoldMs);
+        // Alice ficou quieta segurando o botão: o próximo clique de Bob solta o botão dela e vale.
+        injector.Events.Clear();
+        host.Apply(Bob, [Down()], RemoteControlHost.StaleHoldMs + 1);
+        Assert.Contains(injector.Events, e => e.Kind == RemoteInputKind.MouseButton && e.Button == 0 && !e.Down);
+        Assert.True(host.Pointers.Single(p => p.ViewerId == Bob).Holding);
+        Assert.Equal(RemoteInputKind.MouseButton, injector.Events[^1].Kind);
+        Assert.True(injector.Events[^1].Down);
+        // O "soltar" atrasado de Alice não solta o botão de Bob.
+        injector.Events.Clear();
+        host.Apply(Alice, [Up()], RemoteControlHost.StaleHoldMs + 2);
+        Assert.Empty(injector.Events);
     }
 
     [Fact]

@@ -44,7 +44,9 @@ public static class RemoteControlDialog
             {
                 var id = viewer.Id;
                 // (1.7.5) O controle de jogo vale sempre (não depende de liberar): aqui só se decide mouse e teclado.
-                var current = service.ScopeOf(id) & (RemoteControlScope.Mouse | RemoteControlScope.Keyboard);
+                var all = service.ScopeOf(id);
+                var current = all & (RemoteControlScope.Mouse | RemoteControlScope.Keyboard);
+                var pad = all.HasFlag(RemoteControlScope.Gamepad);
                 if (!selections.TryGetValue(id, out var wanted)) wanted = current != RemoteControlScope.None ? current : RemoteControlScope.Mouse | RemoteControlScope.Keyboard;
                 var asked = service.Requests.ContainsKey(id);
                 selections[id] = wanted;
@@ -66,7 +68,8 @@ public static class RemoteControlDialog
                 stack.Children.Add(new TextBlock
                 {
                     Style = (Style)app.FindResource("Caption"), Margin = new Thickness(0, 2, 0, 6),
-                    Text = current != RemoteControlScope.None ? $"Controlando agora: {Describe(current)}" : asked ? "Pediu para controlar seu PC." : "Sem mouse nem teclado.",
+                    Text = (current != RemoteControlScope.None ? $"Controlando agora: {Describe(current)}" : asked ? "Pediu para controlar seu PC." : "Sem mouse nem teclado.")
+                        + (pad ? " Controle de jogo ligado." : " Controle de jogo cortado."),
                 });
                 var boxes = new StackPanel { Orientation = Orientation.Horizontal };
                 foreach (var (scope, text) in new[] { (RemoteControlScope.Mouse, "Mouse (seta própria)"), (RemoteControlScope.Keyboard, "Teclado") })
@@ -79,8 +82,10 @@ public static class RemoteControlDialog
                 var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
                 var grant = new Button { Content = current != RemoteControlScope.None ? "Atualizar" : "Liberar", Style = (Style)app.FindResource("PrimaryButton"), MinHeight = 34, Padding = new Thickness(16, 0, 16, 0) };
                 grant.Click += (_, _) => Grant(service, id, selections[id], status);
-                var cut = new Button { Content = "Cortar", MinHeight = 34, Padding = new Thickness(16, 0, 16, 0), Margin = new Thickness(8, 0, 0, 0), IsEnabled = current != RemoteControlScope.None };
-                cut.Click += (_, _) => service.Revoke(id);
+                // (Segurança) "Cortar" tira tudo desta pessoa, até o controle de jogo que vale sem pedir ("Liberar" devolve).
+                var cut = new Button { Content = "Cortar", MinHeight = 34, Padding = new Thickness(16, 0, 16, 0), Margin = new Thickness(8, 0, 0, 0), IsEnabled = all != RemoteControlScope.None,
+                    ToolTip = "Corta mouse, teclado e o controle de jogo desta pessoa." };
+                cut.Click += (_, _) => service.Revoke(id, includeGamepad: true);
                 buttons.Children.Add(grant);
                 buttons.Children.Add(cut);
                 stack.Children.Add(buttons);
@@ -109,18 +114,24 @@ public static class RemoteControlDialog
         }
         var cutAll = new Button { Content = "Cortar tudo agora", Style = (Style)app.FindResource("DangerButton"), MinHeight = 38, Margin = new Thickness(0, 14, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(18, 0, 18, 0) };
         cutAll.Click += (_, _) => service.RevokeAll();
+        // (Segurança) Depois do pânico, o controle de jogo de quem assiste só volta por aqui.
+        var resume = new Button { Content = "Religar o controle de jogo de quem assiste", MinHeight = 34, Margin = new Thickness(0, 10, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(16, 0, 16, 0) };
+        resume.Click += (_, _) => service.ResumeGamepads();
+        void ShowResume() => resume.Visibility = service.Active && service.GamepadsPaused ? Visibility.Visible : Visibility.Collapsed;
+        ShowResume();
         panel.Children.Add(cutAll);
+        panel.Children.Add(resume);
 
         window = Dialog.Create(Dialog.Usable(owner), "\uE7FC", "IconTilePink", "Controle remoto do seu PC",
             "Mouse e teclado: quem você liberar mexe no seu PC como se estivesse na frente dele. Ninguém liga isso sozinho e você corta quando quiser. "
-            + "Tecla de pânico (corta todo mundo, até com jogo em tela cheia): Ctrl+Alt+F12.",
+            + "Tecla de pânico (corta todo mundo, até o controle de jogo e com jogo em tela cheia): Ctrl+Alt+F12.",
             panel, "Fechar", string.Empty, null, out var ok);
         window.Width = 560;
         ok.Click += (_, _) => window.DialogResult = true;
-        void OnChanged() => Refresh();
+        void OnChanged() { Refresh(); ShowResume(); }
         service.Changed += OnChanged;
         service.PanicPressed += OnPanic;
-        void OnPanic() => status.Text = "Tecla de pânico: todo o controle foi cortado.";
+        void OnPanic() => status.Text = "Tecla de pânico: todo o controle foi cortado, até o controle de jogo (religue no botão abaixo).";
         status.Text = service.Active && !service.PanicRegistered ? "Atenção: outro programa já usa Ctrl+Alt+F12, então a tecla de pânico não está ativa. Use o botão acima." : string.Empty;
         Refresh();
         IsOpen = true;

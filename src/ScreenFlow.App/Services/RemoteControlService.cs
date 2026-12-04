@@ -111,9 +111,20 @@ public sealed class RemoteControlService(Dispatcher dispatcher)
         return outcome;
     }
 
-    public void Revoke(Guid viewerId)
+    /// <summary>Corta o mouse e o teclado de uma pessoa; com <paramref name="includeGamepad"/>, também o controle de jogo dela.</summary>
+    public void Revoke(Guid viewerId, bool includeGamepad = false)
     {
-        _session?.RevokeControl(viewerId);
+        _session?.RevokeControl(viewerId, includeGamepad);
+        Changed?.Invoke();
+    }
+
+    /// <summary>A tecla de pânico desligou o controle de jogo de quem assiste (até quem transmite religar).</summary>
+    public bool GamepadsPaused => _host?.GamepadsPaused == true;
+
+    /// <summary>Quem transmite religa o controle de jogo de quem assiste depois do pânico.</summary>
+    public void ResumeGamepads()
+    {
+        _session?.ResumeGamepads();
         Changed?.Invoke();
     }
 

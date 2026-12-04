@@ -6,6 +6,13 @@
 - **Abrir com o Windows já vem ligado na instalação** (caixa marcada no instalador; abre só na bandeja; dá para desligar no Perfil). Atualização silenciosa feita pelo app não religa quem desligou.
 - **Webcam do host no player**: quem assiste arrasta o quadrinho para qualquer lugar, puxa o canto de baixo (ou usa a rodinha do mouse) para mudar o tamanho, e clica duas vezes para ir ao próximo canto. Posição e tamanho ficam guardados (frações do player: valem em qualquer tamanho de janela e nunca saem da tela).
 
+## Revisão de segurança (controle remoto)
+- A tecla de pânico (Ctrl+Alt+F12) e **Cortar tudo agora** cortam também o controle de jogo que vale sem pedir; ele só volta com **Religar o controle de jogo de quem assiste**. O botão **Cortar** de uma pessoa tira até o controle de jogo dela.
+- Sem o "sim" de quem transmite, o botão Xbox do controle não passa (abriria a Game Bar ou o Steam Big Picture, que viram mouse e abrem programas).
+- No máximo 4 controles virtuais juntos e um novo por segundo.
+- Cortar alguém que segurava dois botões do mouse soltava só o primeiro: agora solta todos. Quem segura um botão e some por 10 s perde a vez para o próximo clique.
+- O nome de quem assiste é limpo (sem caracteres invisíveis ou de controle) antes de aparecer na seta.
+
 ## Otimização (só o que foi medido)
 Revisão do caminho de mídia que a 1.7.4 já tinha mexido, em Linux, sintético (frame de 120 KB, FEC de 10):
 
@@ -22,6 +29,6 @@ Captura, encoder, GPU e rede real continuam sem medição (precisam de um Window
 
 ## Falta testar em PCs reais
 - Duas pessoas controlando ao mesmo tempo: setas, cores, nomes e clique no lugar certo (monitor principal e segundo monitor, DPI diferente).
-- Controle de jogo de quem assiste funcionando sem pedir (precisa do driver ViGEmBus no host).
+- Controle de jogo de quem assiste funcionando sem pedir (precisa do driver ViGEmBus no host); Ctrl+Alt+F12 cortando o controle de jogo e o botão Religar devolvendo; o botão Xbox de quem assiste não abrindo a Game Bar no host.
 - Instalador: caixa "Abrir o ScreenFlow junto com o Windows" marcada e o app abrindo na bandeja depois de reiniciar.
 - Webcam: arrastar e redimensionar com o vídeo na GPU (janela sobreposta) e na CPU.
