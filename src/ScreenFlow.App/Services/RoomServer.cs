@@ -995,7 +995,7 @@ public sealed partial class RoomServer : IEmojiSource
         _readingTailscale = true;
         try
         {
-            var status = await AppServices.Tailscale.RefreshAsync();
+            var status = await AppServices.Tailscale.RefreshAsync(TimeSpan.FromSeconds(20));
             if (!ReferenceEquals(_room, room) || room.ViaServer) return;
             var online = status is { Running: true }
                 ? status.Peers.Where(p => p.Online && (p.Os.Length == 0 || p.Os.Equals("windows", StringComparison.OrdinalIgnoreCase)))

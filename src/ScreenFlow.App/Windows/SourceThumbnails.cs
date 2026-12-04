@@ -66,7 +66,8 @@ internal static class SourceThumbnails
 
     private static BitmapSource? FromWindow(nint hwnd, int maxWidth, int maxHeight)
     {
-        if (!GetWindowRect(hwnd, out var rect)) return null;
+        // Uma janela travada segura o PrintWindow: fica sem miniatura.
+        if (IsHungAppWindow(hwnd) || !GetWindowRect(hwnd, out var rect)) return null;
         var width = rect.Right - rect.Left;
         var height = rect.Bottom - rect.Top;
         // Janelas gigantes (ou com tamanho estranho) ficam sem miniatura em vez de pesar a memória.
@@ -117,6 +118,7 @@ internal static class SourceThumbnails
     [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left, Top, Right, Bottom; }
 
     [DllImport("user32.dll")] private static extern nint GetDC(nint hwnd);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsHungAppWindow(nint hwnd);
     [DllImport("user32.dll")] private static extern int ReleaseDC(nint hwnd, nint dc);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetWindowRect(nint hwnd, out Rect rect);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool PrintWindow(nint hwnd, nint dc, uint flags);
