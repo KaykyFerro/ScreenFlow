@@ -37,7 +37,7 @@ public partial class ChatImageViewerWindow : Window
 
         InitializeComponent();
         // (1.6.0) Modo janela única: o visualizador é parte do ScreenFlow, sem botão próprio na barra de tarefas.
-        if (AppServices.Settings.Current.SingleWindow) ShowInTaskbar = false;
+        if (!AppServices.Settings.Current.PlayerInOwnWindow) ShowInTaskbar = false;
         _images = images.ToArray();
         _index = selectedIndex;
         ImagePreview.RenderTransform = _imageTransform;

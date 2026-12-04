@@ -25,7 +25,7 @@ namespace ScreenFlow.App.Pages;
 /// Um pedido para assistir: direto num PC (<see cref="StreamId"/> null) ou, pelo servidor ScreenFlow (1.4.1), a
 /// transmissão de alguém nele (o id da pessoa na sala) com a senha do servidor.
 /// </summary>
-public sealed record WatchRequest(string Host, int Port, string? StreamId = null, string? ServerPassword = null, string? Name = null, StreamMode? Mode = null)
+public sealed record WatchRequest(string Host, int Port, string? StreamId = null, string? ServerPassword = null, string? Name = null, StreamMode? Mode = null, Guid? Person = null)
 {
     public bool ViaServer => StreamId is not null;
 
@@ -184,15 +184,15 @@ public partial class WatchPage : UserControl, IShellPage
     // ───────────────────────── Conectar ─────────────────────────
 
     /// <summary>Usado pela Visão geral e pelo chat da rede: conecta direto num PC (IP, ou nome do Tailscale).</summary>
-    public void ConnectTo(string host, StreamMode? expectedMode = null, int? port = null)
+    public void ConnectTo(string host, StreamMode? expectedMode = null, int? port = null, Guid? person = null)
     {
         HostBox.Text = host.Trim();
-        _ = ConnectTextAsync(host, expectedMode, port);
+        _ = ConnectTextAsync(host, expectedMode, port, person);
     }
 
     /// <summary>(1.4.1) A transmissão de alguém pelo servidor ScreenFlow em uso.</summary>
     public void ConnectToServer(Services.ServerTarget server, Guid person, string name, StreamMode? expectedMode = null)
-        => _ = ConnectAsync(new WatchRequest(server.Address.ToString(), server.ControlPort, person.ToString("N"), server.Password, name, expectedMode));
+        => _ = ConnectAsync(new WatchRequest(server.Address.ToString(), server.ControlPort, person.ToString("N"), server.Password, name, expectedMode, person));
 
     private void Connect_Click(object sender, RoutedEventArgs e) => _ = ConnectTextAsync(HostBox.Text);
 
@@ -221,7 +221,7 @@ public partial class WatchPage : UserControl, IShellPage
             : new WatchRequest(announcement.Address, Settings.ControlPort, Mode: announcement.Mode);
 
     /// <summary>O que foi digitado: um IP ou o nome de um PC (Tailscale), com ":porta" se não for a de sempre.</summary>
-    private Task ConnectTextAsync(string text, StreamMode? expectedMode = null, int? port = null)
+    private Task ConnectTextAsync(string text, StreamMode? expectedMode = null, int? port = null, Guid? person = null)
     {
         if (!LocalNetworks.TrySplitHostPort(text, port ?? Settings.ControlPort, out var host, out var parsedPort))
         {
@@ -229,10 +229,10 @@ public partial class WatchPage : UserControl, IShellPage
             HostBox.Focus();
             return Task.CompletedTask;
         }
-        return ConnectAsync(new WatchRequest(host, parsedPort, Mode: expectedMode));
+        return ConnectAsync(new WatchRequest(host, parsedPort, Mode: expectedMode, Person: person));
     }
 
-    private async Task ConnectAsync(WatchRequest request)
+    private async Task ConnectAsync(WatchRequest request, bool ownWindow = false)
     {
         var host = request.Host;
         var expectedMode = request.Mode;
@@ -286,9 +286,11 @@ public partial class WatchPage : UserControl, IShellPage
                 MemberProof: live?.ServerAccess is null ? null : transcript => StreamAccess.CreateMemberProof(AppServices.Signer, selfId, transcript));
             var session = new ViewerSession(options);
             var player = new PlayerView(session, request.Label, expectedMode);
-            // (1.6.0) Janela única: o player mora dentro da janela do ScreenFlow; senão, numa janela própria.
-            var singleWindow = Settings.SingleWindow;
-            var window = singleWindow ? null : new PlayerWindow(player);
+            // (1.7.1) O padrão é o player dentro da chamada, no quadro de quem transmite; numa janela própria só se a pessoa
+            // escolheu nas configurações ou pediu "Abrir numa janela separada" no player.
+            player.PersonId = request.Person ?? live?.Person;
+            var window = Settings.PlayerInOwnWindow || ownWindow ? new PlayerWindow(player) : null;
+            if (window is null) player.PopOutRequested += () => _ = PopOutAsync(player);
             session.PinProvider = request.ViaServer
                 ? wrong => Dispatcher.InvokeAsync(() => AskServerPassword(player, wrong)).Task
                 : wrong => Dispatcher.InvokeAsync(() => PinDialog.Ask(Window.GetWindow(player) is { IsVisible: true } owner ? owner : Window.GetWindow(this), host, wrong)).Task;
@@ -363,6 +365,24 @@ public partial class WatchPage : UserControl, IShellPage
             AppServices.Settings.Save();
         }
         return password;
+    }
+
+    /// <summary>
+    /// (1.7.1) "Abrir numa janela separada": fecha o player da chamada e abre a mesma transmissão numa janela própria
+    /// (reconecta em alguns segundos; mover o vídeo nativo de uma janela para outra não é seguro).
+    /// </summary>
+    private async Task PopOutAsync(PlayerView player)
+    {
+        if (_watched.FirstOrDefault(w => w.Player == player) is not { } watched) return;
+        var request = watched.Request;
+        var closed = new TaskCompletionSource();
+        player.Closed += () => closed.TrySetResult();
+        await player.ShutdownAsync();
+        await Task.WhenAny(closed.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+        // O OnPlayerClosed roda pelo Dispatcher: espera ele tirar a transmissão da lista antes de abrir de novo.
+        await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+        _watched.Remove(watched);
+        await ConnectAsync(request, ownWindow: true);
     }
 
     private void OnPlayerClosed(Watched watched)

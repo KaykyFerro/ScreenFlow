@@ -207,7 +207,7 @@ public partial class SettingsPage : UserControl, IShellPage
         ApproveToggle.IsChecked = s.ApproveEachViewer;
         TrayToggle.IsChecked = s.MinimizeToTray;
         ReopenToggle.IsChecked = s.ShowWindowWhenSessionEnds;
-        SingleWindowToggle.IsChecked = s.SingleWindow;
+        SingleWindowToggle.IsChecked = s.PlayerInOwnWindow;
         LiveOverlayToggle.IsChecked = s.LiveOverlay;
         NetworkPrefCombo.SelectValue(Core.Network.NetworkPreference.Clean(s.PreferredNetwork));
         UpdateNetworkPreferenceNote();
@@ -316,7 +316,7 @@ public partial class SettingsPage : UserControl, IShellPage
         s.ApproveEachViewer = ApproveToggle.IsChecked == true;
         s.MinimizeToTray = TrayToggle.IsChecked == true;
         s.ShowWindowWhenSessionEnds = ReopenToggle.IsChecked == true;
-        s.SingleWindow = SingleWindowToggle.IsChecked == true;
+        s.PlayerInOwnWindow = SingleWindowToggle.IsChecked == true;
         s.LiveOverlay = LiveOverlayToggle.IsChecked == true;
         s.PreferredNetwork = Core.Network.NetworkPreference.Clean(NetworkPrefCombo.Value<string>());
         s.MicrophoneId = MicrophoneCombo.Value<string?>();

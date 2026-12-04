@@ -52,8 +52,8 @@
             <Border Grid.Row="0" Height="56" Padding="18,0,12,0" BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1">
                 <DockPanel LastChildFill="True">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="UnfocusButton" Style="{StaticResource IconButton}" Content="&#xE73F;" ToolTip="Voltar para a grade (todos do mesmo tamanho)"
-                                Visibility="Collapsed" Click="Unfocus_Click" AutomationProperties.Name="Voltar para a grade"/>
+                        <Button x:Name="UnfocusButton" Style="{StaticResource IconButton}" Content="&#xE740;" ToolTip="Focar uma transmissão (clique de novo para voltar à grade)"
+                                Click="Unfocus_Click" AutomationProperties.Name="Focar uma transmissão"/>
                         <Button x:Name="ChatToggle" Style="{StaticResource IconButton}" Content="&#xE8BD;" ToolTip="Mostrar o chat ao lado da chamada" Click="ChatToggle_Click"
                                 AutomationProperties.Name="Chat da chamada"/>
                     </StackPanel>
@@ -115,9 +115,13 @@
                     <Button x:Name="CameraButton" Style="{StaticResource DockButton}" Content="&#xE8B8;" ToolTip="Ligar a câmera" Click="Camera_Click" AutomationProperties.Name="Câmera"/>
                     <Button x:Name="ScreenButton" Style="{StaticResource DockButton}" Content="&#xE7F4;" ToolTip="Transmitir a tela" Click="Screen_Click" AutomationProperties.Name="Transmitir a tela"/>
                     <Button x:Name="PartyButton" Style="{StaticResource DockButton}" Content="&#xE8D6;" ToolTip="Começar uma festa de música" Click="Party_Click" AutomationProperties.Name="Festa de música"/>
+                    <!-- (1.7.1) Efeitos e fundo da câmera, como na prévia -->
+                    <Button x:Name="EffectsButton" Style="{StaticResource DockButton}" Content="✨" FontFamily="Segoe UI Emoji, Segoe UI Symbol" FontSize="17"
+                            ToolTip="Efeitos e fundo da câmera" Click="Effects_Click" AutomationProperties.Name="Efeitos e fundo da câmera"/>
                     <Button x:Name="RemoteButton" Style="{StaticResource DockButton}" Content="&#xE7FC;" ToolTip="Pedir o controle remoto" Click="Remote_Click" AutomationProperties.Name="Controle remoto"/>
                     <Button x:Name="MixerButton" Style="{StaticResource DockButton}" Content="&#xE9E9;" ToolTip="Mixer: volume da voz, das transmissões e dos sons do app" Click="Mixer_Click" AutomationProperties.Name="Mixer"/>
-                    <Button x:Name="LeaveButton" Style="{StaticResource DockButton}" Width="64" Content="&#xE778;" ToolTip="Sair da chamada" Click="Leave_Click" AutomationProperties.Name="Sair da chamada"/>
+                    <Button x:Name="LeaveButton" Style="{StaticResource DockButton}" Width="64" Content="&#xE778;" ToolTip="Sair da chamada" Click="Leave_Click" AutomationProperties.Name="Sair da chamada"
+                            Background="{DynamicResource Danger}" BorderBrush="{DynamicResource Danger}" Foreground="#FFFFFF"/>
                 </StackPanel>
             </Border>
         </Grid>

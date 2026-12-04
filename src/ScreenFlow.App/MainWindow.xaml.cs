@@ -1173,13 +1173,27 @@ public partial class MainWindow : Window
                     "Configurações", () => OpenSettings(SettingsTab.Server));
                 return;
             }
-            ShowFromTray(WatchPage);
+            ShowForWatching();
             WatchPage.ConnectToServer(server, person.Id, person.Name, person.LiveMode);
             return;
         }
         if (person.WatchAddress is not { } address) return;
-        ShowFromTray(WatchPage);
-        WatchPage.ConnectTo(address, person.LiveMode, person.WatchPort);
+        ShowForWatching();
+        WatchPage.ConnectTo(address, person.LiveMode, person.WatchPort, person.Id);
+    }
+
+    /// <summary>
+    /// (1.7.1) Assistir não tira você da chamada: a transmissão entra no quadro da pessoa. Fora da chamada (e com o player
+    /// numa janela própria), a tela Assistir mostra o andamento da conexão.
+    /// </summary>
+    private void ShowForWatching()
+    {
+        if (PlayersShown || (AppServices.Room.InVoice && !AppServices.Settings.Current.PlayerInOwnWindow))
+        {
+            ShowFromTray();
+            if (!AppServices.Settings.Current.PlayerInOwnWindow) OpenCall();
+        }
+        else ShowFromTray(WatchPage);
     }
 
     /// <summary>O servidor em uso mudou: a linha da rede, a pílula e o que a sala sabe da transmissão.</summary>

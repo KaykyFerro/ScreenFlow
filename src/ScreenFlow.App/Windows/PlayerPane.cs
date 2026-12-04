@@ -44,7 +44,8 @@ public sealed class PlayerPane : Panel
     {
         if (Children.Contains(view)) return;
         view.Embedded = true;
-        Children.Add(view);
+        // (1.7.1) As transmissões vêm primeiro na grade (como na prévia), antes dos quadros de quem só está na voz.
+        Children.Insert(Children.OfType<PlayerView>().Count(), view);
     }
 
     public void Remove(PlayerView view)

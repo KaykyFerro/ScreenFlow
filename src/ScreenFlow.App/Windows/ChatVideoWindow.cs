@@ -34,7 +34,7 @@ public sealed class ChatVideoWindow : Window
     {
         Title = title;
         // (1.6.0) Modo janela única: o vídeo é parte do ScreenFlow, sem botão próprio na barra de tarefas.
-        if (AppServices.Settings.Current.SingleWindow) ShowInTaskbar = false;
+        if (!AppServices.Settings.Current.PlayerInOwnWindow) ShowInTaskbar = false;
         Width = 1100;
         Height = 700;
         MinWidth = 560;

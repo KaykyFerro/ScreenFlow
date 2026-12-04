@@ -126,6 +126,8 @@ public sealed class RoomPersonRow(Guid id) : RoomRowBase, IRoomRow
     public DateTimeOffset Since { get; private set; }
     /// <summary>(1.7.0) O canal de voz em que está (null fora da voz).</summary>
     public string? VoiceChannel { get; private set; }
+    /// <summary>(1.7.1) Quantas pessoas assistem a transmissão desta pessoa (0 fora do ar).</summary>
+    public int Viewers { get; private set; }
     /// <summary>(1.7.0) O que está transmitindo, sem o "Ao vivo · " ("agora" se não está ao vivo).</summary>
     public string LiveDescription { get; private set; } = "agora";
     public string Name { get => _name; private set => Set(ref _name, value, nameof(Name), nameof(Initial)); }
@@ -171,6 +173,7 @@ public sealed class RoomPersonRow(Guid id) : RoomRowBase, IRoomRow
         CustomStatus = presence.CustomStatus;
         Since = peer.FirstSeen;
         VoiceChannel = presence.CurrentVoiceChannel;
+        Viewers = presence.Live ? presence.Viewers : 0;
         StatusText = Decorate(status, presence.Status, presence.CustomStatus ?? presence.Activity);
     }
 

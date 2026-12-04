@@ -401,6 +401,20 @@ public partial class TransmitPage : UserControl, IShellPage
         if (value == "image" && Settings.CameraBackgroundImage is null) PickBackground_Click(sender, e);
     }
 
+    /// <summary>(1.7.1) O efeito escolhido agora: "none", "blur" ou "image".</summary>
+    public string CameraEffectChoice => Settings.CameraEffect;
+
+    /// <summary>(1.7.1) O botão ✨ da chamada: troca o fundo da câmera (vale na hora, como a escolha desta tela).</summary>
+    public void ChooseCameraEffect(string value)
+    {
+        if (value == "image" && Settings.CameraEffect == "image")
+        {
+            PickBackground_Click(this, new RoutedEventArgs());
+            return;
+        }
+        CameraEffectCombo.SelectValue(value); // dispara CameraEffect_Changed: guarda, aplica e pede a imagem se faltar
+    }
+
     private void PickBackground_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new Microsoft.Win32.OpenFileDialog
