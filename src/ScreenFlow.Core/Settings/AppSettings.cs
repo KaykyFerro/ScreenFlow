@@ -76,6 +76,10 @@ public sealed class AppSettings
     public int MusicBitrateKbps { get; set; } = 256;
     /// <summary>No modo tela, manda a câmera junto (quem assiste vê num quadrinho por cima da tela).</summary>
     public bool CameraWithScreen { get; set; }
+    /// <summary>(1.7.0) Efeito no fundo da câmera: "none" (sem efeito), "blur" (desfocado) ou "image" (imagem sua).</summary>
+    public string CameraEffect { get; set; } = "none";
+    /// <summary>(1.7.0) A imagem do fundo da câmera (usada com o efeito "image").</summary>
+    public string? CameraBackgroundImage { get; set; }
 
     // O que a captura mostra (1.4.0)
     /// <summary>Mostra o cursor do mouse na transmissão (no DXGI, a captura de reserva, ele nunca aparece).</summary>
@@ -362,6 +366,8 @@ public sealed class AppSettings
         if (!Quality.CameraFrameRates.Contains(CameraFps)) CameraFps = 30;
         MusicBitrateKbps = Math.Clamp(MusicBitrateKbps, AudioProfile.MinMusicKbps, AudioProfile.MaxMusicKbps);
         if (string.IsNullOrWhiteSpace(CameraId)) CameraId = null;
+        CameraEffect = CameraEffect is "blur" or "image" ? CameraEffect : "none";
+        if (string.IsNullOrWhiteSpace(CameraBackgroundImage)) CameraBackgroundImage = null;
         if (PlayerCameraCorner is < 0 or > 2) PlayerCameraCorner = 0;
         BitrateKbps = BitrateKbps <= 0 ? 0 : Math.Clamp(BitrateKbps, 1_000, 200_000);
         AudioBitrateKbps = Math.Clamp(AudioBitrateKbps, 64, 256);

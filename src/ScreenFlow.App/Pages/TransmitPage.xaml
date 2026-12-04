@@ -132,6 +132,11 @@
                                         <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE72C;" ToolTip="Procurar câmeras de novo" Click="RefreshCameras_Click" Margin="8,0,0,0"/>
                                         <ComboBox x:Name="OverlayCameraCombo"/>
                                     </DockPanel>
+                                    <TextBlock Style="{StaticResource Label}" Text="Fundo da câmera"/>
+                                <DockPanel Margin="{DynamicResource FieldGap}">
+                                    <Button DockPanel.Dock="Right" x:Name="OverlayEffectPick" Style="{StaticResource IconButton}" Content="&#xEB9F;" ToolTip="Escolher a imagem do fundo" Click="PickBackground_Click" Margin="8,0,0,0"/>
+                                    <ComboBox x:Name="OverlayEffectCombo" ToolTip="O recorte da pessoa é feito neste PC, sem mandar nada para a internet. Usa um pouco de CPU."/>
+                                </DockPanel>
                                 </StackPanel>
                             </StackPanel>
 
@@ -143,6 +148,11 @@
                                 </DockPanel>
                                 <TextBlock Style="{StaticResource Label}" Text="Qualidade"/>
                                 <ComboBox x:Name="CameraQualityCombo" Margin="{DynamicResource FieldGap}"/>
+                                <TextBlock Style="{StaticResource Label}" Text="Fundo da câmera"/>
+                                <DockPanel Margin="{DynamicResource FieldGap}">
+                                    <Button DockPanel.Dock="Right" x:Name="CameraEffectPick" Style="{StaticResource IconButton}" Content="&#xEB9F;" ToolTip="Escolher a imagem do fundo" Click="PickBackground_Click" Margin="8,0,0,0"/>
+                                    <ComboBox x:Name="CameraEffectCombo" ToolTip="O recorte da pessoa é feito neste PC, sem mandar nada para a internet. Usa um pouco de CPU."/>
+                                </DockPanel>
                             </StackPanel>
 
                             <StackPanel x:Name="PartyOptions" Visibility="Collapsed">
