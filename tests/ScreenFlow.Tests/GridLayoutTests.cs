@@ -52,4 +52,52 @@ public class GridLayoutTests
         Assert.Empty(GridLayout.Cells(0, 1920, 1080));
         Assert.Empty(GridLayout.Cells(2, 0, 1080));
     }
+
+    [Theory]
+    [InlineData(1, 452, 710)]
+    [InlineData(3, 452, 710)]
+    [InlineData(2, 1600, 700)]
+    [InlineData(5, 1280, 720)]
+    [InlineData(4, 300, 200)]
+    public void FitCellsAreAlwaysSixteenByNineInsideTheAreaAndNeverOverlap(int count, int width, int height)
+    {
+        var cells = GridLayout.FitCells(count, width, height, 8);
+        Assert.Equal(count, cells.Count);
+        foreach (var cell in cells)
+        {
+            Assert.InRange(Math.Abs(cell.Width / (double)cell.Height - 16.0 / 9), 0, 0.05);
+            Assert.True(cell.X >= 0 && cell.Y >= 0 && cell.Right <= width && cell.Bottom <= height, $"{cell} sai de {width}x{height}");
+        }
+        for (var a = 0; a < cells.Count; a++)
+            for (var b = a + 1; b < cells.Count; b++)
+                Assert.False(cells[a].X < cells[b].Right && cells[b].X < cells[a].Right && cells[a].Y < cells[b].Bottom && cells[b].Y < cells[a].Bottom);
+    }
+
+    [Fact]
+    public void ThreePeopleInANarrowWindowStackAtTheSizeOfTheReferenceScreenshot()
+    {
+        // A janela estreita da referência (≈452 × 710): três quadros 16:9 empilhados, centralizados, de uns 400 px de largura.
+        var cells = GridLayout.FitCells(3, 452, 710, 8);
+        Assert.All(cells, c => Assert.InRange(c.Width, 380, 452));
+        Assert.Equal(cells[0].X, cells[2].X);
+        Assert.True(cells[1].Y > cells[0].Bottom && cells[2].Y > cells[1].Bottom);
+    }
+
+    [Fact]
+    public void TwoPeopleInAWideShortWindowDoNotStretchIntoTallColumns()
+    {
+        var cells = GridLayout.FitCells(2, 1600, 700, 8);
+        // Lado a lado, no formato 16:9 (antes viravam duas colunas de 796 × 700).
+        Assert.All(cells, c => Assert.True(c.Height < c.Width * 0.6));
+        Assert.Equal(cells[0].Y, cells[1].Y);
+    }
+
+    [Fact]
+    public void FitCellsWithAnIncompleteLastRowCenterIt()
+    {
+        var cells = GridLayout.FitCells(3, 1600, 900, 8);
+        // Três: a linha de baixo (ou de cima) tem um quadro só e fica no meio.
+        var lone = cells.GroupBy(c => c.Y).First(g => g.Count() == 1).Single();
+        Assert.InRange(Math.Abs(lone.X + lone.Width / 2 - 800), 0, 2);
+    }
 }

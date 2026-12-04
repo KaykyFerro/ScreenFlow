@@ -394,7 +394,8 @@ public static class Screenshots
             overlay.SetViewers(
             [
                 new LiveViewer("Ana Lu", AppServices.Room.PhotoFor(AppServices.Blobs.Put(DemoData.ProfilePhoto(20, 20, 300))), Guid.Parse("00000000-0000-0000-0000-000000000001")),
-                new LiveViewer("Bruno", AppServices.Room.PhotoFor(AppServices.Blobs.Put(DemoData.ProfilePhoto(380, 140, 320))), Guid.Parse("00000000-0000-0000-0000-000000000002")),
+                new LiveViewer("Bruno", AppServices.Room.PhotoFor(AppServices.Blobs.Put(DemoData.ProfilePhoto(380, 140, 320))), Guid.Parse("00000000-0000-0000-0000-000000000002"),
+                    ScreenFlow.Core.Media.LinkQuality.From(0.042, 150)),
                 new LiveViewer("Mari", null, Guid.Parse("00000000-0000-0000-0000-000000000003")),
             ]);
             var content = (FrameworkElement)overlay.Content;

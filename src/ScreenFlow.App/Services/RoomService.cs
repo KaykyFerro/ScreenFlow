@@ -730,7 +730,20 @@ public sealed class RoomService
 
     /// <summary>(1.7.0) A pessoa da sala (de qualquer servidor) com este id, ou null.</summary>
     public RoomPersonRow? FindPerson(Guid id)
-        => AllServers.Select(server => server.People.FirstOrDefault(p => p.Id == id)).FirstOrDefault(p => p is not null);
+    {
+        // (1.7.6) A mesma pessoa aparece em cada servidor em que ela está, e só a linha do servidor por onde ela transmite sabe
+        // que ela está ao vivo: pegar a primeira linha achada escondia o botão Assistir (e o Ouvir) quando ela estava em dois
+        // servidores. Com a pessoa ao vivo em alguma linha, é essa que vale.
+        RoomPersonRow? first = null;
+        foreach (var server in AllServers)
+            foreach (var person in server.People)
+            {
+                if (person.Id != id) continue;
+                if (person.IsLive) return person;
+                first ??= person;
+            }
+        return first;
+    }
 
     /// <summary>(1.7.0) O status ou a atividade mudaram: todos os servidores anunciam o novo estado.</summary>
     public void RefreshPresence()

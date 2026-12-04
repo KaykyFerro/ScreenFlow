@@ -51,8 +51,9 @@ public sealed class LiveOverlayController
             window?.Dismiss();
             return;
         }
-        var people = Resolve(Names(viewers));
-        var signature = string.Join('|', people.Select(p => $"{p.Name}:{(p.Photo is null ? 0 : RuntimeHelpers.GetHashCode(p.Photo))}"));
+        var list = viewers.ToList();
+        var people = Resolve(Names(list), Links(list));
+        var signature = string.Join('|', people.Select(p => $"{p.Name}:{(p.Photo is null ? 0 : RuntimeHelpers.GetHashCode(p.Photo))}:{p.Link.Describe()}:{p.Link.Severe}"));
         if (_window is null)
         {
             _window = new LiveOverlayWindow();
@@ -91,8 +92,23 @@ public sealed class LiveOverlayController
         }
     }
 
+    /// <summary>
+    /// (1.7.6) Como está a conexão de cada pessoa ligada direto (perda de pacotes e ping). Quem assiste pelo servidor ScreenFlow não
+    /// entra: a medição de quem transmite é até o servidor, não até a pessoa.
+    /// </summary>
+    public static IReadOnlyDictionary<string, LinkQuality> Links(IEnumerable<ViewerInfo> viewers)
+    {
+        var links = new Dictionary<string, LinkQuality>(StringComparer.OrdinalIgnoreCase);
+        foreach (var viewer in viewers.Where(v => v.State == ViewerState.Streaming && !v.IsServer))
+        {
+            var name = viewer.Name.Trim();
+            if (name.Length > 0) links.TryAdd(name, LinkQuality.From(viewer.LossRate, viewer.RoundTripMs));
+        }
+        return links;
+    }
+
     /// <summary>Acha a foto de cada nome entre as pessoas dos servidores (a foto de quem ainda não mandou aparece como inicial).</summary>
-    private static IReadOnlyList<LiveViewer> Resolve(IReadOnlyList<string> names)
+    private static IReadOnlyList<LiveViewer> Resolve(IReadOnlyList<string> names, IReadOnlyDictionary<string, LinkQuality> links)
     {
         var known = new Dictionary<string, RoomPersonRow>(StringComparer.OrdinalIgnoreCase);
         try
@@ -105,9 +121,13 @@ public sealed class LiveOverlayController
         {
             Log.Warn($"Não deu para achar as fotos de quem assiste: {exception.Message}");
         }
-        return names.Select(name => known.TryGetValue(name, out var person)
-            ? new LiveViewer(name, person.Photo, person.Id)
-            : new LiveViewer(name, null, KeyFor(name))).ToList();
+        return names.Select(name =>
+        {
+            var link = links.TryGetValue(name, out var quality) ? quality : default;
+            return known.TryGetValue(name, out var person)
+                ? new LiveViewer(name, person.Photo, person.Id, link)
+                : new LiveViewer(name, null, KeyFor(name), link);
+        }).ToList();
     }
 
     /// <summary>Um Guid sempre igual para o mesmo nome (a cor do avatar sem foto não muda).</summary>

@@ -13,9 +13,10 @@ namespace ScreenFlow.App.Windows;
 public sealed class PlayerPane : Panel
 {
     /// <summary>Espaço entre os quadros (só quando há mais de um).</summary>
-    private const double Gap = 5;
+    private const double Gap = 8;
 
     private UIElement? _focused;
+    private UIElement? _solo;
 
     /// <summary>Quantos players (transmissões) estão aqui; os quadrinhos de voz não contam.</summary>
     public int Count => Children.OfType<PlayerView>().Count();
@@ -38,6 +39,21 @@ public sealed class PlayerPane : Panel
         }
     }
 
+    /// <summary>
+    /// (1.7.6) Tela cheia: só este quadro aparece, ocupando a área inteira (os outros ficam sem tamanho até a tela cheia
+    /// acabar). Null: a grade de sempre.
+    /// </summary>
+    public UIElement? Solo
+    {
+        get => _solo;
+        set
+        {
+            if (ReferenceEquals(_solo, value)) return;
+            _solo = value;
+            InvalidateMeasure();
+        }
+    }
+
     public event Action? FocusChanged;
 
     public void Add(PlayerView view)
@@ -52,6 +68,7 @@ public sealed class PlayerPane : Panel
     {
         Children.Remove(view);
         if (ReferenceEquals(_focused, view)) Focused = null;
+        if (ReferenceEquals(_solo, view)) Solo = null;
     }
 
     /// <summary>Um quadrinho de voz (alguém da sala).</summary>
@@ -94,6 +111,12 @@ public sealed class PlayerPane : Panel
         var height = Math.Floor(size.Height);
         var cells = new List<Rect>(count);
         if (count == 0 || width < 1 || height < 1) return cells;
+        // (1.7.6) Tela cheia: o quadro escolhido ocupa tudo; os outros ficam sem tamanho.
+        if (_solo is not null && InternalChildren.IndexOf(_solo) is >= 0 and var soloIndex)
+        {
+            for (var i = 0; i < count; i++) cells.Add(i == soloIndex ? new Rect(0, 0, width, height) : new Rect(0, 0, 0, 0));
+            return cells;
+        }
         var focusIndex = _focused is null ? -1 : InternalChildren.IndexOf(_focused);
 
         if (focusIndex >= 0 && count > 1)
@@ -113,8 +136,11 @@ public sealed class PlayerPane : Panel
             return cells;
         }
 
-        foreach (var cell in GridLayout.Cells(count, (int)width, (int)height))
-            cells.Add(count > 1 ? Inset(new Rect(cell.X, cell.Y, cell.Width, cell.Height)) : new Rect(cell.X, cell.Y, cell.Width, cell.Height));
+        // Uma transmissão sozinha ocupa tudo (o vídeo se ajusta); o resto (quadros de voz e várias transmissões) fica em
+        // quadros 16:9 do maior tamanho que cabe, centralizados (1.7.6).
+        if (count == 1 && InternalChildren[0] is PlayerView) return [new Rect(0, 0, width, height)];
+        foreach (var cell in GridLayout.FitCells(count, (int)width, (int)height, (int)Gap))
+            cells.Add(new Rect(cell.X, cell.Y, cell.Width, cell.Height));
         return cells;
     }
 

@@ -65,6 +65,8 @@ public partial class CallView : UserControl
         Room.ActiveServerChanged += OnActiveServerChanged;
         Room.CurrentTextChanged += BindChat;
         Room.VoiceMembers.CollectionChanged += OnVoiceMembersChanged;
+        // (1.7.6) Alguém começou ou parou de transmitir (você inclusive): o botão Assistir do quadro dela se atualiza na hora.
+        _shell.LiveStateChanged += QueueRefresh;
         _clock.Tick += Clock_Tick;
         _clock.Start();
         BindChat();
@@ -78,6 +80,7 @@ public partial class CallView : UserControl
         Room.ActiveServerChanged -= OnActiveServerChanged;
         Room.CurrentTextChanged -= BindChat;
         Room.VoiceMembers.CollectionChanged -= OnVoiceMembersChanged;
+        _shell.LiveStateChanged -= QueueRefresh;
         _clock.Tick -= Clock_Tick;
         _clock.Stop();
         if (_chatSource is not null) _chatSource.CollectionChanged -= OnChatChanged;
@@ -106,7 +109,12 @@ public partial class CallView : UserControl
     /// <summary>Chamado de fora (os players mudaram, a transmissão começou ou acabou).</summary>
     public void RefreshNow() => QueueRefresh();
 
-    private void Clock_Tick(object? sender, EventArgs e) => UpdateInfo();
+    private void Clock_Tick(object? sender, EventArgs e)
+    {
+        UpdateInfo();
+        // (1.7.6) Rede de segurança: o botão Assistir confere se a pessoa está ao vivo a cada segundo, mesmo que nenhum aviso tenha chegado.
+        foreach (var tile in _tiles.Values) tile.RefreshWatch();
+    }
 
     // ───────────────────────── Estado da tela ─────────────────────────
 
@@ -568,8 +576,9 @@ public partial class CallView : UserControl
             CornerRadius = new CornerRadius(12);
             BorderThickness = new Thickness(2);
             Cursor = Cursors.Hand;
-            MinHeight = 120;
             ClipToBounds = true;
+            // (1.7.6) Os quadros são 16:9 do tamanho que cabe: em quadros pequenos a foto encolhe para o botão Assistir e o nome caberem.
+            SizeChanged += (_, _) => UpdateAvatarSize();
             var grid = new Grid();
             grid.Children.Add(_avatar);
             var stack = new StackPanel { Orientation = Orientation.Horizontal };
@@ -648,17 +657,41 @@ public partial class CallView : UserControl
             var granted = moderate && server!.HasStageFloor(_member.Id);
             _give.Visibility = moderate && (hand || granted) ? Visibility.Visible : Visibility.Collapsed;
             _give.Content = granted ? "Tirar do palco" : "Dar a palavra";
-            // A pessoa da voz pode estar noutro servidor que não o aberto agora: procura em todos.
+            RefreshWatch();
+        }
+
+        /// <summary>O botão Assistir (ou Ouvir, ou Ver a minha tela): aparece quando a pessoa está ao vivo.</summary>
+        public void RefreshWatch()
+        {
+            // A pessoa da voz pode estar noutro servidor que não o aberto agora: procura em todos (a linha ao vivo vale).
             var person = Room.FindPerson(_member.Id);
             var selfLive = _member.IsMe && _owner._shell.TransmitPage is { IsRunning: true } transmit && transmit.LiveMode != StreamMode.AudioOnly;
-            _watch.Visibility = ((!_member.IsMe && person is { IsLive: true }) || selfLive) && _give.Visibility != Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
-            _watch.Content = selfLive ? "Ver a minha tela" : person?.ActionText ?? "Assistir";
+            var visible = ((!_member.IsMe && person is { IsLive: true }) || selfLive) && _give.Visibility != Visibility.Visible;
+            var shown = visible ? Visibility.Visible : Visibility.Collapsed;
+            if (_watch.Visibility != shown) _watch.Visibility = shown;
+            var text = selfLive ? "Ver a minha tela" : person?.ActionText ?? "Assistir";
+            if (!Equals(_watch.Content, text)) _watch.Content = text;
         }
+
+        private bool _focusedTile;
 
         public void SetFocused(bool focused)
         {
-            _avatar.Width = _avatar.Height = focused ? 140 : 84;
-            System.Windows.Documents.TextElement.SetFontSize(_avatar, focused ? 48 : 30);
+            _focusedTile = focused;
+            UpdateAvatarSize();
+        }
+
+        private void UpdateAvatarSize()
+        {
+            var wanted = _focusedTile ? 140.0 : 84.0;
+            // Deixa o espaço do botão Assistir (embaixo) e do nome: a foto nunca passa de 40% da altura do quadro.
+            var size = ActualHeight > 0 ? Math.Clamp(ActualHeight * 0.4, 32, wanted) : wanted;
+            _avatar.Width = _avatar.Height = size;
+            System.Windows.Documents.TextElement.SetFontSize(_avatar, size * 0.35);
+            var compact = ActualHeight > 0 && ActualHeight < 130;
+            _watch.MinHeight = _give.MinHeight = compact ? 24 : 32;
+            _watch.Margin = _give.Margin = new Thickness(0, 0, 0, compact ? 5 : 12);
+            _watch.Padding = _give.Padding = new Thickness(compact ? 10 : 16, 0, compact ? 10 : 16, 0);
         }
 
         public void Dispose() => _member.PropertyChanged -= OnMemberChanged;

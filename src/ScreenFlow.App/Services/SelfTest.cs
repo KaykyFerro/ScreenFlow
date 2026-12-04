@@ -283,6 +283,12 @@ public static partial class SelfTest
                 ? "PASSOU: quem transmite vê a própria tela sem PIN nem aprovação, e não conta como alguém assistindo."
                 : $"FALHOU: ver a própria tela ({state} · {message}; assistindo {host.WatchingCount}, lista {host.Viewers.Count}).");
 
+            // (1.7.6) Ver a própria tela não oferece controle remoto: o clique cairia no próprio vídeo, que mostra a própria tela.
+            var selfNoControl = !self.ControlAvailable && self.IsSelfView && !await self.RequestControlAsync(wantsGamepad: false);
+            line(selfNoControl
+                ? "PASSOU: ver a própria tela não oferece controle remoto."
+                : "FALHOU: ver a própria tela ainda oferece controle remoto (o ponteiro ficaria preso no próprio vídeo).");
+
             stranger = new ViewerSession(new ViewerOptions("127.0.0.1", ControlPort, "Autoteste (outro)", null, 0.8f, [], 1280, 720, 60, AudioOutput: false,
                 SelfViewToken: "00112233445566778899AABBCCDDEEFF"));
             var (otherState, otherMessage) = await ConnectAsync(stranger);
@@ -290,7 +296,7 @@ public static partial class SelfTest
             line(strangerOk
                 ? $"PASSOU: com a chave errada o PIN continua valendo ({otherMessage})."
                 : "FALHOU: uma chave errada entrou sem PIN.");
-            return selfOk && strangerOk;
+            return selfOk && strangerOk && selfNoControl;
         }
         catch (Exception exception)
         {

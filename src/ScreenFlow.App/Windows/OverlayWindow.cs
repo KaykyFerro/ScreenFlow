@@ -18,6 +18,7 @@ public sealed class OverlayWindow : Window
     private HorizontalAlignment _horizontal;
     private VerticalAlignment _vertical;
     private Thickness _margin;
+    private int _lastX = int.MinValue, _lastY = int.MinValue;
 
     public OverlayWindow(Window owner, FrameworkElement anchor, FrameworkElement content, HorizontalAlignment horizontal, VerticalAlignment vertical, Thickness margin,
         ResourceDictionary? theme = null)
@@ -47,6 +48,16 @@ public sealed class OverlayWindow : Window
             SetWindowLongW(hwnd, GwlExStyle, GetWindowLongW(hwnd, GwlExStyle) | WsExNoActivate | WsExToolWindow);
         };
         SizeChanged += (_, _) => Reposition();
+        // (1.7.6) O quadro do player pode mudar de lugar sem mudar de tamanho (a grade da chamada se reorganiza, o chat abre ao
+        // lado, uma coluna é arrastada, o quadro vai para a tela cheia): sem seguir o layout, a janelinha ficava onde estava,
+        // fora do quadro. Só mexe na janela quando a posição realmente mudou.
+        _anchor.LayoutUpdated += OnAnchorLayoutUpdated;
+        Closed += (_, _) => _anchor.LayoutUpdated -= OnAnchorLayoutUpdated;
+    }
+
+    private void OnAnchorLayoutUpdated(object? sender, EventArgs e)
+    {
+        if (IsVisible) Reposition();
     }
 
     /// <summary>Muda o canto em que a janela fica (o quadrinho da câmera muda de canto com um clique).</summary>
@@ -55,6 +66,7 @@ public sealed class OverlayWindow : Window
         _horizontal = horizontal;
         _vertical = vertical;
         _margin = margin;
+        _lastX = _lastY = int.MinValue;
         Reposition();
     }
 
@@ -81,6 +93,12 @@ public sealed class OverlayWindow : Window
             VerticalAlignment.Bottom => (int)origin.Y + clientHeight - height - (int)(_margin.Bottom * scale.DpiScaleY),
             _ => (int)origin.Y + (clientHeight - height) / 2,
         };
+        // (1.7.6) Nunca fora do quadro: se a janelinha for maior que ele, fica encostada no canto de cima à esquerda.
+        x = Math.Max((int)origin.X, Math.Min(x, (int)origin.X + clientWidth - width));
+        y = Math.Max((int)origin.Y, Math.Min(y, (int)origin.Y + clientHeight - height));
+        if (x == _lastX && y == _lastY && self.Left == x && self.Top == y) return;
+        _lastX = x;
+        _lastY = y;
         SetWindowPos(hwnd, 0, x, y, 0, 0, SwpNoSize | SwpNoZOrder | SwpNoActivate);
     }
 

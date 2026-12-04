@@ -50,4 +50,45 @@ public static class GridLayout
         }
         return result;
     }
+
+    /// <summary>
+    /// (1.7.6) Os quadros da chamada: cada um é um retângulo 16:9 do maior tamanho que cabe (como no Discord), com
+    /// <paramref name="gap"/> entre eles, e o bloco inteiro fica centralizado na área. Antes cada quadro esticava até
+    /// preencher a célula: numa janela larga e baixa dois quadros viravam duas colunas quase quadradas; assim o tamanho
+    /// é sempre o mesmo formato, grande ou pequena a janela. A última linha, se incompleta, fica centralizada.
+    /// </summary>
+    public static IReadOnlyList<PixelRect> FitCells(int count, int width, int height, int gap)
+    {
+        if (count <= 0 || width <= 0 || height <= 0) return [];
+        gap = Math.Max(0, gap);
+        var bestColumns = 1;
+        var bestWidth = -1.0;
+        for (var columns = 1; columns <= count; columns++)
+        {
+            var rows = (count + columns - 1) / columns;
+            var byWidth = (width - gap * (columns - 1)) / (double)columns;
+            var byHeight = (height - gap * (rows - 1)) / (double)rows * VideoRatio;
+            var fit = Math.Min(byWidth, byHeight);
+            if (fit > bestWidth + 1e-6)
+            {
+                bestWidth = fit;
+                bestColumns = columns;
+            }
+        }
+        var tileWidth = Math.Max(1, (int)Math.Floor(bestWidth));
+        var tileHeight = Math.Max(1, (int)Math.Floor(tileWidth / VideoRatio));
+        var totalRows = (count + bestColumns - 1) / bestColumns;
+        var blockHeight = totalRows * tileHeight + gap * (totalRows - 1);
+        var top = Math.Max(0, (height - blockHeight) / 2);
+        var result = new List<PixelRect>(count);
+        for (var row = 0; row < totalRows; row++)
+        {
+            var inRow = Math.Min(bestColumns, count - row * bestColumns);
+            var rowWidth = inRow * tileWidth + gap * (inRow - 1);
+            var left = Math.Max(0, (width - rowWidth) / 2);
+            for (var column = 0; column < inRow; column++)
+                result.Add(new PixelRect(left + column * (tileWidth + gap), top + row * (tileHeight + gap), tileWidth, tileHeight));
+        }
+        return result;
+    }
 }
