@@ -280,7 +280,8 @@ public partial class MainWindow : Window
             Pages.UpdatesPage => "updates",
             Pages.MonitorPage => "monitor",
             Pages.OverviewPage => "overview",
-            _ => null,
+            // Abrir as Configurações sem aba marca "Minha conta" (o OpenSettings marca a aba certa logo depois).
+            _ => "account",
         });
         (page as IShellPage)?.OnShown();
     }

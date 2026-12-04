@@ -258,7 +258,7 @@
                                 <TextBlock Text="MAIS" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextSubtle}" Margin="10,14,0,4"/>
                                 <RadioButton GroupName="settingsNav" Style="{StaticResource SettingsNavItem}" Content="Assistir e player" Tag="player" Click="SettingsNav_Click"/>
                                 <RadioButton GroupName="settingsNav" Style="{StaticResource SettingsNavItem}" Content="Servidor ScreenFlow" Tag="server" Click="SettingsNav_Click"/>
-                                <RadioButton GroupName="settingsNav" Style="{StaticResource SettingsNavItem}" Content="Transmitir (tela, janela, área)" Tag="transmit" Click="SettingsNav_Click"/>
+                                <RadioButton GroupName="settingsNav" Style="{StaticResource SettingsNavItem}" Content="Transmitir" Tag="transmit" Click="SettingsNav_Click"/>
                                 <RadioButton GroupName="settingsNav" Style="{StaticResource SettingsNavItem}" Content="Monitoramento" Tag="monitor" Click="SettingsNav_Click"/>
                                 <RadioButton GroupName="settingsNav" Style="{StaticResource SettingsNavItem}" Content="Visão geral" Tag="overview" Click="SettingsNav_Click"/>
                                 <Button Content="Fechar" Margin="0,16,0,0" MinHeight="34" Click="SettingsClose_Click" ToolTip="Fechar (Esc)"/>
