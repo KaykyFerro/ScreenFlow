@@ -126,6 +126,13 @@ public sealed partial class RoomServer
     public string VoiceChannelName(string? channel)
         => _table is { } table ? table.NameOf(RoomChannelKind.Voice, channel) ?? RoomChannels.DefaultVoiceName : channel ?? RoomChannels.DefaultVoiceName;
 
+    /// <summary>
+    /// (1.7.0) <paramref name="member"/> é ouvido no canal de voz em que você está: fora do Palco todo mundo; no Palco de um
+    /// servidor com dono, só quem modera (<see cref="StageRules"/>).
+    /// </summary>
+    public bool CanBeHeard(Guid member)
+        => _room is not { VoiceChannel: { } channel } room || !StageRules.IsStage(VoiceChannelName(channel)) || StageRules.CanSpeak(room.Governance?.State, member);
+
     /// <summary>(1.5.0) O nome que aparece de um canal de texto.</summary>
     public string TextChannelName(string? channel)
         => _table is { } table ? table.NameOf(RoomChannelKind.Text, channel) ?? RoomChannels.DefaultTextName
@@ -240,6 +247,8 @@ public sealed partial class RoomServer
             PollSigner = IsSpace ? AppServices.Signer : null,
             SpaceTag = Space?.Tag,
         };
+        // (1.7.0) Palco: num servidor com dono, só toca a voz de quem modera (StageRules).
+        room.VoiceSpeakerAllowed = sender => !StageRules.IsStage(VoiceChannelName(room.VoiceChannel)) || StageRules.CanSpeak(room.Governance?.State, sender);
         // O volume de cada pessoa que você ajustou continua o mesmo nas próximas vezes.
         foreach (var (key, volume) in settings.PeerVolumes)
             if (Guid.TryParseExact(key, "N", out var peer)) room.SetPeerVolume(peer, (float)volume);

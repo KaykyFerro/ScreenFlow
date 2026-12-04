@@ -325,6 +325,15 @@ public static class Screenshots
         });
         if (embedded is not null) await embedded.ShutdownAsync();
 
+        // (1.7.0) A chamada no centro da janela: quem está na voz, a barra de botões e o chat ao lado.
+        await Shot("42-chamada.png", () =>
+        {
+            window.Navigate(window.ChatPage);
+            window.OpenCall();
+            return Task.Delay(700);
+        });
+        window.HidePlayers();
+
         // (1.6.0) O aviso "AO VIVO" com a foto de quem assiste (só o desenho; a janela de verdade é excluída da captura do Windows).
         await Shot("41-ao-vivo-fotos.png", () =>
         {
