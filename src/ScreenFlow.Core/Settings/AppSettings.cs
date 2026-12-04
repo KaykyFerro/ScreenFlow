@@ -170,6 +170,8 @@ public sealed class AppSettings
     public double MicGainDb { get; set; }
     /// <summary>(1.5.0) Ajuste automático do volume do microfone: leva a fala ao nível de uma chamada, sem estourar.</summary>
     public bool VoiceAutoGain { get; set; } = true;
+    /// <summary>(1.7.0) Cancelamento de ruído do microfone (teclado, ventilador, barulho de fundo). Desligado por padrão.</summary>
+    public bool VoiceNoiseSuppression { get; set; }
     /// <summary>(1.5.0) Iguala o volume de quem fala baixo (ou ainda está numa versão antiga) com o de quem fala no nível certo.</summary>
     public bool VoiceLeveler { get; set; } = true;
     /// <summary>(1.5.0) Som curto quando chega mensagem no chat ou numa conversa privada (nos Sons do aplicativo).</summary>

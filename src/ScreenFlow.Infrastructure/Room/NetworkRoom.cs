@@ -525,6 +525,7 @@ public sealed partial class NetworkRoom : IAsyncDisposable
 
     private double _micGainDb;
     private volatile bool _autoGain = true;
+    private volatile bool _noiseSuppression;
     private volatile bool _leveler = true;
 
     /// <summary>(1.5.0) Volume do microfone em dB (−12 a +24). Vale na hora, inclusive com a voz ligada.</summary>
@@ -546,6 +547,17 @@ public sealed partial class NetworkRoom : IAsyncDisposable
         {
             _autoGain = value;
             if (_voice is { } voice) voice.AutoGain = value;
+        }
+    }
+
+    /// <summary>(1.7.0) Cancelamento de ruído do microfone (RNNoise).</summary>
+    public bool NoiseSuppression
+    {
+        get => _noiseSuppression;
+        set
+        {
+            _noiseSuppression = value;
+            if (_voice is { } voice) voice.NoiseSuppression = value;
         }
     }
 
@@ -596,6 +608,7 @@ public sealed partial class NetworkRoom : IAsyncDisposable
                     Deafened = _deafened,
                     MicGainDb = _micGainDb,
                     AutoGain = _autoGain,
+                    NoiseSuppression = _noiseSuppression,
                     Leveler = _leveler,
                 };
                 engine.PushToTalk.Enabled = _pushToTalk;

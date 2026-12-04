@@ -227,6 +227,7 @@ public sealed partial class RoomServer
             Sensitivity = settings.VoiceSensitivity,
             MicGainDb = settings.MicGainDb,
             AutoGain = settings.VoiceAutoGain,
+            NoiseSuppression = settings.VoiceNoiseSuppression,
             Leveler = settings.VoiceLeveler,
             SoundsEnabled = settings.VoiceSounds,
             // Quem pede um arquivo que este PC tem (a sua foto, uma imagem do chat) recebe daqui.
@@ -446,6 +447,7 @@ public sealed partial class RoomServer
         room.Sensitivity = settings.VoiceSensitivity;
         room.MicGainDb = settings.MicGainDb;
         room.AutoGain = settings.VoiceAutoGain;
+        room.NoiseSuppression = settings.VoiceNoiseSuppression;
         room.Leveler = settings.VoiceLeveler;
         room.SoundsEnabled = settings.VoiceSounds;
         if (!IsSpace) room.CreatedChannels = settings.MyChannels;

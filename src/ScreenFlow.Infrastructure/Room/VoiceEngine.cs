@@ -15,6 +15,8 @@ public sealed class VoiceEngine : IDisposable
     private readonly VoiceEncoder _encoder;
     private readonly VoiceOutput? _output;
     private readonly VoiceGate _gate = new();
+    private readonly NoiseSuppressor _noise = new();
+    private volatile bool _noiseSuppression;
     private readonly VoiceProcessor _processor = new(VoiceFormat.SampleRate);
     private readonly float[] _work = new float[VoiceFormat.FrameSamples];
     private volatile bool _leveler = true;
@@ -90,6 +92,16 @@ public sealed class VoiceEngine : IDisposable
         set { lock (_encodeGate) _processor.AutoGain = value; }
     }
 
+    /// <summary>(1.7.0) Cancelamento de ruído (RNNoise) no microfone, antes do portão de voz.</summary>
+    public bool NoiseSuppression
+    {
+        get => _noiseSuppression;
+        set { lock (_encodeGate) _noiseSuppression = value && _noise.Available; }
+    }
+
+    /// <summary>O cancelamento de ruído está disponível neste PC (a biblioteca carregou).</summary>
+    public bool NoiseSuppressionAvailable => _noise.Available;
+
     /// <summary>(1.5.0) O ganho que o ajuste automático está usando agora (dB), para as configurações e o diagnóstico.</summary>
     public double AutoGainDb => _processor.AutoGainDb;
 
@@ -144,6 +156,7 @@ public sealed class VoiceEngine : IDisposable
             var count = Math.Min(input.Length, _work.Length);
             input.AsSpan(0, count).CopyTo(_work);
             var frame = _work.AsSpan(0, count);
+            if (_noiseSuppression) _noise.Process(frame);
             _processor.ApplyManualGain(frame);
             var open = PushToTalk.ShouldSend(_gate.Process(frame), Environment.TickCount64);
             if (_muted || !open)
@@ -216,6 +229,7 @@ public sealed class VoiceEngine : IDisposable
         {
             _disposed = true;
             _encoder.Dispose();
+            _noise.Dispose();
         }
         List<RemoteVoice> remotes;
         lock (_remotesGate)
