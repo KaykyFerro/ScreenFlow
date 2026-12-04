@@ -251,6 +251,7 @@ public partial class ChatPage : UserControl, IShellPage
         if ((sender as FrameworkElement)?.DataContext is not ServerRailRow row) return;
         AppServices.Direct.Showing = false;
         AppServices.Room.ShowServer(row.Server);
+        BringConversationToFront();
     }
 
     private void Server_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
@@ -380,6 +381,15 @@ public partial class ChatPage : UserControl, IShellPage
 
     private bool _embedded;
 
+    /// <summary>
+    /// (1.7.0) Escolheu um servidor, um canal de texto ou uma conversa na coluna da esquerda com outra tela (ou a chamada)
+    /// no centro: a conversa volta para o centro, como na prévia. Antes o canal mudava, mas a conversa continuava escondida.
+    /// </summary>
+    private void BringConversationToFront()
+    {
+        if (_embedded) _shell.Navigate(this);
+    }
+
     /// <summary>(1.7.0) Abre outra tela no centro, no lugar da conversa (null volta a conversa).</summary>
     public void ShowEmbedded(UserControl? page)
     {
@@ -497,6 +507,7 @@ public partial class ChatPage : UserControl, IShellPage
     {
         if ((sender as FrameworkElement)?.DataContext is not TextChannelRow channel) return;
         AppServices.Room.SelectText(channel.Name);
+        BringConversationToFront();
         if (!AppServices.DemoMode) Composer.Focus();
     }
 
@@ -1174,6 +1185,7 @@ public partial class ChatPage : UserControl, IShellPage
         // Abre a conversa mais recente, como quem volta para onde estava.
         if (direct.Current is null && direct.Conversations.FirstOrDefault() is { } latest) direct.Show(latest);
         DirectButton.IsChecked = true;
+        BringConversationToFront();
     }
 
     /// <summary>Entrou ou saiu das mensagens diretas: a coluna da esquerda, a conversa e a caixa de escrever mudam juntas.</summary>
@@ -1305,6 +1317,7 @@ public partial class ChatPage : UserControl, IShellPage
     {
         if ((sender as FrameworkElement)?.DataContext is not DirectConversationRow row) return;
         AppServices.Direct.Show(row);
+        BringConversationToFront();
         if (!AppServices.DemoMode) Composer.Focus();
     }
 
@@ -1399,6 +1412,7 @@ public partial class ChatPage : UserControl, IShellPage
             if (problem is not null) _shell.Toast(problem, ToastKind.Info);
             return;
         }
+        BringConversationToFront();
         if (IsVisible && !AppServices.DemoMode) Composer.Focus();
     }
 

@@ -37,6 +37,8 @@ public partial class HomePage : UserControl, IShellPage
         direct.FriendsChanged += QueueRefresh;
         AppServices.Room.Changed += QueueRefresh;
         AppServices.Room.HostsChanged += QueueRefresh;
+        // Voltou para a tela (a chamada saiu do centro, por exemplo): monta com o que mudou enquanto estava escondida.
+        IsVisibleChanged += (_, _) => QueueRefresh();
         Refresh();
     }
 
@@ -83,7 +85,8 @@ public partial class HomePage : UserControl, IShellPage
 
     private void QueueRefresh()
     {
-        if (_refreshQueued) return;
+        // Fora da tela não monta nada (a sala muda a cada presença): OnShown monta de novo ao abrir.
+        if (_refreshQueued || !IsVisible) return;
         _refreshQueued = true;
         Dispatcher.BeginInvoke(() =>
         {

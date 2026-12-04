@@ -188,17 +188,7 @@ public partial class MainWindow : Window
         // (1.7.0) A Sala da rede é a moldura da janela (servidores, canais e pessoas à esquerda); as outras telas abrem no centro dela.
         if (Host.Content != ChatPage) Host.Content = ChatPage;
         ChatPage.ShowEmbedded(page is Pages.ChatPage ? null : page);
-        var (nav, title) = page switch
-        {
-            Pages.HomePage => (NavHome, "Início e amigos"),
-            Pages.TransmitPage => (NavTransmit, "Transmissão"),
-            Pages.WatchPage => (NavWatch, "Assistir"),
-            Pages.ChatPage => (NavChat, "Sala da rede"),
-            Pages.MonitorPage => (NavMonitor, "Monitoramento"),
-            Pages.SettingsPage => (NavSettings, "Configurações"),
-            Pages.UpdatesPage => (NavUpdates, "Atualizações"),
-            _ => (NavOverview, "Visão geral"),
-        };
+        var (nav, title) = NavOf(page);
         _navigating = true;
         nav.IsChecked = true;
         _navigating = false;
@@ -213,6 +203,36 @@ public partial class MainWindow : Window
             Host.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
             HostTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(240)) { EasingFunction = ease });
         }
+    }
+
+    /// <summary>O item do menu e o título de cada tela.</summary>
+    private (RadioButton Nav, string Title) NavOf(UserControl page) => page switch
+    {
+        Pages.HomePage => (NavHome, "Início e amigos"),
+        Pages.TransmitPage => (NavTransmit, "Transmissão"),
+        Pages.WatchPage => (NavWatch, "Assistir"),
+        Pages.ChatPage => (NavChat, "Sala da rede"),
+        Pages.MonitorPage => (NavMonitor, "Monitoramento"),
+        Pages.SettingsPage => (NavSettings, "Configurações"),
+        Pages.UpdatesPage => (NavUpdates, "Atualizações"),
+        _ => (NavOverview, "Visão geral"),
+    };
+
+    /// <summary>
+    /// (1.7.0) Marca no menu a tela que está no centro, ou nenhuma (null: a chamada está no centro). Sem isso, com a chamada
+    /// aberta por cima da Transmissão, clicar em "Transmissão" não fazia nada (o item já estava marcado).
+    /// </summary>
+    private void MarkNav(UserControl? page)
+    {
+        _navigating = true;
+        try
+        {
+            if (page is not null) NavOf(page).Nav.IsChecked = true;
+            else
+                foreach (var item in Nav.Children.OfType<RadioButton>())
+                    item.IsChecked = false;
+        }
+        finally { _navigating = false; }
     }
 
     /// <summary>Abre as Configurações direto numa aba (a voz, o perfil, a rede...).</summary>

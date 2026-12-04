@@ -88,6 +88,7 @@ public partial class MainWindow
             _callOpen = true;
             ChatPage.ShowEmbedded(call);
             CrumbPage.Text = "Chamada";
+            MarkNav(null);
         }
         call.RefreshNow();
         PlayerPaneHost.Views.FirstOrDefault()?.Focus();
@@ -100,19 +101,12 @@ public partial class MainWindow
         if (!_callOpen) return;
         _callOpen = false;
         ChatPage.ShowEmbedded(_page is Pages.ChatPage ? null : _page);
-        if (_page is { } page) CrumbPage.Text = TitleOf(page);
+        if (_page is { } page)
+        {
+            CrumbPage.Text = NavOf(page).Title;
+            MarkNav(page);
+        }
     }
-
-    private static string TitleOf(UserControl page) => page switch
-    {
-        Pages.TransmitPage => "Transmissão",
-        Pages.WatchPage => "Assistir",
-        Pages.ChatPage => "Sala da rede",
-        Pages.MonitorPage => "Monitoramento",
-        Pages.SettingsPage => "Configurações",
-        Pages.UpdatesPage => "Atualizações",
-        _ => "Visão geral",
-    };
 
     /// <summary>Os players estão aparecendo agora.</summary>
     public bool PlayersShown => _callOpen;
