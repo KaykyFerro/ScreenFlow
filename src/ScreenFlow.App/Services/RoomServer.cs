@@ -11,6 +11,7 @@ using ScreenFlow.Core;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Media;
 using ScreenFlow.Core.Network;
+using ScreenFlow.Core.Presence;
 using ScreenFlow.Core.Room;
 using ScreenFlow.Core.Security;
 using ScreenFlow.Core.Server;
@@ -28,7 +29,7 @@ namespace ScreenFlow.App.Services;
 /// interface; o que chega da rede é trazido para cá antes de mexer nas listas. Quem junta os servidores é o
 /// <see cref="RoomService"/>.
 /// </summary>
-public sealed partial class RoomServer
+public sealed partial class RoomServer : IEmojiSource
 {
     private static readonly TimeSpan GroupWindow = TimeSpan.FromMinutes(5);
     private static readonly StringComparer Names = StringComparer.Create(CultureInfo.GetCultureInfo("pt-BR"), ignoreCase: true);
@@ -514,7 +515,7 @@ public sealed partial class RoomServer
     {
         if (AppServices.DemoMode) return state;
         var presence = AppServices.Presence;
-        return state with { Status = presence.Effective, Activity = presence.PublishedActivity };
+        return state with { Status = presence.Effective, Activity = presence.PublishedActivity, CustomStatus = presence.CustomStatus };
     }
 
     /// <summary>(1.7.0) O status ou a atividade mudaram: anuncia agora, sem esperar outra mudança.</summary>
@@ -553,6 +554,7 @@ public sealed partial class RoomServer
             // O cabeçalho dos canais também mostra a foto: atualiza na hora em que ela chega.
             Changed?.Invoke();
         }
+        if (IsSpace && Rules.Emojis.Values.Any(e => e.Icon.Id == id)) RefreshEmojiRows();
         var referenced = false;
         var voiced = false;
         var stuck = false;
@@ -1264,8 +1266,32 @@ public sealed partial class RoomServer
         var key = RoomChannels.Key(clean);
         if (_textRows.TryGetValue(key, out var known)) return known;
         var channel = RoomChannels.Defaults.FirstOrDefault(c => c.Kind == RoomChannelKind.Text && c.Key == key) ?? new RoomChannel(RoomChannelKind.Text, clean);
-        if (!_textRows.TryGetValue(channel.Key, out var row)) _textRows[channel.Key] = row = new TextChannelRow(channel);
+        if (!_textRows.TryGetValue(channel.Key, out var row))
+            _textRows[channel.Key] = row = new TextChannelRow(channel) { NotifyMode = NotifyModeOf(channel.Name) };
         return row;
+    }
+
+    /// <summary>(1.7.0) Como o canal avisa neste PC (a escolha é só sua e fica nas configurações).</summary>
+    private ChannelNotifyMode NotifyModeOf(string? channelName)
+        => ChannelNotifications.Get(AppServices.Settings.Current.ChannelNotifications, ChannelNotifications.Key(Space?.Id, channelName));
+
+    /// <summary>(1.7.0) Escolhe como um canal de texto avisa (todas as mensagens, só menções ou silenciado).</summary>
+    public void SetChannelNotify(TextChannelRow channel, ChannelNotifyMode mode)
+    {
+        if (!Enum.IsDefined(mode)) return;
+        var settings = AppServices.Settings.Current;
+        var key = ChannelNotifications.Key(Space?.Id, channel.Name);
+        if (mode == ChannelNotifyMode.All) settings.ChannelNotifications.Remove(key);
+        else if (settings.ChannelNotifications.ContainsKey(key) || settings.ChannelNotifications.Count < ChannelNotifications.MaxEntries) settings.ChannelNotifications[key] = (byte)mode;
+        else return;
+        AppServices.Settings.Save();
+        channel.NotifyMode = mode;
+        // O canal silenciado não deixa a bolinha da mensagem antiga: o que já estava contado sai.
+        if (mode == ChannelNotifyMode.Muted && channel.Unread > 0)
+        {
+            channel.Unread = 0;
+            UnreadChanged?.Invoke();
+        }
     }
 
     private VoiceChannelRow VoiceRow(RoomChannel channel)
@@ -1626,6 +1652,8 @@ public sealed partial class RoomServer
         _history?.Append(message with { History = false });
         if (row.IsMine || message.History) return;
         var channel = TextRow(row.ChannelName);
+        // (1.7.0) Canal silenciado, ou só com menções: a mensagem que não chama você não vira bolinha, som nem aviso.
+        if (!ChannelNotifications.Counts(channel.NotifyMode, row.MentionsMe)) return;
         if (!IsShowing(channel))
         {
             channel.Unread++;
@@ -1645,6 +1673,7 @@ public sealed partial class RoomServer
             ChannelName = name,
             ServerId = Space?.Id,
             ServerName = IsSpace ? DisplayName : null,
+            Emojis = IsSpace ? this : null,
             ChannelDisplay = TextChannelName(name),
             MentionsMe = message.AuthorId != SelfId && ChatMentions.Mentions(message.Caption, SelfName),
         };

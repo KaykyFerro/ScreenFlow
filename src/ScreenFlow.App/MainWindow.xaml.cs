@@ -84,6 +84,7 @@ public partial class MainWindow : Window
             AppServices.Presence.Feedback += message => Toast(message, ToastKind.Info);
             AppServices.Presence.ToggleBroadcastRequested += () => Dispatcher.BeginInvoke(ToggleBroadcastFromHotkey);
             AppServices.Presence.Start();
+            AppServices.PublicServers.Start();
         }
         UpdateProfile();
         // (1.5.0) Com as mensagens diretas abertas, os canais do servidor não estão na frente (e o contrário também).
@@ -129,6 +130,7 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             AppServices.Presence.Stop();
+            AppServices.PublicServers.Stop();
             _tray?.Dispose();
             _tray = null;
         };

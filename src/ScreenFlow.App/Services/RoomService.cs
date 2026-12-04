@@ -67,6 +67,9 @@ public sealed class RoomService
     /// <summary>A sala da rede e os servidores por rede, na ordem da lista.</summary>
     public IReadOnlyList<RoomServer> AllServers => [Open, .. _spaces];
 
+    /// <summary>(1.7.0) A porta da sala dividida entre a sala da rede e os servidores (null com a sala parada).</summary>
+    internal RoomHub? Hub => _hub;
+
     /// <summary>A lista de servidores à esquerda do chat (a sala da rede primeiro).</summary>
     public ObservableCollection<ServerRailRow> Servers { get; } = [];
 
@@ -524,6 +527,20 @@ public sealed class RoomService
         return photo;
     }
 
+    private readonly Dictionary<string, ImageSource?> _emojiImages = [];
+
+    /// <summary>(1.7.0) A imagem de um emoji de servidor (do arquivo com este id), ou null enquanto não chegou.</summary>
+    public ImageSource? EmojiImageFor(string? id)
+    {
+        if (id is null) return null;
+        if (_emojiImages.TryGetValue(id, out var cached) && cached is not null) return cached;
+        if (AppServices.Blobs.Get(id) is not { } data) return null;
+        var image = ImageTools.Decode(data, 96);
+        if (_emojiImages.Count >= 256) _emojiImages.Clear();
+        _emojiImages[id] = image;
+        return image;
+    }
+
     /// <summary>Muda a cada foto nova (as linhas das mensagens trocam as fotos quando muda).</summary>
     internal int PhotosVersion { get; private set; }
 
@@ -541,6 +558,7 @@ public sealed class RoomService
     internal void OnBlobArrived(string id)
     {
         _photos.Remove(id);
+        _emojiImages.Remove(id);
         // Só uma foto de perfil muda as listas de pessoas e as fotos das mensagens. Um anexo não: refazer tudo isso (em todos
         // os servidores e no privado) a cada figurinha ou mensagem de voz que chega deixava a interface mais pesada à toa.
         var photo = IsPhoto(id);

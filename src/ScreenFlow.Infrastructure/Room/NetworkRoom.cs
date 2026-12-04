@@ -37,7 +37,8 @@ public sealed record RoomLocalState(
     IReadOnlyList<IPAddress>? LiveAddresses = null,
     bool MembersOnly = false,
     UserStatus Status = UserStatus.Available,
-    string? Activity = null);
+    string? Activity = null,
+    string? CustomStatus = null);
 
 /// <summary>
 /// Sala da rede: todo mundo com o ScreenFlow aberto na mesma rede do Radmin se vê, conversa no chat e pode entrar na
@@ -749,8 +750,19 @@ public sealed partial class NetworkRoom : IAsyncDisposable
             _inVoice && !defaultVoice ? channel : null, _createdChannels,
             Keys.Active ? _exchange.PublicKey : null, IdentityKey,
             local.Live && local.LiveAddresses is { Count: > 0 } others ? new ValueList<IPAddress>(others) : null,
-            SigningKey, local.Status, local.Status == UserStatus.Invisible ? null : local.Activity);
+            SigningKey, local.Status, local.Status == UserStatus.Invisible ? null : local.Activity,
+            local.Status == UserStatus.Invisible ? null : local.CustomStatus);
     }
+
+    /// <summary>(1.7.0) Manda um pacote aberto para as mesmas redes e PCs que a presença (usado pelo anúncio de servidor público).</summary>
+    internal void BroadcastOpen(byte[] packet)
+    {
+        List<IPEndPoint> targets;
+        lock (_openGate) targets = PresenceTargets().ToList();
+        foreach (var target in targets) SendRaw(packet, target);
+    }
+
+    private readonly object _openGate = new();
 
     private byte[] PresencePacket(bool wantsReply) => RoomPacket.Presence(SelfId, LocalPresence(wantsReply));
 

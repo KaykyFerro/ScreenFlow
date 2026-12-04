@@ -33,10 +33,13 @@ public partial class ChatPage
         {
             old.TypingChanged -= UpdateTyping;
             old.Polls.CollectionChanged -= OnPollsChanged;
+            old.GovernanceChanged -= UpdateEmojiButton;
         }
         _socialServer = server;
         server.TypingChanged += UpdateTyping;
         server.Polls.CollectionChanged += OnPollsChanged;
+        server.GovernanceChanged += UpdateEmojiButton;
+        UpdateEmojiButton();
         PollList.ItemsSource = server.Polls;
         ClearReply();
         UpdateTyping();

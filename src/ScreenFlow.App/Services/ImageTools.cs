@@ -164,6 +164,35 @@ public static class ImageTools
         return Jpeg(Render(crop, 128, 128), 60);
     }
 
+    /// <summary>(1.7.0) O lado do emoji do servidor, em pixels.</summary>
+    public const int EmojiSide = 96;
+
+    /// <summary>
+    /// (1.7.0) Um emoji do servidor: a imagem inteira dentro de um quadrado transparente de <see cref="EmojiSide"/>, em PNG
+    /// de até <see cref="SpaceEmojis.MaxBytes"/>. Diminui até caber.
+    /// </summary>
+    public static byte[] MakeEmoji(BitmapSource source)
+    {
+        foreach (var side in new[] { EmojiSide, 72, 56, 40 })
+        {
+            var scale = Math.Min((double)side / source.PixelWidth, (double)side / source.PixelHeight);
+            var width = Math.Max(1, (int)Math.Round(source.PixelWidth * scale));
+            var height = Math.Max(1, (int)Math.Round(source.PixelHeight * scale));
+            var visual = new DrawingVisual();
+            RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.HighQuality);
+            using (var context = visual.RenderOpen())
+                context.DrawImage(source, new Rect((side - width) / 2.0, (side - height) / 2.0, width, height));
+            var target = new RenderTargetBitmap(side, side, 96, 96, PixelFormats.Pbgra32);
+            target.Render(visual);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(target));
+            using var stream = new MemoryStream();
+            encoder.Save(stream);
+            if (stream.Length <= SpaceEmojis.MaxBytes) return stream.ToArray();
+        }
+        throw new InvalidDataException("Não deu para deixar a imagem pequena o bastante para ser um emoji.");
+    }
+
     /// <summary>
     /// Uma imagem do chat: até <see cref="ChatMaxSide"/> de lado e em torno de <see cref="ChatTargetBytes"/> (diminui a
     /// qualidade e depois o tamanho até caber; nunca passa de <see cref="RoomBlob.MaxImageBytes"/>).

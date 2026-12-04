@@ -59,6 +59,87 @@ public sealed partial class RoomServer
     /// <summary>A foto do servidor (null enquanto ninguém pôs ou enquanto ela não chegou).</summary>
     public ImageSource? Icon => Rules.Profile?.Icon is { } icon ? _owner.PhotoFor(icon.Id) : null;
 
+    // ───────────────────────── Servidor público (1.7.0) ─────────────────────────
+
+    /// <summary>O servidor aparece em "Descobrir servidores" para quem está na mesma rede (só o dono liga).</summary>
+    public bool IsPublic => Space is { PublicListing: true } && IsOwner;
+
+    /// <summary>Liga ou desliga o servidor público. Só o dono. Devolve o motivo quando não deu.</summary>
+    public string? SetPublic(bool value)
+    {
+        if (Space is not { } space) return "A sala da rede não vira servidor público.";
+        if (!IsOwner) return "Só o dono do servidor escolhe se ele é público.";
+        if (value && space.Secret is null) return "A chave deste servidor não abriu neste PC.";
+        if (space.PublicListing == value) return null;
+        space.PublicListing = value;
+        _owner.SaveSpacesSoon();
+        GovernanceChanged?.Invoke();
+        return null;
+    }
+
+    // ───────────────────────── Emojis do servidor (1.7.0) ─────────────────────────
+
+    private readonly Dictionary<string, DateTimeOffset> _emojiAsked = [];
+    private string _emojiSignature = string.Empty;
+
+    /// <summary>O emoji do servidor com este nome (sem os dois pontos). Null na sala da rede, que não tem emojis.</summary>
+    public SpaceEmoji? EmojiNamed(string name) => IsSpace ? Rules.EmojiNamed(name) : null;
+
+    /// <summary>O emoji do servidor neste lugar (o número que vai na reação).</summary>
+    public SpaceEmoji? EmojiInSlot(int slot) => IsSpace && Rules.Emojis.TryGetValue(slot, out var emoji) ? emoji : null;
+
+    /// <summary>A imagem do emoji, se o arquivo já chegou a este PC (senão null; o ScreenFlow pede a quem está no servidor).</summary>
+    public ImageSource? EmojiImage(SpaceEmoji emoji) => _owner.EmojiImageFor(emoji.Icon.Id);
+
+    /// <summary>Os emojis do servidor, na ordem dos lugares.</summary>
+    public IReadOnlyList<SpaceEmoji> Emojis => IsSpace ? [.. Rules.Emojis.Values.OrderBy(e => e.Slot)] : [];
+
+    /// <summary>Manda um emoji (PNG pequeno, já preparado) para o servidor. Devolve o motivo quando não deu.</summary>
+    public string? AddEmoji(string name, byte[] png)
+    {
+        if (!Can(SpacePermission.ManageEmojis)) return "Você não pode mexer nos emojis deste servidor.";
+        if (png.Length is 0 or > SpaceEmojis.MaxBytes || !Services.ImageTools.IsPng(png)) return "A imagem do emoji não serve (PNG de até 96 KB).";
+        var id = RoomBlob.IdOf(png);
+        AppServices.Blobs.Save(id, png);
+        return Publish((SpaceGovernance g, out string? p) => g.SetEmoji(AppServices.Signer, SelfId, null, name, new RoomBlobRef(id, png.Length), DateTimeOffset.UtcNow, out p));
+    }
+
+    /// <summary>Apaga um emoji do servidor.</summary>
+    public string? RemoveEmoji(int slot)
+    {
+        if (!Can(SpacePermission.ManageEmojis)) return "Você não pode mexer nos emojis deste servidor.";
+        return Publish((SpaceGovernance g, out string? p) => g.DeleteEmoji(AppServices.Signer, SelfId, slot, DateTimeOffset.UtcNow, out p));
+    }
+
+    /// <summary>Baixa de quem está no servidor as imagens dos emojis que este PC ainda não tem (de novo a cada meio minuto).</summary>
+    private void FetchEmojis()
+    {
+        if (!IsSpace || _room is not { } room || room.Peers.Count == 0) return;
+        var now = DateTimeOffset.UtcNow;
+        foreach (var emoji in Rules.Emojis.Values)
+        {
+            if (AppServices.Blobs.Has(emoji.Icon.Id)) continue;
+            if (_emojiAsked.TryGetValue(emoji.Icon.Id, out var at) && now - at < TimeSpan.FromSeconds(30)) continue;
+            if (_emojiAsked.Count > 256) _emojiAsked.Clear();
+            _emojiAsked[emoji.Icon.Id] = now;
+            room.FetchBlob(emoji.Icon, [.. room.Peers.Select(p => p.Id)]);
+        }
+    }
+
+    /// <summary>Os emojis mudaram (ou uma imagem chegou): as mensagens já na tela mostram o que vale agora.</summary>
+    private void RefreshEmojiRows()
+    {
+        foreach (var row in AllMessages()) row.RefreshEmojis();
+    }
+
+    private void OnEmojisMaybeChanged()
+    {
+        var signature = string.Join('|', Rules.Emojis.Values.OrderBy(e => e.Slot).Select(e => $"{e.Slot}:{e.Name}:{e.Icon.Id}"));
+        if (signature == _emojiSignature) return;
+        _emojiSignature = signature;
+        RefreshEmojiRows();
+    }
+
     /// <summary>Os cargos, o dono ou o perfil mudaram (na thread da interface).</summary>
     public event Action? GovernanceChanged;
 
@@ -143,6 +224,7 @@ public sealed partial class RoomServer
         if (governance.AutoClaim && governance.Charter is null && room.Peers.Count == 0 && DateTimeOffset.UtcNow - _governanceStarted > AutoClaimAfter)
             ClaimOwnership();
         FetchIcon();
+        FetchEmojis();
         // Expulsões por tempo acabam sozinhas: a tela atualiza quando passa a hora.
         if (_excludedNoticed && !Rules.IsExcluded(SelfId, DateTimeOffset.UtcNow))
         {
@@ -196,6 +278,8 @@ public sealed partial class RoomServer
             Excluded?.Invoke((sanction.IsPermanent ? $"Você foi banido de {SharedName}." : $"Você foi expulso de {SharedName} por um tempo.") + reason);
         }
         FetchIcon();
+        FetchEmojis();
+        OnEmojisMaybeChanged();
         GovernanceChanged?.Invoke();
         QueueRefresh();
         UpdateRow();

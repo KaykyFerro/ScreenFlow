@@ -56,12 +56,29 @@ public sealed class PresenceService
     /// <summary>O que a sala vê: a atividade, se a opção está ligada e o status deixa.</summary>
     public string? PublishedActivity => PresenceRules.PublishedActivity(AppServices.Settings.Current.ShowActivity, _effective, _detected);
 
+    /// <summary>(1.7.0) O status personalizado que a pessoa escreveu (vazio: nenhum).</summary>
+    public string CustomStatus => UserStatuses.CleanCustom(AppServices.Settings.Current.CustomStatus);
+
+    /// <summary>(1.7.0) Escreve (ou, vazio, limpa) o status personalizado e avisa a sala na hora.</summary>
+    public void SetCustomStatus(string? text)
+    {
+        var clean = UserStatuses.CleanCustom(text);
+        var settings = AppServices.Settings.Current;
+        if (settings.CustomStatus != clean)
+        {
+            settings.CustomStatus = clean;
+            AppServices.Settings.Save();
+        }
+        Recompute();
+    }
+
     /// <summary>O status e a atividade em uma linha, para o canto do menu.</summary>
     public string Summary
     {
         get
         {
             var label = UserStatuses.Label(_effective);
+            if (CustomStatus is { Length: > 0 } custom) label = $"{label} · {custom}";
             return PublishedActivity is { } activity ? $"{label} · {activity}" : label;
         }
     }

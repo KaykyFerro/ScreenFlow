@@ -51,6 +51,48 @@ internal static class PresenceUi
     }
 }
 
+/// <summary>(1.7.0) A janela para escrever o status personalizado: texto curto, com escolha rápida de emoji.</summary>
+internal static class CustomStatusDialog
+{
+    private static readonly string[] Quick = ["🎮", "🎧", "💻", "📚", "🍕", "😴", "🔥", "🎬"];
+
+    public static void Show(Window? owner)
+    {
+        var presence = AppServices.Presence;
+        var stack = new StackPanel();
+        var box = new TextBox { MaxLength = UserStatuses.MaxCustomLength * 2, Text = presence.CustomStatus };
+        stack.Children.Add(box);
+        var emojis = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+        foreach (var emoji in Quick)
+        {
+            var button = new Button { Content = emoji, Style = PresenceUi.Style("GhostButton"), MinWidth = 38, Padding = new Thickness(6, 4, 6, 4) };
+            var picked = emoji;
+            button.Click += (_, _) =>
+            {
+                var text = box.Text.Trim();
+                box.Text = picked + (text.Length > 0 ? " " + text : string.Empty);
+                box.CaretIndex = box.Text.Length;
+                box.Focus();
+            };
+            emojis.Children.Add(button);
+        }
+        stack.Children.Add(emojis);
+        var hint = PresenceUi.Text($"Até {UserStatuses.MaxCustomLength} letras. Aparece ao lado do seu nome para quem está nas suas salas e servidores. Some com o status Invisível.", "Caption", brush: "TextSubtle");
+        hint.TextWrapping = TextWrapping.Wrap;
+        hint.TextTrimming = TextTrimming.None;
+        hint.Margin = new Thickness(0, 10, 0, 0);
+        stack.Children.Add(hint);
+        var window = Dialog.Create(Dialog.Usable(owner), "\uE70F", "IconTileCyan", "Status personalizado",
+            "Conte o que você está fazendo ou como está.", stack, "Salvar", "Cancelar", null, out var ok);
+        ok.Click += (_, _) => window.DialogResult = true;
+        var clear = new Button { Content = "Limpar o status", Style = PresenceUi.Style("GhostButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
+        clear.Click += (_, _) => { box.Text = string.Empty; window.DialogResult = true; };
+        stack.Children.Add(clear);
+        window.Loaded += (_, _) => { box.Focus(); box.SelectAll(); };
+        if (window.ShowDialog() == true) presence.SetCustomStatus(box.Text);
+    }
+}
+
 /// <summary>(1.7.0) O menu do perfil, no canto do menu: escolher o status e abrir as configurações de presença.</summary>
 internal static class StatusMenu
 {
@@ -109,6 +151,11 @@ internal static class StatusMenu
         }
 
         panel.Children.Add(PresenceUi.Divider());
+        panel.Children.Add(MenuButton(presence.CustomStatus.Length > 0 ? $"Status: {presence.CustomStatus}" : "Definir um status personalizado…", () =>
+        {
+            popup!.IsOpen = false;
+            CustomStatusDialog.Show(owner);
+        }));
         panel.Children.Add(MenuButton("Editar nome e foto", () => { popup!.IsOpen = false; editProfile(); }));
         panel.Children.Add(MenuButton("Atividade, atalhos e avisos…", () =>
         {
@@ -138,20 +185,20 @@ internal static class StatusMenu
 /// <summary>O que o cartão de perfil mostra de alguém. Quem chama (chat, lista de membros, voz) escolhe o que oferecer.</summary>
 public sealed record ProfileCardData(
     Guid Id, string Name, ImageSource? Photo, UserStatus Status, string? Activity, string? VoiceChannel, string? LiveText,
-    DateTimeOffset? Since, bool IsMe, Action? Message = null, Action? Watch = null, string? Role = null)
+    DateTimeOffset? Since, bool IsMe, Action? Message = null, Action? Watch = null, string? Role = null, string? CustomStatus = null)
 {
     /// <summary>O cartão de alguém da lista de pessoas da sala.</summary>
     public static ProfileCardData From(RoomPersonRow person, Action? message = null, Action? watch = null, string? role = null)
         => new(person.Id, person.Name, person.Photo, person.Presence, person.Activity, person.VoiceChannel,
             person.IsLive ? person.LiveDescription : null, person.Since, false,
-            person.CanMessage ? message : null, person.IsLive ? watch : null, role);
+            person.CanMessage ? message : null, person.IsLive ? watch : null, role, person.CustomStatus);
 
     /// <summary>O seu próprio cartão.</summary>
     public static ProfileCardData Self()
     {
         var presence = AppServices.Presence;
         return new ProfileCardData(AppServices.Room.SelfId, AppServices.Settings.Current.DeviceName, AppServices.Room.SelfPhoto, presence.Effective,
-            presence.PublishedActivity, AppServices.Room.VoiceChannel, null, null, true);
+            presence.PublishedActivity, AppServices.Room.VoiceChannel, null, null, true, CustomStatus: presence.CustomStatus is { Length: > 0 } mine ? mine : null);
     }
 }
 
@@ -175,6 +222,12 @@ public static class ProfileCard
         statusText.Margin = new Thickness(7, 0, 0, 0);
         statusLine.Children.Add(statusText);
         who.Children.Add(statusLine);
+        if (data.CustomStatus is { Length: > 0 } custom)
+        {
+            var customText = PresenceUi.Text(custom, "Body", 13);
+            customText.Margin = new Thickness(0, 4, 0, 0);
+            who.Children.Add(customText);
+        }
         top.Children.Add(avatar);
         top.Children.Add(who);
         panel.Children.Add(top);

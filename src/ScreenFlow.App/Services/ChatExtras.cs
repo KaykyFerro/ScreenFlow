@@ -6,11 +6,29 @@ using ScreenFlow.Core.Room;
 
 namespace ScreenFlow.App.Services;
 
+/// <summary>(1.7.0) De onde o chat tira os emojis do servidor (o servidor aberto).</summary>
+public interface IEmojiSource
+{
+    SpaceEmoji? EmojiNamed(string name);
+    SpaceEmoji? EmojiInSlot(int slot);
+    System.Windows.Media.ImageSource? EmojiImage(SpaceEmoji emoji);
+}
+
 /// <summary>(1.7.0) Uma reação com emoji embaixo de uma mensagem: quantas pessoas e se uma delas é você.</summary>
-public sealed class ReactionChip(int emoji, int count, bool mine) : RoomRowBase
+public sealed class ReactionChip(int emoji, int count, bool mine, IEmojiSource? source = null) : RoomRowBase
 {
     public int Index { get; } = emoji;
-    public string Emoji => ChatReactionSet.Emojis[Index];
+
+    /// <summary>(1.7.0) O emoji do servidor desta reação (null: é um emoji comum, ou o servidor não tem mais este emoji).</summary>
+    private SpaceEmoji? ServerEmoji => SpaceEmojis.TrySlotOfReaction(Index, out var slot) ? source?.EmojiInSlot(slot) : null;
+
+    /// <summary>A imagem do emoji do servidor, quando já chegou.</summary>
+    public System.Windows.Media.ImageSource? Image => ServerEmoji is { } emoji ? source?.EmojiImage(emoji) : null;
+    public bool HasImage => Image is not null;
+    public bool HasText => Image is null;
+
+    /// <summary>O emoji como texto: o comum, o ":nome:" do servidor enquanto a imagem não chega, ou "❔" se não é conhecido aqui.</summary>
+    public string Emoji => Index < ChatReactionSet.Emojis.Count ? ChatReactionSet.Emojis[Index] : ServerEmoji?.Code ?? "❔";
     public int Count { get; } = count;
     public bool Mine { get; } = mine;
     public string Tip => Mine ? "Você reagiu. Clique para tirar." : "Clique para reagir também.";

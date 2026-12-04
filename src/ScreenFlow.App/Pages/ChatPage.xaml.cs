@@ -12,6 +12,7 @@ using Microsoft.Win32;
 using ScreenFlow.App.Services;
 using ScreenFlow.App.Windows;
 using ScreenFlow.Core.Diagnostics;
+using ScreenFlow.Core.Presence;
 using ScreenFlow.Core.Room;
 using ScreenFlow.Infrastructure.Room;
 
@@ -274,6 +275,7 @@ public partial class ChatPage : UserControl, IShellPage
         {
             menu.Items.Add(MenuItemFor("Configurações da rede", "", () => _shell.OpenSettings(SettingsTab.Network)));
             menu.Items.Add(MenuItemFor("Adicionar um servidor…", "", () => AddServer()));
+            menu.Items.Add(MenuItemFor("Descobrir servidores na rede…", "", () => DiscoverServersWindow.Show(Window.GetWindow(this))));
             menu.IsOpen = true;
             return;
         }
@@ -307,7 +309,14 @@ public partial class ChatPage : UserControl, IShellPage
         return -1;
     }
 
-    private void AddServer_Click(object sender, RoutedEventArgs e) => AddServer();
+    private void AddServer_Click(object sender, RoutedEventArgs e)
+    {
+        // (1.7.0) O botão "+" oferece adicionar um servidor ou descobrir os públicos da rede.
+        var menu = new ContextMenu { PlacementTarget = sender as UIElement, Placement = System.Windows.Controls.Primitives.PlacementMode.Right };
+        menu.Items.Add(MenuItemFor("Adicionar um servidor…", "", () => AddServer()));
+        menu.Items.Add(MenuItemFor("Descobrir servidores na rede…", "", () => DiscoverServersWindow.Show(Window.GetWindow(this))));
+        menu.IsOpen = true;
+    }
 
     private void AddServer(ServerDialogs.AddMode mode = ServerDialogs.AddMode.Network)
     {
@@ -518,6 +527,16 @@ public partial class ChatPage : UserControl, IShellPage
         var menu = new ContextMenu { PlacementTarget = element };
         menu.Items.Add(MenuItemFor("Abrir o canal", "", () => AppServices.Room.SelectText(channel.Name)));
         if (channel.HasUnread) menu.Items.Add(MenuItemFor("Marcar como lido", "", () => channel.Unread = 0));
+        // (1.7.0) Avisos deste canal: só neste PC.
+        var notify = new MenuItem { Header = "Avisos deste canal" };
+        foreach (var mode in new[] { ChannelNotifyMode.All, ChannelNotifyMode.MentionsOnly, ChannelNotifyMode.Muted })
+        {
+            var picked = mode;
+            var item = new MenuItem { Header = ChannelNotifications.Label(mode), ToolTip = ChannelNotifications.Description(mode), IsCheckable = true, IsChecked = channel.NotifyMode == mode };
+            item.Click += (_, _) => AppServices.Room.Active.SetChannelNotify(channel, picked);
+            notify.Items.Add(item);
+        }
+        menu.Items.Add(notify);
         if (channel.CanEdit)
         {
             menu.Items.Add(new Separator());
@@ -1192,6 +1211,7 @@ public partial class ChatPage : UserControl, IShellPage
     private void OnDirectModeChanged()
     {
         SwitchComposer();
+        UpdateEmojiButton();
         _stickToBottom = true;
         ShowChannel();
         UpdateAll();

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -40,8 +41,65 @@ public partial class ChatPage
             var index = i;
             menu.Items.Add(MenuItemFor(ChatReactionSet.Emojis[i], "", () => React(row, index)));
         }
+        AddServerEmojiItems(menu.Items, row);
         menu.IsOpen = true;
     }
+
+    /// <summary>(1.7.0) Os emojis do servidor entram nas reações, depois dos comuns.</summary>
+    private void AddServerEmojiItems(ItemCollection items, ChatRow row)
+    {
+        if (_socialServer is not { IsSpace: true } server || row.Emojis is null) return;
+        var emojis = server.Emojis;
+        if (emojis.Count == 0) return;
+        items.Add(new Separator());
+        foreach (var emoji in emojis)
+        {
+            var reaction = emoji.ReactionIndex;
+            var item = new MenuItem { Header = emoji.Code };
+            if (server.EmojiImage(emoji) is { } image) item.Icon = new Image { Source = image, Width = 20, Height = 20 };
+            item.Click += (_, _) => React(row, reaction);
+            items.Add(item);
+        }
+    }
+
+    // ───────────────────────── Emojis do servidor ─────────────────────────
+
+    private Popup? _emojiPopup;
+
+    private void EmojiButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_socialServer is not { IsSpace: true } server || server.Emojis.Count == 0) return;
+        var grid = new WrapPanel { Width = 300, Margin = new Thickness(8) };
+        _emojiPopup = new Popup { PlacementTarget = EmojiButton, Placement = PlacementMode.Top, StaysOpen = false, AllowsTransparency = true };
+        foreach (var emoji in server.Emojis)
+        {
+            var picked = emoji;
+            var content = server.EmojiImage(emoji) is { } image
+                ? (UIElement)new Image { Source = image, Width = 28, Height = 28 }
+                : new TextBlock { Text = emoji.Code, FontSize = 11 };
+            var button = new Button { Content = content, Style = (Style)FindResource("GhostButton"), Width = 40, Height = 40, Padding = new Thickness(2), ToolTip = emoji.Code };
+            button.Click += (_, _) =>
+            {
+                _emojiPopup!.IsOpen = false;
+                var caret = Composer.CaretIndex;
+                var code = picked.Code + " ";
+                if (Composer.Text.Length + code.Length > Composer.MaxLength) return;
+                Composer.Text = Composer.Text.Insert(caret, code);
+                Composer.CaretIndex = caret + code.Length;
+                Composer.Focus();
+            };
+            grid.Children.Add(button);
+        }
+        var card = new Border { Child = grid, CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1), Margin = new Thickness(10) };
+        card.SetResourceReference(Border.BackgroundProperty, "SurfaceRaised");
+        card.SetResourceReference(Border.BorderBrushProperty, "BorderStrong");
+        _emojiPopup.Child = card;
+        _emojiPopup.IsOpen = true;
+    }
+
+    /// <summary>O botão de emojis só aparece num servidor que tem emojis (e não no privado).</summary>
+    private void UpdateEmojiButton()
+        => EmojiButton.Visibility = !DirectMode && _socialServer is { IsSpace: true } server && server.Emojis.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
     private void ReplyHover_Click(object sender, RoutedEventArgs e)
     {
@@ -64,6 +122,7 @@ public partial class ChatPage
             var index = i;
             reactions.Items.Add(MenuItemFor(ChatReactionSet.Emojis[i], "", () => React(message, index)));
         }
+        AddServerEmojiItems(reactions.Items, message);
         menu.Items.Add(reactions);
         menu.Items.Add(MenuItemFor(message.IsPinned ? "Soltar a mensagem" : "Fixar a mensagem", "", () => TogglePin(message)));
         if (server.RepliesTo(message).Count > 0) menu.Items.Add(MenuItemFor("Ver as respostas", "", () => ShowReplies(message)));

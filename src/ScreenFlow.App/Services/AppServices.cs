@@ -49,6 +49,11 @@ public static class AppServices
     private static PresenceService? _presence;
 
     /// <summary>(1.7.0) O status, a atividade detectada, os atalhos globais e os avisos deste PC. Criado na thread da interface.</summary>
+    private static PublicServerService? _publicServers;
+
+    /// <summary>(1.7.0) Servidores públicos na mesma rede: anunciar os seus e achar os dos outros.</summary>
+    public static PublicServerService PublicServers => _publicServers ??= new PublicServerService(System.Windows.Threading.Dispatcher.CurrentDispatcher);
+
     public static PresenceService Presence => _presence ??= new PresenceService(System.Windows.Threading.Dispatcher.CurrentDispatcher);
 
     private static DirectService? _direct;

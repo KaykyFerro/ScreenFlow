@@ -16,6 +16,73 @@ public class PresenceTests
         return read;
     }
 
+    [Fact]
+    public void CustomStatusTravelsAndIsCleaned()
+    {
+        var read = RoundTrip(new RoomPresence("Kayky", "1.7.0", PresenceFlags.Channels, CustomStatus: "🎮 jogando\n até tarde\u202E"));
+        Assert.Equal("🎮 jogando até tarde", read.CustomStatus);
+        Assert.Null(RoundTrip(new RoomPresence("Kayky", "1.7.0", PresenceFlags.Channels)).CustomStatus);
+    }
+
+    [Fact]
+    public void CustomStatusIsCutWithoutBreakingAnEmoji()
+    {
+        var clean = UserStatuses.CleanCustom(new string('a', 39) + "😀😀");
+        Assert.True(clean.Length <= UserStatuses.MaxCustomLength);
+        Assert.False(char.IsHighSurrogate(clean[^1]));
+        Assert.Equal(string.Empty, UserStatuses.CleanCustom("  \u202E \n"));
+    }
+
+    [Fact]
+    public void CustomStatusWithBadUtf8IsIgnored()
+    {
+        var packet = RoomPacket.Presence(Me, new RoomPresence("Kayky", "1.7.0", PresenceFlags.Channels, CustomStatus: "abc"));
+        var bad = packet.Concat(new byte[] { 10, 2, 0xC3, 0x28 }).ToArray();
+        Assert.True(RoomPacket.TryReadPresence(RoomPacket.Body(bad), out var read));
+        Assert.Equal("abc", read.CustomStatus);
+    }
+
+    [Theory]
+    [InlineData(ChannelNotifyMode.All, false, true)]
+    [InlineData(ChannelNotifyMode.All, true, true)]
+    [InlineData(ChannelNotifyMode.MentionsOnly, false, false)]
+    [InlineData(ChannelNotifyMode.MentionsOnly, true, true)]
+    [InlineData(ChannelNotifyMode.Muted, false, false)]
+    [InlineData(ChannelNotifyMode.Muted, true, false)]
+    public void ChannelNotifyModesDecideWhatCounts(ChannelNotifyMode mode, bool mentionsMe, bool counts)
+        => Assert.Equal(counts, ChannelNotifications.Counts(mode, mentionsMe));
+
+    [Fact]
+    public void ChannelNotifyChoicesAreKeyedAndNormalized()
+    {
+        var server = Guid.NewGuid();
+        Assert.Equal($"{server:N}|geral", ChannelNotifications.Key(server, " Geral "));
+        Assert.Equal("rede|geral", ChannelNotifications.Key(null, "geral"));
+        var map = new Dictionary<string, byte>
+        {
+            ["rede|geral"] = (byte)ChannelNotifyMode.Muted,
+            ["rede|todas"] = (byte)ChannelNotifyMode.All,   // o normal não é guardado
+            ["rede|lixo"] = 9,                               // modo que não existe
+            ["sem-barra"] = (byte)ChannelNotifyMode.Muted,
+            [new string('a', 200) + "|x"] = (byte)ChannelNotifyMode.Muted,
+        };
+        var clean = ChannelNotifications.Normalize(map);
+        Assert.Single(clean);
+        Assert.Equal(ChannelNotifyMode.Muted, ChannelNotifications.Get(clean, "rede|geral"));
+        Assert.Equal(ChannelNotifyMode.All, ChannelNotifications.Get(clean, "rede|outro"));
+        Assert.Equal(ChannelNotifyMode.All, ChannelNotifications.Get(null, "rede|geral"));
+        var many = Enumerable.Range(0, 2000).ToDictionary(n => $"rede|c{n}", _ => (byte)ChannelNotifyMode.MentionsOnly);
+        Assert.Equal(ChannelNotifications.MaxEntries, ChannelNotifications.Normalize(many).Count);
+    }
+
+    [Fact]
+    public void SettingsNormalizeDropsBadChannelChoices()
+    {
+        var settings = new AppSettings { ChannelNotifications = new Dictionary<string, byte> { ["rede|a"] = 2, ["x"] = 2 } };
+        settings.Normalize();
+        Assert.Equal(["rede|a"], settings.ChannelNotifications.Keys);
+    }
+
     [Theory]
     [InlineData(UserStatus.Available)]
     [InlineData(UserStatus.Idle)]
