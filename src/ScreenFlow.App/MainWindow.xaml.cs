@@ -185,6 +185,20 @@ public partial class MainWindow : Window
         nav.IsChecked = true;
         _navigating = false;
         CrumbPage.Text = title;
+        // (1.7.0) A Sala da rede ocupa a janela: o menu recolhe sozinho nela e volta como estava ao sair (se você não mexeu nele).
+        if (page is Pages.ChatPage)
+        {
+            if (!_compact)
+            {
+                _autoCompacted = true;
+                SetCompact(true);
+            }
+        }
+        else if (_autoCompacted)
+        {
+            _autoCompacted = false;
+            SetCompact(false);
+        }
         (page as IShellPage)?.OnShown();
 
         if (!AppServices.DemoMode)
@@ -575,7 +589,13 @@ public partial class MainWindow : Window
 
     // ───────────────────────── Janela ─────────────────────────
 
-    private void ToggleSidebar_Click(object sender, RoutedEventArgs e) => SetCompact(!_compact);
+    private bool _autoCompacted;
+
+    private void ToggleSidebar_Click(object sender, RoutedEventArgs e)
+    {
+        _autoCompacted = false; // o menu agora é escolha sua
+        SetCompact(!_compact);
+    }
 
     private void SetCompact(bool compact)
     {

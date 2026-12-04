@@ -325,7 +325,7 @@
 
     <!-- Como no Discord: os servidores na barra da esquerda (1.5.0), os canais do servidor aberto, a conversa do canal no
          meio e quem está nele à direita. Só a conversa rola; a caixa de escrever fica sempre embaixo. -->
-    <Grid Margin="24,18,24,24" MaxWidth="1680">
+    <Grid Margin="14,12,14,14">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="*"/>
