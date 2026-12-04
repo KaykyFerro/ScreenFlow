@@ -275,6 +275,7 @@ public static class PresenceSettingsDialog
         boxes.Children.Add(HotkeyRow(HotkeyAction.ToggleMute, () => settings.MuteHotkey, v => settings.MuteHotkey = v));
         boxes.Children.Add(HotkeyRow(HotkeyAction.ToggleDeafen, () => settings.DeafenHotkey, v => settings.DeafenHotkey = v));
         boxes.Children.Add(HotkeyRow(HotkeyAction.ToggleDoNotDisturb, () => settings.DoNotDisturbHotkey, v => settings.DoNotDisturbHotkey = v));
+        boxes.Children.Add(HotkeyRow(HotkeyAction.ToggleBroadcast, () => settings.BroadcastHotkey, v => settings.BroadcastHotkey = v));
         body.Children.Add(boxes);
         body.Children.Add(problem);
         Action refresh = () =>

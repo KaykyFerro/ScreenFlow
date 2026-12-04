@@ -197,12 +197,14 @@ public class PresenceTests
         Assert.True(defaults.ShowActivity);
         Assert.False(defaults.GlobalHotkeys);
         Assert.Equal(PresenceRules.DefaultIdleMinutes, defaults.AutoIdleMinutes);
-        var bad = new AppSettings { Status = (UserStatus)99, AutoIdleMinutes = 100000, MuteHotkey = "M", DeafenHotkey = "shift+ctrl+d", DoNotDisturbHotkey = "lixo" };
+        var bad = new AppSettings { Status = (UserStatus)99, AutoIdleMinutes = 100000, MuteHotkey = "M", DeafenHotkey = "shift+ctrl+d", DoNotDisturbHotkey = "lixo", BroadcastHotkey = "Ctrl+alt+b" };
         bad.Normalize();
         Assert.Equal(UserStatus.Available, bad.Status);
         Assert.Equal(PresenceRules.MaxIdleMinutes, bad.AutoIdleMinutes);
         Assert.Equal(string.Empty, bad.MuteHotkey);
         Assert.Equal("Ctrl+Shift+D", bad.DeafenHotkey);
         Assert.Equal(string.Empty, bad.DoNotDisturbHotkey);
+        Assert.Equal("Ctrl+Alt+B", bad.BroadcastHotkey);
+        Assert.Equal(string.Empty, defaults.BroadcastHotkey);
     }
 }

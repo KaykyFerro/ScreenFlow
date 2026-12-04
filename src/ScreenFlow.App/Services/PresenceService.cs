@@ -9,7 +9,7 @@ using ScreenFlow.Core.Room;
 namespace ScreenFlow.App.Services;
 
 /// <summary>Os atalhos globais do app.</summary>
-public enum HotkeyAction { ToggleMute = 1, ToggleDeafen = 2, ToggleDoNotDisturb = 3 }
+public enum HotkeyAction { ToggleMute = 1, ToggleDeafen = 2, ToggleDoNotDisturb = 3, ToggleBroadcast = 4 }
 
 /// <summary>
 /// (1.7.0) Presença deste PC: o status (Disponível, Ausente, Não perturbar, Invisível), a atividade detectada (o programa
@@ -74,6 +74,9 @@ public sealed class PresenceService
 
     /// <summary>O status, a atividade ou os atalhos mudaram.</summary>
     public event Action? Changed;
+
+    /// <summary>(1.7.0) O atalho de transmissão foi usado: a janela principal liga ou desliga a transmissão.</summary>
+    public event Action? ToggleBroadcastRequested;
 
     /// <summary>Um atalho global foi usado: o texto que o app pode mostrar ("Microfone desligado").</summary>
     public event Action<string>? Feedback;
@@ -262,6 +265,7 @@ public sealed class PresenceService
         Add(HotkeyAction.ToggleMute, settings.MuteHotkey);
         Add(HotkeyAction.ToggleDeafen, settings.DeafenHotkey);
         Add(HotkeyAction.ToggleDoNotDisturb, settings.DoNotDisturbHotkey);
+        Add(HotkeyAction.ToggleBroadcast, settings.BroadcastHotkey);
         var failed = _hotkeys.Apply(wanted);
         SetHotkeyProblem(failed.Count == 0 ? string.Empty
             : "Outro programa já usa: " + string.Join(", ", wanted.Where(w => failed.Contains(w.Item1)).Select(w => $"{ActionLabel((HotkeyAction)w.Item1)} ({w.Item2})")) + ". Escolha outra combinação.");
@@ -281,6 +285,7 @@ public sealed class PresenceService
     {
         HotkeyAction.ToggleMute => "Ligar ou desligar o microfone",
         HotkeyAction.ToggleDeafen => "Ensurdecer ou voltar a ouvir",
+        HotkeyAction.ToggleBroadcast => "Iniciar ou parar a transmissão",
         _ => "Não perturbar",
     };
 
@@ -296,6 +301,10 @@ public sealed class PresenceService
             case HotkeyAction.ToggleDeafen:
                 room.ToggleDeafen();
                 Feedback?.Invoke(room.Deafened ? "Som desligado (você também fica mudo)." : "Som ligado.");
+                break;
+            case HotkeyAction.ToggleBroadcast:
+                // Quem sabe iniciar ou parar a transmissão é a janela principal (a tela de transmissão é dela).
+                ToggleBroadcastRequested?.Invoke();
                 break;
             case HotkeyAction.ToggleDoNotDisturb:
                 var on = Chosen != UserStatus.DoNotDisturb;

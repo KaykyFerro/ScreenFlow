@@ -82,6 +82,7 @@ public partial class MainWindow : Window
         {
             AppServices.Presence.Changed += UpdateProfile;
             AppServices.Presence.Feedback += message => Toast(message, ToastKind.Info);
+            AppServices.Presence.ToggleBroadcastRequested += () => Dispatcher.BeginInvoke(ToggleBroadcastFromHotkey);
             AppServices.Presence.Start();
         }
         UpdateProfile();
@@ -707,6 +708,25 @@ public partial class MainWindow : Window
             _tray.ShowBalloon("O ScreenFlow continua aberto aqui",
                 "Clique no ícone para voltar. Para fechar de vez, clique com o botão direito no ícone e escolha Sair do ScreenFlow.", quiet: true);
         }
+    }
+
+    /// <summary>(1.7.0) Atalho global de transmissão: encerra a que está no ar, ou abre a tela de transmissão e começa com o que está escolhido nela.</summary>
+    private void ToggleBroadcastFromHotkey()
+    {
+        if (_cleanedUp || AppServices.DemoMode) return;
+        if (IsTransmitting)
+        {
+            _ = TransmitPage.StopAsync(TransmitPage.StopKind.Ended);
+            Toast("Transmissão encerrada.", ToastKind.Info);
+            return;
+        }
+        ShowFromTray(TransmitPage);
+        // Espera a tela de transmissão carregar as escolhas (fonte, qualidade, rede) antes de começar.
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, async () =>
+        {
+            if (!await TransmitPage.StartFromHotkeyAsync())
+                Toast("Escolha o que transmitir e clique em Iniciar.", ToastKind.Info);
+        });
     }
 
     /// <summary>Volta da bandeja (ou traz para a frente), opcionalmente já numa página.</summary>

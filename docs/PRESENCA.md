@@ -27,7 +27,7 @@ O que existe no código desta branch (nada aqui é plano):
 ## Atalhos globais
 - Desligados até a pessoa ligar. Registrados pelo Windows (`RegisterHotKey`, numa janela só de mensagens): não leem o teclado. Exigem pelo menos Ctrl, Alt, Shift ou Win.
 - Ações: ligar/desligar o microfone (Ctrl+Shift+M), ensurdecer (Ctrl+Shift+D) e Não perturbar (sem atalho por padrão). Combinação já usada por outro programa gera um aviso no sininho.
-- **Não feito:** iniciar e parar a transmissão por atalho (depende da tela de transmissão, que é da parte 3). `HotkeyAction` está pronto para receber essa ação.
+- **Iniciar ou parar a transmissão** (`BroadcastHotkey`, vazio por padrão): com transmissão no ar, encerra; sem, abre a tela de Transmissão e começa com o que está escolhido nela (se a tela ainda não carregou, avisa para clicar em Iniciar). Ligado na integração; não testado num PC de verdade.
 
 ## Avisos
 - Não perturbar corta som, aviso na tela e notificação do Windows de mensagens diretas, mensagens de canal e "fulano começou a transmitir". As mensagens continuam chegando no chat.

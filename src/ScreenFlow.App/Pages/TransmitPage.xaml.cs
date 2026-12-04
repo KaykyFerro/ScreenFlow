@@ -749,6 +749,14 @@ public partial class TransmitPage : UserControl, IShellPage
 
     private async void Start_Click(object sender, RoutedEventArgs e) => await StartAsync();
 
+    /// <summary>(1.7.0) Começa pelo atalho global. false: a tela ainda não carregou as escolhas (ou já está no ar) e a pessoa precisa clicar em Iniciar.</summary>
+    public async Task<bool> StartFromHotkeyAsync()
+    {
+        if (!_loaded || _session is not null || _starting) return false;
+        await StartAsync();
+        return _session is not null;
+    }
+
     private async Task StartAsync()
     {
         if (_session is not null || _starting) return;

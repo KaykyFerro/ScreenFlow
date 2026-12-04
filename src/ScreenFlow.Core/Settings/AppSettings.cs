@@ -37,6 +37,8 @@ public sealed class AppSettings
     public string MuteHotkey { get; set; } = "Ctrl+Shift+M";
     public string DeafenHotkey { get; set; } = "Ctrl+Shift+D";
     public string DoNotDisturbHotkey { get; set; } = string.Empty;
+    /// <summary>(1.7.0) Atalho global que inicia e para a transmissão (vazio: desligado).</summary>
+    public string BroadcastHotkey { get; set; } = string.Empty;
     /// <summary>Aviso na tela e na bandeja para mensagem direta, mensagem de canal e quando alguém começa a transmitir.</summary>
     public bool NotifyDirectMessages { get; set; } = true;
     public bool NotifyChannelMessages { get; set; } = true;
@@ -380,6 +382,7 @@ public sealed class AppSettings
         MuteHotkey = Presence.HotkeySpec.Clean(MuteHotkey);
         DeafenHotkey = Presence.HotkeySpec.Clean(DeafenHotkey);
         DoNotDisturbHotkey = Presence.HotkeySpec.Clean(DoNotDisturbHotkey);
+        BroadcastHotkey = Presence.HotkeySpec.Clean(BroadcastHotkey);
         CaptureRegion = CaptureRegion?.Clean();
         CaptureMasks = (CaptureMasks ?? []).Where(m => m is not null).Select(m => m.Clean()).OfType<RelativeRect>().Take(CaptureArea.MaxMasks - 1).ToList();
         VoiceSensitivity = Math.Clamp(VoiceSensitivity, 0, 1);
