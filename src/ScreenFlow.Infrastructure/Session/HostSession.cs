@@ -315,6 +315,17 @@ public sealed partial class HostSession : IAsyncDisposable
         return outcome;
     }
 
+    /// <summary>(1.7.7) Liga ou desliga só o controle de jogo de uma pessoa (mouse e teclado ficam como estão). Mesmas regras do <see cref="GrantControl"/>.</summary>
+    public GrantOutcome? SetGamepadControl(Guid viewerId, bool enabled)
+    {
+        if (RemoteInput is not { } control || !_viewers.TryGetValue(viewerId, out var viewer)
+            || viewer.State != ViewerState.Streaming || viewer.IsServer || viewer.IsSelf || !viewer.RemoteInput) return null;
+        var outcome = control.SetGamepad(viewerId, viewer.Name, enabled, viewer.Member);
+        if (outcome != GrantOutcome.NotAllowed)
+            SendQuietly(viewer, new ControlGrantMessage((int)control.ScopeOf(viewerId), outcome == GrantOutcome.GrantedWithoutGamepad ? ControlGrantMessage.NoteNoGamepadDriver : null));
+        return outcome;
+    }
+
     /// <summary>
     /// Corta o mouse e o teclado de uma pessoa. Com <paramref name="includeGamepad"/> (botão "Cortar" de quem transmite), o
     /// controle de jogo que vale sem pedir também sai, até o host liberar de novo.

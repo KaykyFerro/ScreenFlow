@@ -28,6 +28,11 @@ Quem transmite pode deixar uma pessoa que assiste mexer no PC dele: mouse, tecla
   (1.7.6) O ponteiro de quem transmite não fica mais preso na seta: um relógio de 1 s solta o botão de quem some por 10 s
   ou segura por mais de 30 s (mesmo mexendo o mouse) e devolve o ponteiro; e no fim do clique o ponteiro só volta ao lugar
   de antes se o host não tiver mexido o próprio mouse no meio.
+- **Religar o controle de jogo de uma pessoa ao liberar o acesso** (1.7.7): cada cartão da janela do controle remoto tem a caixa
+  "Controle de jogo" junto de Mouse e Teclado. Marcada e com **Liberar**, o controle de jogo daquela pessoa volta, mesmo depois
+  do botão **Cortar** ou da tecla de pânico, sem religar o de todo mundo (isso continua sendo o botão "Religar o controle de jogo
+  de quem assiste"). Desmarcada, só o controle de jogo dela fica desligado (mouse e teclado seguem). Vale o mesmo cargo
+  ("Pedir controle remoto") e o mesmo limite de 4 controles virtuais; o botão Xbox continua bloqueado sem mouse e teclado liberados.
 - **Ver a própria tela não controla** (1.7.6): quem transmite e abre "Ver a minha tela" não pede nem recebe controle (o
   clique cairia no próprio vídeo, que mostra a própria tela, num espelho dentro do espelho). O botão não aparece e o host
   ignora pedido e entrada vindos da própria tela.
