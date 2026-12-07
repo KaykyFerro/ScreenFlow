@@ -534,7 +534,7 @@
             </Grid.ColumnDefinitions>
 
             <!-- (1.7.1) A coluna da esquerda: os canais (ou o Início) e, embaixo, a voz conectada e o seu cartão, como na prévia -->
-            <Grid x:Name="LeftColumn" Background="{DynamicResource Sidebar}">
+            <Grid x:Name="LeftColumn" Background="{DynamicResource PanelGlass}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
@@ -1630,7 +1630,7 @@
             </Popup>
 
             <!-- ───────────── (1.7.1) Membros: Atividade em cima e as pessoas agrupadas pelo cargo ───────────── -->
-            <Border x:Name="PeopleCard" Grid.Column="4" Background="{DynamicResource Sidebar}" BorderBrush="{DynamicResource Divider}" BorderThickness="1,0,0,0">
+            <Border x:Name="PeopleCard" Grid.Column="4" Background="{DynamicResource PanelGlass}" BorderBrush="{DynamicResource Divider}" BorderThickness="1,0,0,0">
                 <ScrollViewer Style="{StaticResource PageScroll}">
                     <StackPanel Margin="8,4,8,10">
                         <StackPanel x:Name="ActivityPanel" Visibility="Collapsed">
@@ -1706,7 +1706,7 @@
             </Border>
 
             <!-- ───────────── (1.5.0) Quem é a pessoa da conversa privada ───────────── -->
-            <Border x:Name="DirectProfileCard" Grid.Column="4" Background="{DynamicResource Sidebar}" BorderBrush="{DynamicResource Divider}" BorderThickness="1,0,0,0" Visibility="Collapsed">
+            <Border x:Name="DirectProfileCard" Grid.Column="4" Background="{DynamicResource PanelGlass}" BorderBrush="{DynamicResource Divider}" BorderThickness="1,0,0,0" Visibility="Collapsed">
                 <ScrollViewer Style="{StaticResource PageScroll}">
                     <StackPanel Margin="20,24,20,20">
                         <Grid Width="72" Height="72" HorizontalAlignment="Center">

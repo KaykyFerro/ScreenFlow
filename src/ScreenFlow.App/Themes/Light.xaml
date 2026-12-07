@@ -84,6 +84,25 @@
         <GradientStop Color="#1A091127" Offset="1"/>
     </LinearGradientBrush>
 
+    <!-- Visual neon (1.7.8) -->
+    <Color x:Key="AccentColor">#1FD99A</Color>
+    <SolidColorBrush x:Key="PanelGlass" Color="#B3FFFFFF"/>
+    <SolidColorBrush x:Key="CardGlass" Color="#CCFFFFFF"/>
+    <SolidColorBrush x:Key="CardGlassRaised" Color="#D9F0F3F9"/>
+    <LinearGradientBrush x:Key="WindowGradient" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#DCE8F7" Offset="0"/>
+        <GradientStop Color="#EEF2F9" Offset="0.55"/>
+        <GradientStop Color="#E3EEF2" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="CardEdge" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#661FD99A" Offset="0"/>
+        <GradientStop Color="#3322D3EE" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="NeonBorder" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#1FD99A" Offset="0"/>
+        <GradientStop Color="#22B8D3" Offset="1"/>
+    </LinearGradientBrush>
+
     <SolidColorBrush x:Key="Overlay" Color="#99E8EDF5"/>
     <SolidColorBrush x:Key="Shadow" Color="#5B6B8C"/>
     <SolidColorBrush x:Key="VideoBackground" Color="#000000"/>
