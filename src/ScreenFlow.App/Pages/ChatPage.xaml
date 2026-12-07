@@ -44,7 +44,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="Root" CornerRadius="6" Height="34" Padding="10,0" Margin="0,1" Background="Transparent">
+                        <Border x:Name="Root" CornerRadius="6" Height="34" Padding="10,0" Margin="0,1" Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource Icon}" Text="{TemplateBinding Tag}" FontSize="15" Width="18" VerticalAlignment="Center"/>
                                 <ContentPresenter Margin="10,0,0,0" VerticalAlignment="Center" TextElement.FontSize="14"/>
@@ -56,7 +56,13 @@
                                 <Setter Property="Foreground" Value="{DynamicResource Text}"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource SurfaceRaised}"/>
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource AccentSoft}"/>
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource NeonBorder}"/>
+                                <Setter TargetName="Root" Property="Effect">
+                                    <Setter.Value>
+                                        <DropShadowEffect BlurRadius="12" ShadowDepth="0" Opacity="0.5" Color="{DynamicResource AccentColor}"/>
+                                    </Setter.Value>
+                                </Setter>
                                 <Setter Property="Foreground" Value="{DynamicResource Text}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
