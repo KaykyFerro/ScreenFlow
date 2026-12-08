@@ -5,7 +5,7 @@
         xmlns:windows="clr-namespace:ScreenFlow.App.Windows"
         Title="ScreenFlow" Width="1320" Height="860" MinWidth="1000" MinHeight="660"
         WindowStartupLocation="CenterScreen" Icon="Assets/screenflow.ico"
-        Background="{DynamicResource Background}" Foreground="{DynamicResource Text}"
+        Background="{DynamicResource WindowGradient}" Foreground="{DynamicResource Text}"
         FontFamily="{DynamicResource FontUi}" FontSize="{DynamicResource FontSizeBody}"
         TextOptions.TextFormattingMode="Ideal" UseLayoutRounding="True"
         Closing="Window_Closing" StateChanged="Window_StateChanged">
@@ -244,7 +244,7 @@
                         <ColumnDefinition Width="210"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
-                    <Border Background="{DynamicResource Sidebar}" BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,1,0" CornerRadius="12,0,0,12">
+                    <Border Background="{DynamicResource PanelGlass}" BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,1,0" CornerRadius="12,0,0,12">
                         <ScrollViewer Style="{StaticResource PageScroll}">
                             <StackPanel x:Name="SettingsNav" Margin="10,14,10,14">
                                 <RadioButton GroupName="settingsNav" Style="{StaticResource SettingsNavItem}" Content="Perfil" Tag="profile" Click="SettingsNav_Click"/>

@@ -44,7 +44,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="Root" CornerRadius="6" Height="34" Padding="10,0" Margin="0,1" Background="Transparent">
+                        <Border x:Name="Root" CornerRadius="6" Height="34" Padding="10,0" Margin="0,1" Background="Transparent" BorderBrush="Transparent" BorderThickness="1">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Style="{StaticResource Icon}" Text="{TemplateBinding Tag}" FontSize="15" Width="18" VerticalAlignment="Center"/>
                                 <ContentPresenter Margin="10,0,0,0" VerticalAlignment="Center" TextElement.FontSize="14"/>
@@ -56,7 +56,13 @@
                                 <Setter Property="Foreground" Value="{DynamicResource Text}"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource SurfaceRaised}"/>
+                                <Setter TargetName="Root" Property="Background" Value="{DynamicResource AccentSoft}"/>
+                                <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource NeonBorder}"/>
+                                <Setter TargetName="Root" Property="Effect">
+                                    <Setter.Value>
+                                        <DropShadowEffect BlurRadius="12" ShadowDepth="0" Opacity="0.5" Color="{DynamicResource AccentColor}"/>
+                                    </Setter.Value>
+                                </Setter>
                                 <Setter Property="Foreground" Value="{DynamicResource Text}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -534,7 +540,7 @@
             </Grid.ColumnDefinitions>
 
             <!-- (1.7.1) A coluna da esquerda: os canais (ou o Início) e, embaixo, a voz conectada e o seu cartão, como na prévia -->
-            <Grid x:Name="LeftColumn" Background="{DynamicResource Sidebar}">
+            <Grid x:Name="LeftColumn" Background="{DynamicResource PanelGlass}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
@@ -1630,7 +1636,7 @@
             </Popup>
 
             <!-- ───────────── (1.7.1) Membros: Atividade em cima e as pessoas agrupadas pelo cargo ───────────── -->
-            <Border x:Name="PeopleCard" Grid.Column="4" Background="{DynamicResource Sidebar}" BorderBrush="{DynamicResource Divider}" BorderThickness="1,0,0,0">
+            <Border x:Name="PeopleCard" Grid.Column="4" Background="{DynamicResource PanelGlass}" BorderBrush="{DynamicResource Divider}" BorderThickness="1,0,0,0">
                 <ScrollViewer Style="{StaticResource PageScroll}">
                     <StackPanel Margin="8,4,8,10">
                         <StackPanel x:Name="ActivityPanel" Visibility="Collapsed">
@@ -1706,7 +1712,7 @@
             </Border>
 
             <!-- ───────────── (1.5.0) Quem é a pessoa da conversa privada ───────────── -->
-            <Border x:Name="DirectProfileCard" Grid.Column="4" Background="{DynamicResource Sidebar}" BorderBrush="{DynamicResource Divider}" BorderThickness="1,0,0,0" Visibility="Collapsed">
+            <Border x:Name="DirectProfileCard" Grid.Column="4" Background="{DynamicResource PanelGlass}" BorderBrush="{DynamicResource Divider}" BorderThickness="1,0,0,0" Visibility="Collapsed">
                 <ScrollViewer Style="{StaticResource PageScroll}">
                     <StackPanel Margin="20,24,20,20">
                         <Grid Width="72" Height="72" HorizontalAlignment="Center">

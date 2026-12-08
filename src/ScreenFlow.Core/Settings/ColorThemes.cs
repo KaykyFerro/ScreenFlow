@@ -41,6 +41,7 @@ public static class ColorThemes
         "Background", "Sidebar", "Surface", "SurfaceRaised", "SurfaceHover", "SurfaceSunken", "Border", "BorderStrong", "Divider",
         "Text", "TextMuted", "TextSubtle",
         "Accent", "AccentHover", "AccentPressed", "AccentText", "OnAccent", "AccentSoft", "AccentBorder", "Overlay",
+        "PanelGlass", "CardGlass", "CardGlassRaised",
     ];
 
     /// <summary>Os degradês que um tema troca, com quantos pontos cada um tem nos dicionários de tema.</summary>
@@ -50,6 +51,9 @@ public static class ColorThemes
         ["AccentGradientHover"] = 2,
         ["BrandGradient"] = 3,
         ["PageGlow"] = 3,
+        ["WindowGradient"] = 3,
+        ["CardEdge"] = 2,
+        ["NeonBorder"] = 2,
     };
 
     /// <summary>O tema com este id (null: id desconhecido ou vazio).</summary>
@@ -93,6 +97,13 @@ public static class ColorThemes
             gradients["AccentGradientHover"] = [Shift(accent, +0.13), Shift(neighbor, +0.08)];
             gradients["BrandGradient"] = [accent, neighbor, far];
             gradients["PageGlow"] = [WithAlpha(accent, 0x1A), WithAlpha(neighbor, 0x0A), WithAlpha(solids["Background"], 0x00)];
+            // Visual neon (1.7.8): fundo em degradê da cor do tema, cartões translúcidos com borda suave e contorno brilhante.
+            gradients["WindowGradient"] = [FromHsl(hue, tint, 0.15), FromHsl(hue, tint, 0.075), FromHsl(hue + 22, tint, 0.105)];
+            gradients["CardEdge"] = [WithAlpha(Shift(accent, +0.1), 0x66), WithAlpha(neighbor, 0x26)];
+            gradients["NeonBorder"] = [Shift(accent, +0.08), Shift(neighbor, +0.04)];
+            solids["PanelGlass"] = WithAlpha(solids["Sidebar"], 0x8C);
+            solids["CardGlass"] = WithAlpha(solids["Surface"], 0x99);
+            solids["CardGlassRaised"] = WithAlpha(solids["SurfaceRaised"], 0xA6);
         }
         else
         {
@@ -117,6 +128,12 @@ public static class ColorThemes
             gradients["AccentGradientHover"] = [Shift(accent, +0.07), Shift(neighbor, +0.07)];
             gradients["BrandGradient"] = [Shift(accent, -0.08), Shift(neighbor, -0.08), Shift(far, -0.08)];
             gradients["PageGlow"] = [WithAlpha(accent, 0x26), WithAlpha(neighbor, 0x10), WithAlpha(solids["Background"], 0x00)];
+            gradients["WindowGradient"] = [FromHsl(hue, tint, 0.9), FromHsl(hue, tint * 0.9, 0.95), FromHsl(hue + 22, tint, 0.92)];
+            gradients["CardEdge"] = [WithAlpha(Shift(accent, -0.05), 0x66), WithAlpha(neighbor, 0x33)];
+            gradients["NeonBorder"] = [Shift(accent, -0.05), Shift(neighbor, -0.05)];
+            solids["PanelGlass"] = WithAlpha(solids["Sidebar"], 0xB3);
+            solids["CardGlass"] = WithAlpha(solids["Surface"], 0xCC);
+            solids["CardGlassRaised"] = WithAlpha(solids["SurfaceRaised"], 0xD9);
         }
         // O texto em cima do destaque (botões): escuro no tom do tema ou branco, o que contrastar mais.
         var darkInk = FromHsl(hue, 0.8, 0.08);

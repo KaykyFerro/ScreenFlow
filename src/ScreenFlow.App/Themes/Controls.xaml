@@ -89,16 +89,16 @@
 
     <!-- ───────────────────────── Superfícies ───────────────────────── -->
     <Style x:Key="Card" TargetType="Border">
-        <Setter Property="Background" Value="{DynamicResource Surface}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
+        <Setter Property="Background" Value="{DynamicResource CardGlass}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource CardEdge}"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="CornerRadius" Value="{DynamicResource RadiusXl}"/>
         <Setter Property="Padding" Value="{DynamicResource CardPadding}"/>
         <Setter Property="Margin" Value="{DynamicResource StackGap}"/>
     </Style>
     <Style x:Key="InsetCard" TargetType="Border">
-        <Setter Property="Background" Value="{DynamicResource SurfaceRaised}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
+        <Setter Property="Background" Value="{DynamicResource CardGlassRaised}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource CardEdge}"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="CornerRadius" Value="{DynamicResource RadiusLg}"/>
         <Setter Property="Padding" Value="16,14"/>
@@ -434,7 +434,12 @@
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="Root" Property="Background" Value="{DynamicResource AccentSoft}"/>
-                            <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource AccentBorder}"/>
+                            <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource NeonBorder}"/>
+                            <Setter TargetName="Root" Property="Effect">
+                                <Setter.Value>
+                                    <DropShadowEffect BlurRadius="14" ShadowDepth="0" Opacity="0.55" Color="{DynamicResource AccentColor}"/>
+                                </Setter.Value>
+                            </Setter>
                             <Setter Property="Foreground" Value="{DynamicResource AccentText}"/>
                         </Trigger>
                         <Trigger Property="Uid" Value="badge">
@@ -853,7 +858,11 @@
                             <Thumb>
                                 <Thumb.Template>
                                     <ControlTemplate TargetType="Thumb">
-                                        <Ellipse Width="16" Height="16" Fill="#FFFFFF" Stroke="{DynamicResource Accent}" StrokeThickness="2"/>
+                                        <Ellipse Width="16" Height="16" Fill="#FFFFFF" Stroke="{DynamicResource NeonBorder}" StrokeThickness="2">
+                                            <Ellipse.Effect>
+                                                <DropShadowEffect BlurRadius="10" ShadowDepth="0" Opacity="0.7" Color="{DynamicResource AccentColor}"/>
+                                            </Ellipse.Effect>
+                                        </Ellipse>
                                     </ControlTemplate>
                                 </Thumb.Template>
                             </Thumb>
@@ -874,7 +883,11 @@
                 <ControlTemplate TargetType="ProgressBar">
                     <Grid ClipToBounds="True">
                         <Border x:Name="PART_Track" Background="{TemplateBinding Background}" CornerRadius="4"/>
-                        <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}" CornerRadius="4" HorizontalAlignment="Left"/>
+                        <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}" CornerRadius="4" HorizontalAlignment="Left">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="8" ShadowDepth="0" Opacity="0.45" Color="{DynamicResource AccentColor}"/>
+                            </Border.Effect>
+                        </Border>
                         <!-- Indeterminado: um trecho do gradiente corre pela barra -->
                         <Border x:Name="Runner" Background="{TemplateBinding Foreground}" CornerRadius="4" Width="110" HorizontalAlignment="Left" Visibility="Collapsed">
                             <Border.RenderTransform>

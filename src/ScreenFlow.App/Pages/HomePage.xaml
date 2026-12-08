@@ -219,7 +219,7 @@
         </Grid>
 
         <!-- ───────────── Ativo agora ───────────── -->
-        <Border x:Name="ActivePanel" Grid.Column="1" BorderBrush="{DynamicResource Divider}" BorderThickness="1,0,0,0" Background="{DynamicResource Sidebar}">
+        <Border x:Name="ActivePanel" Grid.Column="1" BorderBrush="{DynamicResource Divider}" BorderThickness="1,0,0,0" Background="{DynamicResource PanelGlass}">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>

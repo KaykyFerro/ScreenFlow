@@ -55,6 +55,8 @@ public static class ThemeManager
             brush.Freeze();
             dictionary[key] = brush;
         }
+        // Cor do brilho neon (efeitos de sombra precisam de Color, não de brush).
+        if (palette.Solids.TryGetValue("Accent", out var accent)) dictionary["AccentColor"] = ToColor(accent);
         foreach (var (key, colors) in palette.Gradients)
         {
             if (dictionary[key] is not GradientBrush original || original.GradientStops.Count != colors.Length) continue;
