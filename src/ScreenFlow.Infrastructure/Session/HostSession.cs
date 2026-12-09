@@ -914,7 +914,7 @@ public sealed partial class HostSession : IAsyncDisposable
     {
         // Lê os "keepalive" dos viewers (abrem o firewall deles para o nosso tráfego) e descarta.
         var buffer = new byte[2048];
-        EndPoint any = new IPEndPoint(IPAddress.Any, 0);
+        EndPoint any = MediaEndpoints.AnyEndPoint(_udp!);
         while (!_cancellation.IsCancellationRequested)
         {
             try { await _udp!.ReceiveFromAsync(buffer, SocketFlags.None, any, _cancellation.Token); }
@@ -1589,7 +1589,7 @@ public sealed partial class HostSession : IAsyncDisposable
             Client = client;
             Stream = stream;
             MediaEndpoint = mediaEndpoint;
-            MediaAddress = mediaEndpoint.Serialize();
+            MediaAddress = MediaEndpoints.Serialize(mediaEndpoint); // na família do socket de mídia (IPv6 dual-mode quando há)
             Address = address;
             Cipher = new PacketCipher(key, salt);
             _hello = hello;

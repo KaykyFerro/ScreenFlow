@@ -13,7 +13,13 @@ public sealed class MediaSender
     private readonly Socket _socket;
     private readonly ThreadLocal<byte[]> _buffer = new(() => new byte[MediaHeader.Size + 8192 + PacketCipher.TagSize]);
 
-    public MediaSender(Socket socket) => _socket = socket;
+    private readonly bool _ipv6;
+
+    public MediaSender(Socket socket)
+    {
+        _socket = socket;
+        _ipv6 = socket.AddressFamily == AddressFamily.InterNetworkV6;
+    }
 
     public long BytesSent;
 
@@ -29,6 +35,9 @@ public sealed class MediaSender
         var buffer = _buffer.Value!;
         header.Write(buffer);
         var length = MediaHeader.Size + payload.Length + PacketCipher.TagSize;
+        // O endereço normal já vem serializado na família do socket (MediaEndpoints.Serialize); um IPv4 puro que alguém
+        // serializou à mão ainda funciona, convertido aqui (aloca, mas só nesse caminho raro).
+        if (_ipv6 && target.Family == AddressFamily.InterNetwork) target = MediaEndpoints.Serialize(MediaEndpoints.Normalize(target), ipv6: true);
         try
         {
             cipher.Encrypt(header.PacketNumber, buffer.AsSpan(0, MediaHeader.Size), payload, buffer.AsSpan(MediaHeader.Size, payload.Length + PacketCipher.TagSize));
@@ -39,17 +48,31 @@ public sealed class MediaSender
         catch (ObjectDisposedException) { /* viewer desconectou durante o envio */ }
     }
 
+    /// <summary>
+    /// Socket UDP de mídia. Com IPv6 disponível é um socket IPv6 em modo dual (IPv4 e IPv6 no mesmo socket; o IPv4 aparece
+    /// como endereço mapeado, ver <see cref="MediaEndpoints"/>); sem IPv6, IPv4 como sempre.
+    /// </summary>
     public static Socket CreateUdp(IPAddress bind, int port)
     {
-        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp)
+        var ipv6 = MediaEndpoints.UseIPv6;
+        var socket = new Socket(ipv6 ? AddressFamily.InterNetworkV6 : AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp)
         {
             SendBufferSize = 8 * 1024 * 1024,
             ReceiveBufferSize = 16 * 1024 * 1024,
         };
-        // Evita que um ICMP "porta inacessível" derrube o socket inteiro no Windows (SIO_UDP_CONNRESET).
-        if (OperatingSystem.IsWindows())
-            try { socket.IOControl(-1744830452, [0, 0, 0, 0], null); } catch { }
-        socket.Bind(new IPEndPoint(bind, port));
+        try
+        {
+            if (ipv6) socket.DualMode = true; // antes do Bind
+            // Evita que um ICMP "porta inacessível" derrube o socket inteiro no Windows (SIO_UDP_CONNRESET).
+            if (OperatingSystem.IsWindows())
+                try { socket.IOControl(-1744830452, [0, 0, 0, 0], null); } catch { }
+            socket.Bind(new IPEndPoint(MediaEndpoints.ForBind(bind), port));
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
         return socket;
     }
 }

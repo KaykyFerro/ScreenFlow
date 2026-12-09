@@ -511,7 +511,7 @@ public sealed class ViewerSession : IAsyncDisposable
         private readonly ViewerSession _owner;
         private readonly NetworkStream _stream;
         private readonly Socket _udp;
-        private readonly IPEndPoint _hostMedia;
+        private readonly SocketAddress _hostMedia;
         private readonly PacketCipher _cipher;
         private readonly FrameReassembler _reassembler = new();
         private readonly object _reassemblyGate = new();
@@ -557,7 +557,7 @@ public sealed class ViewerSession : IAsyncDisposable
             _owner = owner;
             _stream = stream;
             _udp = udp;
-            _hostMedia = hostMedia;
+            _hostMedia = MediaEndpoints.Serialize(hostMedia);
             _cipher = cipher;
             _config = config;
             // Hosts 1.1.1 reenviam um frame que sumiu inteiro: ele é pedido de novo em vez de pulado.
@@ -679,7 +679,7 @@ public sealed class ViewerSession : IAsyncDisposable
         {
             var buffer = new byte[16 * 1024];
             var plain = new byte[16 * 1024];
-            var from = new SocketAddress(AddressFamily.InterNetwork); // reaproveitado: nenhuma alocação por pacote
+            var from = MediaEndpoints.ReceiveBuffer(_udp); // reaproveitado: nenhuma alocação por pacote
             var readyFrames = new List<AssembledFrame>(4);  // idem: o remontador acrescenta aqui os frames prontos
             _udp.ReceiveTimeout = 250;
             while (!token.IsCancellationRequested)
@@ -965,7 +965,7 @@ public sealed class ViewerSession : IAsyncDisposable
                 if (ticks % 4 != 0) continue;
 
                 // Mantém o firewall/NAT aberto para o tráfego UDP do host.
-                try { _udp.SendTo(punch, _hostMedia); } catch { }
+                try { _udp.SendTo(punch, SocketFlags.None, _hostMedia); } catch { }
 
                 var now = MediaClock.NowUs;
                 var received = Interlocked.Exchange(ref _windowReceived, 0);

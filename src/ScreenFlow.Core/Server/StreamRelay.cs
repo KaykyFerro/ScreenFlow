@@ -533,7 +533,7 @@ public sealed class StreamRelay : IAsyncDisposable
         var socket = _media!;
         var buffer = new byte[16 * 1024];
         var plain = new byte[16 * 1024];
-        var from = new SocketAddress(AddressFamily.InterNetwork);
+        var from = MediaEndpoints.ReceiveBuffer(socket);
         socket.ReceiveTimeout = 250;
         while (!_cancellation.IsCancellationRequested)
         {
@@ -559,7 +559,7 @@ public sealed class StreamRelay : IAsyncDisposable
     private RelayedStream? Relearn(SocketAddress from, ReadOnlySpan<byte> packet, MediaHeader header)
     {
         IPEndPoint endpoint;
-        try { endpoint = (IPEndPoint)new IPEndPoint(IPAddress.Any, 0).Create(from); }
+        try { endpoint = MediaEndpoints.Normalize(from); } // o IPv4 mapeado do socket dual volta a IPv4 para comparar com upstream.Address
         catch { return null; }
         foreach (var relayed in _streams.Values)
         {
@@ -722,7 +722,7 @@ public sealed class StreamRelay : IAsyncDisposable
         public void Rebind(IPEndPoint media)
         {
             MediaEndPoint = media;
-            Source = media.Serialize();
+            Source = MediaEndpoints.Serialize(media);
         }
 
         public void Count(ulong packetNumber, int length)
@@ -775,7 +775,7 @@ public sealed class StreamRelay : IAsyncDisposable
             Name = name;
             Client = client;
             Stream = stream;
-            MediaAddress = media.Serialize();
+            MediaAddress = MediaEndpoints.Serialize(media);
             Cipher = cipher;
             Hello = hello;
             Address = address;
