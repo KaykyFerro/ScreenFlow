@@ -19,6 +19,8 @@ As DLLs do FFmpeg são copiadas para `ffmpeg\` ao lado do executável. A versão
 
 O projeto `ScreenFlow.Core` e os testes rodam em Linux/macOS; os outros compilam fora do Windows com `EnableWindowsTargeting` (já ligado em `Directory.Build.props`), mas só rodam no Windows.
 
+Mais sobre os projetos de teste, o CI e o que cada ambiente prova: [TESTES.md](TESTES.md).
+
 ## Autoteste
 
 `ScreenFlow.exe --autoteste` grava um relatório em `%LOCALAPPDATA%\ScreenFlow\logs\autoteste-*.txt` e sai com código 0 quando tudo passa:
