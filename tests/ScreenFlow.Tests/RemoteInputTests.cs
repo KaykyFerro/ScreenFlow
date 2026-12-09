@@ -274,9 +274,11 @@ public sealed class RemoteInputTests
         host.Apply(Alice, [RemoteInputEvent.KeyEvent(0x41, 0, true, false)], 0);
         host.Grant(Alice, "Alice", RemoteControlScope.Mouse);
         Assert.Contains(injector.Events, e => e is { Kind: RemoteInputKind.Key, Down: false });
-        Assert.Equal(RemoteControlScope.Mouse | RemoteControlScope.Gamepad, host.ScopeOf(Alice));
+        // (Segurança) Vale exatamente o que foi escolhido: o controle de jogo não entra junto sem ser marcado.
+        Assert.Equal(RemoteControlScope.Mouse, host.ScopeOf(Alice));
         host.Grant(Alice, "Alice", RemoteControlScope.None);
         Assert.Empty(host.Grants);
+        Assert.Empty(host.AllGrants);
     }
 
     [Fact]

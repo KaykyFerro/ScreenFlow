@@ -470,9 +470,18 @@ public sealed class ViewerSession : IAsyncDisposable
         if (changed || grant.Note is not null) ControlChanged?.Invoke(scope, grant.Note is { Length: <= 64 } note ? note : null);
     }
 
-    /// <summary>Pede ao host para controlar o PC dele. É só um pedido: o host escolhe se libera.</summary>
+    /// <summary>Pede ao host para controlar o PC dele: mouse e teclado, e o controle de jogo se <paramref name="wantsGamepad"/>.</summary>
     public Task<bool> RequestControlAsync(bool wantsGamepad)
-        => ControlAvailable && _connection is { } connection ? connection.TrySendAsync(new ControlRequestMessage(wantsGamepad)) : Task.FromResult(false);
+        => RequestControlAsync(RemoteControlScope.Mouse | RemoteControlScope.Keyboard | (wantsGamepad ? RemoteControlScope.Gamepad : RemoteControlScope.None));
+
+    /// <summary>
+    /// Pede ao host para controlar o PC dele (o que vai em <paramref name="scope"/>). É só um pedido: o host escolhe se libera
+    /// e o quê. Hosts antigos só leem se o controle de jogo foi pedido.
+    /// </summary>
+    public Task<bool> RequestControlAsync(RemoteControlScope scope)
+        => ControlAvailable && _connection is { } connection
+            ? connection.TrySendAsync(new ControlRequestMessage(scope.HasFlag(RemoteControlScope.Gamepad), (int)(scope & RemoteControlScope.All)))
+            : Task.FromResult(false);
 
     /// <summary>
     /// Manda entrada (mouse, teclado, controle) para o host. Sem liberação do host não manda nada (e o host também não

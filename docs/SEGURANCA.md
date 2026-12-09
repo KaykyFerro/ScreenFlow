@@ -31,3 +31,13 @@ instalador (`installer/ScreenFlow.iss`) e no app (`FirewallRules` em Core e `Fir
 - **Quem assiste não precisa de regra de entrada:** a mídia chega na porta UDP efêmera do viewer porque o primeiro
   pacote (probe) sai do viewer para o host logo depois do `Welcome`, o que abre o estado do firewall/NAT para a
   resposta. Antes ele só saía ~1 s depois.
+
+## Controle remoto do PC
+
+- Mouse, teclado e controle de jogo são aprovados um a um por quem transmite; nada liga sozinho (o controle de jogo
+  "sempre ligado" da 1.7.5 saiu). A janela abre sem nada marcado e **Liberar** dá exatamente o que foi marcado.
+- Pedidos expiram em 2 min; **Recusar** avisa quem pediu (nota `denied`) e bloqueia novo pedido dessa pessoa (id e nome)
+  por 60 s; pedidos repetidos ou de reconexão não geram aviso novo dentro de 2 min.
+- Liberação com prazo opcional, conferida a cada segundo; registro na memória de pedidos, liberações, cortes e recusas.
+- Tecla de pânico Ctrl+Alt+F12 e "Cortar tudo agora" continuam cortando tudo, inclusive o controle de jogo.
+- Detalhes em `docs/CONTROLE-REMOTO.md`.

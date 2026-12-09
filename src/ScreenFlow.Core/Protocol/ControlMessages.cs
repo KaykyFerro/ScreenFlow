@@ -313,10 +313,24 @@ public sealed record ControlGrantMessage(int Scope, string? Note = null) : Contr
 
     /// <summary>(1.6.3) O cargo da pessoa no servidor não deixa pedir controle remoto (resposta ao pedido).</summary>
     public const string NoteNotAllowed = "not-allowed";
+
+    /// <summary>
+    /// (Segurança) Quem transmite recusou o pedido (ou ele chegou durante a espera depois de uma recusa). Apps antigos ignoram a
+    /// nota e só veem o escopo, que não muda.
+    /// </summary>
+    public const string NoteDenied = "denied";
 }
 
-/// <summary>De quem assiste para o host: pede para controlar. É só um pedido; o host escolhe se libera e o que libera.</summary>
-public sealed record ControlRequestMessage(bool WantsGamepad = false) : ControlMessage;
+/// <summary>
+/// De quem assiste para o host: pede para controlar. É só um pedido; o host escolhe se libera e o que libera.
+/// <paramref name="Scope"/> (segurança): o que a pessoa quer (um <c>RemoteControlScope</c>). Apps antigos não mandam: vale
+/// mouse e teclado, e o controle de jogo se <paramref name="WantsGamepad"/>.
+/// </summary>
+public sealed record ControlRequestMessage(bool WantsGamepad = false, int? Scope = null) : ControlMessage
+{
+    /// <summary>O que foi pedido, já dentro do que existe (mouse, teclado e controle de jogo).</summary>
+    public int RequestedScope => Scope is { } scope ? scope & 7 : 1 | 2 | (WantsGamepad ? 4 : 0);
+}
 
 /// <summary>De quem assiste para o host: eventos de entrada selados com a chave da sessão (<c>InputSealer</c>).</summary>
 public sealed record ControlInputMessage(long Sequence, string Data) : ControlMessage;

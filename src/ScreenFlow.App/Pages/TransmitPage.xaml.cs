@@ -1582,8 +1582,8 @@ public partial class TransmitPage : UserControl, IShellPage
     {
         var service = AppServices.RemoteControl;
         RemoteControlButton.Visibility = service.ScreenLive ? Visibility.Visible : Visibility.Collapsed;
-        var asked = service.Requests.Count;
-        var controlling = service.Grants.Count;
+        var asked = service.Pending.Count;
+        var controlling = service.AllGrants.Count;
         RemoteControlButton.Content = asked > 0 ? $"Controle remoto · {asked} {(asked == 1 ? "pedido" : "pedidos")}"
             : controlling > 0 ? "Controle remoto · em uso"
             : "Controle remoto";
@@ -1591,10 +1591,11 @@ public partial class TransmitPage : UserControl, IShellPage
         else RemoteControlButton.ClearValue(Control.ForegroundProperty);
     }
 
-    private void OnRemoteControlRequested(string name)
+    private void OnRemoteControlRequested(Core.Control.RemoteControlRequest request)
     {
+        // Com a janela aberta, o pedido já aparece nela (o aviso continua chegando para quem mais quiser mostrar).
         if (Windows.RemoteControlDialog.IsOpen) return;
-        _shell.Toast($"{name} pediu para controlar o seu PC. Só você libera.", ToastKind.Info, "Ver pedido",
+        _shell.Toast($"{request.Name} pediu para controlar o seu PC. Só você libera.", ToastKind.Info, "Ver pedido",
             () => Windows.RemoteControlDialog.Show(Window.GetWindow(this)));
     }
 
