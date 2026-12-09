@@ -337,8 +337,24 @@ public sealed class PresenceService
     public NoticeDecision Decide(NoticeSource source)
     {
         var settings = AppServices.Settings.Current;
-        return NotificationPolicy.Decide(source, _effective, settings.NotifyDirectMessages, settings.NotifyChannelMessages,
-            settings.NotifyPersonLive, settings.MessageSounds);
+        return NotificationPolicy.Decide(source, _effective, new NotificationPreferences(settings.NotifyDirectMessages, settings.NotifyChannelMessages,
+            settings.NotifyPersonLive, settings.NotifyFriends, settings.MessageSounds, settings.SoundFriendRequests, settings.SoundCritical));
+    }
+
+    /// <summary>(1.7.9) Outro programa está em tela cheia (jogo, vídeo) em primeiro plano: pop-up só atrapalharia.</summary>
+    public bool ForegroundCoversMonitor()
+    {
+        try
+        {
+            var window = GetForegroundWindow();
+            if (window == IntPtr.Zero) return false;
+            GetWindowThreadProcessId(window, out var pid);
+            return pid != 0 && pid != Environment.ProcessId && CoversMonitor(window);
+        }
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     [StructLayout(LayoutKind.Sequential)]

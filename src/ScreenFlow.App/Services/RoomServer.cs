@@ -1685,6 +1685,9 @@ public sealed partial class RoomServer : IEmojiSource
     /// <summary>Marca como lido o canal aberto (o chat está na frente).</summary>
     public void MarkRead()
     {
+        // (1.7.9) Ver o canal também lê as notificações dele.
+        if (IsChatInFront?.Invoke() == true)
+            Notifications.Center.MarkReadByTarget(Core.Notifications.NotificationTarget.ChannelOf(Space?.Id, _currentText.Name));
         if (_currentText.Unread == 0) return;
         _currentText.Unread = 0;
         UnreadChanged?.Invoke();

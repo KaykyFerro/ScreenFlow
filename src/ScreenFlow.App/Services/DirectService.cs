@@ -12,7 +12,7 @@ using ScreenFlow.Infrastructure.Room;
 namespace ScreenFlow.App.Services;
 
 /// <summary>Uma mensagem privada chegou sem ninguém ver (para o aviso e o som).</summary>
-public sealed record DirectArrival(Guid Peer, string Name, string Preview);
+public sealed record DirectArrival(Guid Peer, string Name, string Preview, ulong MessageId = 0);
 
 /// <summary>
 /// (1.5.0) As mensagens diretas na tela: a lista de conversas, a conversa aberta e os avisos. Quem manda, recebe e guarda
@@ -127,6 +127,7 @@ public sealed partial class DirectService : IDirectTransport
             _chat.MessageChanged += OnMessageChanged;
             _chat.ContactChanged += OnContactChanged;
             _chat.FriendRequestReceived += OnFriendRequest;
+            _chat.FriendChangedByPeer += OnFriendChangedByPeer;
             _chat.RestoreOutbox();
             Rebuild();
             _timer.Start();
@@ -291,6 +292,8 @@ public sealed partial class DirectService : IDirectTransport
     public void MarkRead()
     {
         if (_current is not { } row || !IsShowing(row.Id)) return;
+        // (1.7.9) Ver a conversa também lê as notificações dela.
+        Notifications.Center.MarkReadByTarget(Core.Notifications.NotificationTarget.Direct(row.Id));
         if (_demo)
         {
             if (row.Unread == 0) return;
@@ -464,7 +467,7 @@ public sealed partial class DirectService : IDirectTransport
             return;
         }
         var name = _chat?.Store.Find(peer)?.Name ?? "Alguém";
-        MessageArrived?.Invoke(new DirectArrival(peer, name, DirectChat.Preview(record)));
+        MessageArrived?.Invoke(new DirectArrival(peer, name, DirectChat.Preview(record), record.Id));
     }
 
     private void OnContactChanged(Guid peer)
