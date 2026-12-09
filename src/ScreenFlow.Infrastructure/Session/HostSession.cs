@@ -793,7 +793,7 @@ public sealed partial class HostSession : IAsyncDisposable
                     var cache = nack.Track == VideoTrack.Camera ? _cameraRetransmit : _retransmit;
                     var resend = cache.Lookup(nack.FrameId, (nack.Missing ?? []).Take(512));
                     if (resend.Count > 512) resend = resend[..512];
-                    if (resend.Count > 0) _pacer?.EnqueueRetransmission(viewer, resend);
+                    if (resend.Count > 0) ThrottleRetransmission(viewer, resend);
                     break;
                 case KeyframeRequestMessage request:
                     if (request.Track == VideoTrack.Camera) _cameraKeyframeRequested = true;
@@ -826,6 +826,31 @@ public sealed partial class HostSession : IAsyncDisposable
                     return;
             }
         }
+    }
+
+    /// <summary>
+    /// Passa a retransmissão pelo orçamento do viewer (25% do bitrate do stream): o que estoura é descartado, então quem
+    /// manda NACK sem parar não tira a banda dos outros nem do vídeo novo.
+    /// </summary>
+    private void ThrottleRetransmission(RemoteViewer viewer, List<MediaChunk> resend)
+    {
+        var streamKbps = (HasVideo ? _target.BitrateKbps : 0) + (HasCameraOverlay ? Volatile.Read(ref _cameraKbps) : 0);
+        var now = MediaClock.Now;
+        // Cada pacote paga o seu tamanho; o que não cabe no saldo é descartado (e contado no orçamento).
+        List<MediaChunk>? allowed = null;
+        for (var i = 0; i < resend.Count; i++)
+        {
+            var chunk = resend[i];
+            if (viewer.Retransmit.TryTake(chunk.Payload.Length + MediaHeader.Size + PacketCipher.TagSize, now, streamKbps)) allowed?.Add(chunk);
+            else allowed ??= resend.GetRange(0, i);
+        }
+        if (allowed is not null && Environment.TickCount64 - viewer.LastRetransmitLogMs > 5000)
+        {
+            viewer.LastRetransmitLogMs = Environment.TickCount64;
+            Log.Warn($"{viewer.Name} pediu mais retransmissão que o orçamento ({viewer.Retransmit.DroppedPackets} pacotes descartados até agora).");
+        }
+        var toSend = allowed ?? resend;
+        if (toSend.Count > 0) _pacer?.EnqueueRetransmission(viewer, toSend);
     }
 
     public int RecheckMembers()
@@ -1630,6 +1655,10 @@ public sealed partial class HostSession : IAsyncDisposable
         }
 
         public RequestLimiter Limiter { get; } = new();
+
+        /// <summary>Quanto este viewer pode gastar do upload em retransmissão (NACK).</summary>
+        public RetransmitBudget Retransmit { get; } = new();
+        public long LastRetransmitLogMs;
         public RequestDeduper Requests { get; } = new();
         public ulong PacketCounter;
         public volatile ViewerState State = ViewerState.Authenticating;

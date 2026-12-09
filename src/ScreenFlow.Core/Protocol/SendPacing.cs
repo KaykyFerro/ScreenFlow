@@ -99,6 +99,9 @@ public sealed class PacedQueue<T>
         set => _budget.BytesPerSecond = value;
     }
 
+    /// <summary>Bytes de retransmissão esperando.</summary>
+    public long UrgentBytes => _urgentBytes;
+
     public long QueuedBytes => _urgentBytes + _mediaEnqueued - _mediaSent;
 
     public int Count => _urgent.Count + _media.Count;
@@ -120,6 +123,21 @@ public sealed class PacedQueue<T>
         if (_urgent.Count == 0) _urgentDeadline = now + SendPacing.MaxUrgentDelay;
         _urgent.Enqueue((item, bytes));
         _urgentBytes += bytes;
+    }
+
+    /// <summary>
+    /// Descarta as retransmissões mais antigas até as urgentes caberem em <paramref name="maxBytes"/>. Retransmissão velha
+    /// já não serve (o viewer pediu de novo ou o frame passou) e a fila urgente passa na frente de tudo.
+    /// </summary>
+    public int TrimUrgentTo(long maxBytes)
+    {
+        var dropped = 0;
+        while (_urgentBytes > maxBytes && _urgent.TryDequeue(out var old))
+        {
+            _urgentBytes -= old.Bytes;
+            dropped++;
+        }
+        return dropped;
     }
 
     /// <summary>Descarta os frames mais antigos até a fila caber em <paramref name="maxBytes"/> (o envio travou).</summary>
