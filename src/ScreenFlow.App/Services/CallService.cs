@@ -318,7 +318,10 @@ public sealed class CallService
         _ringSilenced = false;
         var photo = AppServices.Direct.Find(session.Peer)?.Photo;
         var info = new IncomingCallInfo(session.Id, session.Peer, session.PeerName, session.Kind == CallKind.Room, session.Title, photo, DateTimeOffset.UtcNow);
-        StartRinging(muted: AppServices.Settings.Current.CallsRingtoneMuted);
+        // O toque segue a mesma política da central: com Não perturbar (ou som de avisos críticos desligado) a chamada aparece
+        // de forma discreta, sem tocar.
+        var decision = AppServices.Presence.Decide(Core.Presence.NoticeSource.Call);
+        StartRinging(muted: AppServices.Settings.Current.CallsRingtoneMuted || !decision.Sound || decision.Quiet);
         IncomingCall?.Invoke(info);
         ShellRequested?.Invoke();
     }

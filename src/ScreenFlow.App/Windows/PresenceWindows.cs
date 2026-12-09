@@ -238,7 +238,7 @@ public static class ProfileCard
         if (data.Role is { Length: > 0 } role) panel.Children.Add(Fact("Cargo", role));
         if (data.LiveText is { } live) panel.Children.Add(Fact("Ao vivo", live));
         if (data.Activity is { Length: > 0 } activity) panel.Children.Add(Fact(data.IsMe ? "Mostrando" : "Usando agora", activity));
-        if (data.VoiceChannel is { Length: > 0 } voice) panel.Children.Add(Fact("Na voz", voice));
+        if (data.VoiceChannel is { Length: > 0 } voice) panel.Children.Add(Fact("Na voz", Core.Room.CallChannels.IsCall(voice) ? "chamada privada" : voice));
         if (data.Since is { } since)
         {
             var local = since.ToLocalTime();

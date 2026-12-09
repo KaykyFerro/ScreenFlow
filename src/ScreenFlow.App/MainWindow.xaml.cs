@@ -1005,6 +1005,7 @@ public partial class MainWindow : Window
             return room.Unread switch { 0 => null, 1 => "1 mensagem nova na sala", var n => $"{n} mensagens novas na sala" };
         var others = Math.Max(0, room.VoiceMembers.Count - 1);
         var channel = room.VoiceChannel ?? RoomChannels.DefaultVoiceName;
+        if (CallChannels.IsCall(channel)) channel = "chamada privada";
         var line = others switch { 0 => $"Na voz: {channel} (só você)", 1 => $"Na voz: {channel}, com 1 pessoa", var n => $"Na voz: {channel}, com {n} pessoas" };
         return room.Deafened ? line + " · sem som" : room.MicrophoneOff ? line + " · mudo" : line;
     }

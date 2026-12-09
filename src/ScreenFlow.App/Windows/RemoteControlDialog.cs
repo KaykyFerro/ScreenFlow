@@ -185,7 +185,7 @@ public static class RemoteControlDialog
         finally { IsOpen = false; service.Changed -= OnChanged; service.PanicPressed -= OnPanic; }
     }
 
-    private static string Describe(RemoteControlScope scope)
+    internal static string Describe(RemoteControlScope scope)
         => scope == RemoteControlScope.None ? "nada"
             : string.Join(", ", new[] { scope.HasFlag(RemoteControlScope.Mouse) ? "mouse" : null, scope.HasFlag(RemoteControlScope.Keyboard) ? "teclado" : null,
                 scope.HasFlag(RemoteControlScope.Gamepad) ? "controle de jogo" : null }.OfType<string>());

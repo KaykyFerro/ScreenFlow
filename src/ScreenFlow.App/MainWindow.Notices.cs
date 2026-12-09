@@ -36,6 +36,7 @@ public partial class MainWindow
         Notifications.Posted += (record, outcome) => Dispatcher.BeginInvoke(() => OnNoticePosted(record, outcome));
         NativeToast.Clicked += id => Dispatcher.BeginInvoke(() => OnNativeToastClicked(id));
         AppServices.Direct.FriendAccepted += OnFriendAccepted;
+        InitCriticalNotices();
         UpdateBell();
     }
 
