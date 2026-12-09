@@ -56,6 +56,9 @@ public sealed partial class DirectService : IDirectTransport
 
     public bool IsAvailable => _chat is not null || _demo;
 
+    /// <summary>(1.8.0) O chat privado aberto (as chamadas usam o mesmo caminho e a mesma cifra). Null antes de abrir.</summary>
+    internal DirectChat? Chat => _chat;
+
     /// <summary>Mensagens privadas não lidas, somando as conversas.</summary>
     public int Unread => _demo ? Conversations.Sum(c => c.Unread) : _chat?.Store.Unread ?? 0;
 
@@ -131,6 +134,7 @@ public sealed partial class DirectService : IDirectTransport
             _chat.RestoreOutbox();
             Rebuild();
             _timer.Start();
+            AppServices.Call.Start();
             if (_chat.PendingCount > 0) Log.Info($"Chat privado: {_chat.PendingCount} mensagem(ns) esperando para ir.");
         }
         catch (Exception exception)
@@ -170,7 +174,7 @@ public sealed partial class DirectService : IDirectTransport
     /// A sala em que a pessoa está agora anunciando esta chave: primeiro o servidor aberto, depois os outros e a sala da
     /// rede. Nunca manda para quem aparece com outra chave (pode ser alguém se passando pela pessoa).
     /// </summary>
-    private static RoomServer? Route(Guid peer, string identityKey)
+    internal static RoomServer? Route(Guid peer, string identityKey)
     {
         var room = AppServices.Room;
         if (room.Active.IdentityKeyOf(peer) == identityKey) return room.Active;

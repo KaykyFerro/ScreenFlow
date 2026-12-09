@@ -227,6 +227,7 @@ public partial class ChatPage
         NotifyButton.ToolTip = $"Avisos deste canal: {ChannelNotifications.Label(mode)}";
         var server = !DirectMode;
         NotifyButton.Visibility = ThreadsButton.Visibility = PinsButton.Visibility = SearchBox.Visibility = server ? Visibility.Visible : Visibility.Collapsed;
+        UpdateCallButtons();
     }
 
     private void ShowReplies(ChatRow message)
