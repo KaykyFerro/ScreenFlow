@@ -5,17 +5,17 @@
   <p><strong>Compartilhamento remoto de tela, câmera e áudio. Sala com chat e voz. Conexão direta entre PCs por Radmin VPN ou Tailscale.</strong></p>
 
   <p>
-    <a href="https://github.com/KaykyFerro/ScreenFlow/releases/latest"><img src="https://img.shields.io/github/v/release/KaykyFerro/ScreenFlow?style=for-the-badge&logo=github&color=16a6a0" alt="Última versão" /></a>
-    <a href="https://github.com/KaykyFerro/ScreenFlow/actions/workflows/windows-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/KaykyFerro/ScreenFlow/windows-build.yml?branch=main&style=for-the-badge&label=Windows%20CI" alt="Windows CI" /></a>
+    <a href="https://github.com/Morfy3D/ScreenFlow/releases/latest"><img src="https://img.shields.io/github/v/release/Morfy3D/ScreenFlow?style=for-the-badge&logo=github&color=16a6a0" alt="Última versão" /></a>
+    <a href="https://github.com/Morfy3D/ScreenFlow/actions/workflows/windows-build.yml"><img src="https://img.shields.io/github/actions/workflow/status/Morfy3D/ScreenFlow/windows-build.yml?branch=main&style=for-the-badge&label=Windows%20CI" alt="Windows CI" /></a>
     <img src="https://img.shields.io/badge/.NET-10.0-512BD4?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET 10" />
     <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10 e 11" />
     <img src="https://img.shields.io/badge/license-not%20declared-red?style=for-the-badge" alt="Licença do projeto não declarada" />
   </p>
 
   <p>
-    <a href="https://github.com/KaykyFerro/ScreenFlow/releases/latest/download/ScreenFlow-Setup-win-x64.exe"><strong>⬇ Baixar para Windows</strong></a>
+    <a href="https://github.com/Morfy3D/ScreenFlow/releases/latest/download/ScreenFlow-Setup-win-x64.exe"><strong>⬇ Baixar para Windows</strong></a>
     &nbsp; · &nbsp;
-    <a href="https://github.com/KaykyFerro/ScreenFlow/releases/latest">Todas as versões</a>
+    <a href="https://github.com/Morfy3D/ScreenFlow/releases/latest">Todas as versões</a>
   </p>
 </div>
 
@@ -76,13 +76,23 @@ flowchart LR
 
 O ScreenFlow não exige um servidor externo para o uso ponto a ponto. O servidor independente para Windows/Linux está fora da linha ativa e não é produzido pelos workflows de build ou release.
 
+## Novidades da 1.8.0 (em revisão)
+
+<sub>Ainda não lançada: o que aparece aqui está no branch de revisão. Detalhes e a lista do que falta testar em PCs reais em [NOTAS-1.8.0](./docs/NOTAS-1.8.0.md).</sub>
+
+- **Central de notificações:** o sininho guarda o histórico, agrupa, conta não lidas, leva ao destino ao clicar e usa a notificação nativa do Windows com a janela em segundo plano. Veja [NOTIFICACOES.md](./docs/NOTIFICACOES.md).
+- **Chamadas privadas e salas privadas de voz** entre amigos, com o áudio cifrado. Funcionam só entre quem tem uma sala ou servidor em comum. Veja [CHAMADAS.md](./docs/CHAMADAS.md).
+- **Segurança:** quem transmite agora prova quem é antes do PIN (`host-auth-v1`), limites antes da autenticação, uma regra de firewall por porta (sem a regra geral do aplicativo) e controle remoto aprovado um a um. Veja [SEGURANCA.md](./docs/SEGURANCA.md) e [CONTROLE-REMOTO.md](./docs/CONTROLE-REMOTO.md).
+- **Mídia e rede:** bitrate adaptativo mais estável, orçamento de retransmissão por viewer, recuperação de captura e de áudio perdidos e mídia UDP em IPv6 dual-mode. Veja [REDE.md](./docs/REDE.md).
+- **Atualizador** lendo as releases de `Morfy3D/ScreenFlow`.
+
 ## Downloads
 
-<sub>Versão estável atual: **v1.7.7**. Os links abaixo usam a release mais recente do GitHub.</sub>
+<sub>Versão estável atual: **v1.7.8**. A 1.8.0 está em revisão e ainda não foi lançada. Os links abaixo usam a release mais recente do GitHub.</sub>
 
 | Pacote | Plataforma | Download |
 |---|---|---|
-| Aplicativo + instalador | Windows x64 | [ScreenFlow-Setup-win-x64.exe](https://github.com/KaykyFerro/ScreenFlow/releases/latest/download/ScreenFlow-Setup-win-x64.exe) |
+| Aplicativo + instalador | Windows x64 | [ScreenFlow-Setup-win-x64.exe](https://github.com/Morfy3D/ScreenFlow/releases/latest/download/ScreenFlow-Setup-win-x64.exe) |
 
 O instalador possui um arquivo **.sha256** na mesma release. Confira o hash antes de instalar.
 
@@ -102,7 +112,7 @@ Instale o [Radmin VPN](https://www.radmin-vpn.com/) ou o [Tailscale](https://tai
 
 Baixe e execute o instalador:
 
-**[Baixar ScreenFlow para Windows x64](https://github.com/KaykyFerro/ScreenFlow/releases/latest/download/ScreenFlow-Setup-win-x64.exe)**
+**[Baixar ScreenFlow para Windows x64](https://github.com/Morfy3D/ScreenFlow/releases/latest/download/ScreenFlow-Setup-win-x64.exe)**
 
 O instalador configura as regras padrão do Firewall do Windows e pode auxiliar na instalação do Radmin VPN ou do Tailscale. O Windows solicitará a autorização necessária para as alterações de rede.
 
@@ -156,11 +166,14 @@ O aplicativo reserva uma parte do upload medido e ajusta bitrate, FPS e resoluç
 | 47802 | UDP | Descoberta, presença, chat e voz da sala e dos servidores por rede |
 | 47803 | TCP | Arquivos do chat, direto entre os PCs (desde a 1.5.0) |
 
+O servidor embutido usa 47810 (TCP), 47811 (UDP) e 47812 (UDP) só no PC que é o servidor. Cada regra do firewall libera uma porta e só para o `ScreenFlow.exe`; veja [SEGURANCA.md](./docs/SEGURANCA.md) e [REDE.md](./docs/REDE.md).
+
 As portas do modo direto são configuradas pelo instalador. Caso sejam alteradas, os dois lados da conexão precisam usar os mesmos valores. Em Radmin VPN e Tailscale, os PCs precisam estar na mesma rede lógica.
 
 ## Segurança e privacidade
 
 - Cada conexão de mídia usa troca de chaves **ECDH P-256** e criptografia **AES-GCM** dos pacotes.
+- Desde a 1.8.0 (em revisão), quem transmite **assina o handshake** (`host-auth-v1`) e quem assiste confere antes de mandar o PIN, com confiança no primeiro uso (TOFU). O canal de controle TCP (chat, pedidos) ainda **não é cifrado**; veja [SEGURANCA.md](./docs/SEGURANCA.md).
 - O PIN é opcional. A prova do PIN deriva do segredo da conexão; o aplicativo também limita tentativas incorretas por endereço IP.
 - O host pode exigir aprovação individual antes de permitir que alguém assista.
 - Nos **servidores por rede**, tudo vai lacrado com AES-256-GCM, com a chave que sai do nome e da senha da rede do Radmin (ou do convite). Quem sabe esse nome e essa senha consegue entrar, então trate-os como a senha do servidor.
@@ -200,7 +213,8 @@ Leia a documentação de [arquitetura](./docs/ARCHITECTURE.md) antes de alterar 
     │   ├── ScreenFlow.Core/         Núcleo e protocolo
     │   ├── ScreenFlow.Infrastructure/ Captura, GPU, mídia, rede e dispositivos
     ├── tests/
-    │   └── ScreenFlow.Tests/        Testes automatizados
+    │   ├── ScreenFlow.Tests/        Testes automatizados do Core (rodam em qualquer SO)
+    │   └── ScreenFlow.WindowsTests/ Testes do que só existe no Windows
     ├── Directory.Build.props
     └── ScreenFlow.sln
 
@@ -250,10 +264,19 @@ Para publicar uma versão, crie uma tag no formato **vX.Y.Z** na branch principa
 ## Documentação
 
 - [Guia de uso e instalação](#instalação-e-primeiro-uso)
-- [Arquitetura técnica](./docs/ARCHITECTURE.md)
+- [Arquitetura técnica](./docs/ARCHITECTURE.md) (com o mapa dos fluxos de dados)
+- [Rede, portas e diagnóstico](./docs/REDE.md)
+- [Segurança](./docs/SEGURANCA.md)
+- [Central de notificações](./docs/NOTIFICACOES.md)
+- [Chamadas privadas](./docs/CHAMADAS.md)
+- [Controle remoto do PC](./docs/CONTROLE-REMOTO.md)
+- [Testes](./docs/TESTES.md)
+- [Plano de melhorias](./docs/PLANO-DE-MELHORIAS.md)
 - [Desenvolvimento e compilação](./docs/DEVELOPMENT.md)
 - [Decisões técnicas](./docs/TECHNICAL_DECISIONS.md)
 - [Solução de problemas](./docs/TROUBLESHOOTING.md)
+- [Notas da versão 1.8.0](./docs/NOTAS-1.8.0.md) (em revisão)
+- [Notas da versão 1.7.8](./docs/NOTAS-1.7.8.md)
 - [Notas da versão 1.6.0](./docs/NOTAS-1.6.0.md) (cargos, chat, janela única, controle remoto)
 - [Notas da versão 1.5.1](./docs/NOTAS-1.5.1.md)
 - [Notas da versão 1.5.0](./docs/NOTAS-1.5.0.md)
@@ -279,11 +302,11 @@ As licenças e avisos dos componentes de terceiros não substituem nem definem a
 
 ## Créditos
 
-Desenvolvido por **KaykyFerro**.
+Desenvolvido por **KaykyFerro**. O repositório oficial agora é o de **Morfy3D**.
 
-- Repositório: [github.com/KaykyFerro/ScreenFlow](https://github.com/KaykyFerro/ScreenFlow)
-- Releases: [versões e downloads](https://github.com/KaykyFerro/ScreenFlow/releases)
-- Problemas e sugestões: [GitHub Issues](https://github.com/KaykyFerro/ScreenFlow/issues)
+- Repositório: [github.com/Morfy3D/ScreenFlow](https://github.com/Morfy3D/ScreenFlow)
+- Releases: [versões e downloads](https://github.com/Morfy3D/ScreenFlow/releases)
+- Problemas e sugestões: [GitHub Issues](https://github.com/Morfy3D/ScreenFlow/issues)
 
 <p align="center">
   <sub>ScreenFlow · sua tela, seu áudio, sua sala.</sub>
