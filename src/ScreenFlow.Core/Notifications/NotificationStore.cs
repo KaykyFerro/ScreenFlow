@@ -4,7 +4,7 @@ using ScreenFlow.Core.Security;
 namespace ScreenFlow.Core.Notifications;
 
 /// <summary>
-/// (1.7.9) O histórico da central num arquivo cifrado (<see cref="EncryptedHistory{T}"/>: AES-256-GCM, chave
+/// (1.8.0) O histórico da central num arquivo cifrado (<see cref="EncryptedHistory{T}"/>: AES-256-GCM, chave
 /// <c>NotificationHistoryKey</c> das configurações). Cada gravação troca o arquivo inteiro de uma vez (arquivo temporário
 /// e troca), então um corte no meio não deixa metade. Arquivo corrompido, de outra chave ou cortado nunca derruba: o
 /// que não abre é ignorado.

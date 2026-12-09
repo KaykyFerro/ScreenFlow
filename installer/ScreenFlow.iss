@@ -1,6 +1,6 @@
 ﻿#define MyAppName "ScreenFlow"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.7.8"
+  #define MyAppVersion "1.8.0"
 #endif
 #define MyAppPublisher "KaykyFerro"
 #define MyAppExeName "ScreenFlow.exe"
@@ -23,8 +23,8 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-AppPublisherURL=https://github.com/KaykyFerro/ScreenFlow
-AppUpdatesURL=https://github.com/KaykyFerro/ScreenFlow/releases
+AppPublisherURL=https://github.com/Morfy3D/ScreenFlow
+AppUpdatesURL=https://github.com/Morfy3D/ScreenFlow/releases
 VersionInfoVersion={#MyAppVersion}
 DefaultDirName={localappdata}\Programs\ScreenFlow
 DefaultGroupName={#MyAppName}

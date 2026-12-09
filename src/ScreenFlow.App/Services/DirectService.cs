@@ -296,7 +296,7 @@ public sealed partial class DirectService : IDirectTransport
     public void MarkRead()
     {
         if (_current is not { } row || !IsShowing(row.Id)) return;
-        // (1.7.9) Ver a conversa também lê as notificações dela.
+        // (1.8.0) Ver a conversa também lê as notificações dela.
         Notifications.Center.MarkReadByTarget(Core.Notifications.NotificationTarget.Direct(row.Id));
         if (_demo)
         {

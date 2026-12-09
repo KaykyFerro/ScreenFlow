@@ -42,7 +42,7 @@ public sealed class NoticeItem(NotificationRecord record, string? actionText)
 }
 
 /// <summary>
-/// (1.7.9) A central de notificações do app: o <see cref="NotificationCenter"/> (histórico cifrado em disco) mais o que
+/// (1.8.0) A central de notificações do app: o <see cref="NotificationCenter"/> (histórico cifrado em disco) mais o que
 /// é da interface. Pode ser chamada de qualquer thread (os eventos de rede chegam fora da thread da janela); a janela
 /// principal recebe <see cref="Posted"/> e <see cref="Changed"/> já na thread dela.
 /// </summary>

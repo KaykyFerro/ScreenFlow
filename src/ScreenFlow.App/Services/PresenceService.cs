@@ -341,7 +341,7 @@ public sealed class PresenceService
             settings.NotifyPersonLive, settings.NotifyFriends, settings.MessageSounds, settings.SoundFriendRequests, settings.SoundCritical));
     }
 
-    /// <summary>(1.7.9) Outro programa está em tela cheia (jogo, vídeo) em primeiro plano: pop-up só atrapalharia.</summary>
+    /// <summary>(1.8.0) Outro programa está em tela cheia (jogo, vídeo) em primeiro plano: pop-up só atrapalharia.</summary>
     public bool ForegroundCoversMonitor()
     {
         try

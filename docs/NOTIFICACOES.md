@@ -1,6 +1,6 @@
 # Central de notificações
 
-Desde a 1.7.9 o sininho da barra superior é uma central de verdade: um histórico de tudo que avisou, com não lidas,
+Desde a 1.8.0 o sininho da barra superior é uma central de verdade: um histórico de tudo que avisou, com não lidas,
 agrupamento, destino ao clicar e notificação do Windows quando a janela não está na frente.
 
 ## Como funciona

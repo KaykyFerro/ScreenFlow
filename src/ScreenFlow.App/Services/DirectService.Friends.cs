@@ -23,7 +23,7 @@ public sealed partial class DirectService
     /// <summary>Chegou um pedido de amizade (para o aviso).</summary>
     public event Action<FriendRow>? FriendRequestArrived;
 
-    /// <summary>(1.7.9) Alguém aceitou o seu pedido de amizade (para o aviso).</summary>
+    /// <summary>(1.8.0) Alguém aceitou o seu pedido de amizade (para o aviso).</summary>
     public event Action<FriendRow>? FriendAccepted;
 
     /// <summary>Pedidos de amizade esperando a sua resposta.</summary>
@@ -80,7 +80,7 @@ public sealed partial class DirectService
         }
         row.Name = contact.Name.Length > 0 ? contact.Name : "Alguém";
         row.Photo ??= AppServices.Room.PhotoFor(contact.Avatar ?? AppServices.Room.AvatarOf(peer));
-        // (1.7.9) Você aceitou, recusou ou bloqueou o pedido: o aviso dele sai da central.
+        // (1.8.0) Você aceitou, recusou ou bloqueou o pedido: o aviso dele sai da central.
         if (row.State == FriendState.Incoming && contact.Friend != FriendState.Incoming) Notifications.Remove(FriendRequestNoticeId(peer));
         row.State = contact.Friend;
         row.NameWarning = contact.Friend == FriendState.Incoming ? LookAlikeOf(chat, peer, row.Name) : string.Empty;

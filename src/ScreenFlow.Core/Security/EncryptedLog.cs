@@ -223,7 +223,7 @@ public sealed class EncryptedHistory<T> where T : class
         }
     }
 
-    /// <summary>(1.7.9) Troca o conteúdo do arquivo inteiro por estes itens (do mais antigo para o mais novo), de uma vez.</summary>
+    /// <summary>(1.8.0) Troca o conteúdo do arquivo inteiro por estes itens (do mais antigo para o mais novo), de uma vez.</summary>
     public void ReplaceAll(IEnumerable<T> items)
         => _log.Rewrite(items.Select(item => JsonSerializer.SerializeToUtf8Bytes(item, Options)));
 

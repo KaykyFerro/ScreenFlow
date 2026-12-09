@@ -13,7 +13,7 @@ using ScreenFlow.Infrastructure.Media;
 namespace ScreenFlow.App;
 
 /// <summary>
-/// (1.7.9) A central de notificações na janela principal: transforma os eventos (mensagem, menção, amizade, pessoa ao vivo,
+/// (1.8.0) A central de notificações na janela principal: transforma os eventos (mensagem, menção, amizade, pessoa ao vivo,
 /// arquivo, pedido de controle, chamada) em registros da central, decide som e pop-up (política, limite, foco, tela cheia),
 /// mostra a notificação do Windows em segundo plano e abre o destino ao clicar. Os eventos chegam de threads de rede: tudo
 /// que mexe na tela vai para a thread da janela antes.

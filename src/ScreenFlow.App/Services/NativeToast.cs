@@ -10,7 +10,7 @@ using Windows.UI.Notifications;
 namespace ScreenFlow.App.Services;
 
 /// <summary>
-/// (1.7.9) Notificação nativa do Windows (a da central de ações) para quando a janela está em segundo plano, minimizada
+/// (1.8.0) Notificação nativa do Windows (a da central de ações) para quando a janela está em segundo plano, minimizada
 /// ou na bandeja. Usa o ToastNotificationManager do próprio TFM (sem pacote) com o AppUserModelID do app
 /// (<see cref="AppInfo.AppUserModelId"/>), o mesmo do atalho que o instalador cria no Menu Iniciar. O clique chega pelo
 /// evento <c>Activated</c> enquanto o app está rodando. Qualquer falha (sem atalho, política do Windows, foco assistido)

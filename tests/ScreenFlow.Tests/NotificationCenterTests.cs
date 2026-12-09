@@ -7,7 +7,7 @@ using Xunit;
 
 namespace ScreenFlow.Tests;
 
-/// <summary>A central de notificações (1.7.9): agrupamento, não lidas, limite, persistência cifrada e política.</summary>
+/// <summary>A central de notificações (1.8.0): agrupamento, não lidas, limite, persistência cifrada e política.</summary>
 public class NotificationCenterTests
 {
     private static readonly Guid PeerA = Guid.Parse("11111111-1111-1111-1111-111111111111");

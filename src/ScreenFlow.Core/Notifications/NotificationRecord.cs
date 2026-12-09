@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace ScreenFlow.Core.Notifications;
 
-/// <summary>(1.7.9) O tipo de um aviso da central de notificações.</summary>
+/// <summary>(1.8.0) O tipo de um aviso da central de notificações.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum NotificationKind
 {
@@ -59,7 +59,7 @@ public readonly record struct NotificationTarget(NotificationTargetType Type, Gu
 }
 
 /// <summary>
-/// (1.7.9) Um aviso guardado na central. Só a prévia do texto vai aqui (nunca a mensagem inteira) e, com a opção de
+/// (1.8.0) Um aviso guardado na central. Só a prévia do texto vai aqui (nunca a mensagem inteira) e, com a opção de
 /// privacidade ligada, nem ela. O <see cref="NotificationCenter"/> trabalha com cópias: mexer num objeto devolvido não
 /// muda a central.
 /// </summary>

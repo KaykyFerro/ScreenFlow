@@ -38,7 +38,7 @@ public static class PresenceRules
 public enum NoticeSource { DirectMessage, ChannelMessage, PersonLive, Mention, FriendRequest, FriendAccepted, RemoteControl, Call, MissedCall, FileReceived }
 
 /// <summary>
-/// (1.7.0) Se um evento da sala vira som, aviso na tela e notificação do Windows. <see cref="Quiet"/> (1.7.9): o aviso
+/// (1.7.0) Se um evento da sala vira som, aviso na tela e notificação do Windows. <see cref="Quiet"/> (1.8.0): o aviso
 /// aparece de forma discreta (sem som nem destaque); é o caso dos pedidos críticos com Não perturbar ligado.
 /// </summary>
 public readonly record struct NoticeDecision(bool Sound, bool Toast, bool Quiet = false)
@@ -46,7 +46,7 @@ public readonly record struct NoticeDecision(bool Sound, bool Toast, bool Quiet 
     public static NoticeDecision None => new(false, false);
 }
 
-/// <summary>(1.7.9) As preferências de aviso (vêm das configurações) numa coisa só, para a política ser testável.</summary>
+/// <summary>(1.8.0) As preferências de aviso (vêm das configurações) numa coisa só, para a política ser testável.</summary>
 public readonly record struct NotificationPreferences(
     bool Direct = true, bool Channel = true, bool Live = true, bool Friends = true,
     bool MessageSounds = true, bool FriendSounds = true, bool CriticalSounds = true)

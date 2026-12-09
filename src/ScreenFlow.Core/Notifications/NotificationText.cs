@@ -2,7 +2,7 @@ using System.Text;
 
 namespace ScreenFlow.Core.Notifications;
 
-/// <summary>(1.7.9) Textos da central: prévia curta, privacidade e hora relativa.</summary>
+/// <summary>(1.8.0) Textos da central: prévia curta, privacidade e hora relativa.</summary>
 public static class NotificationText
 {
     /// <summary>O que aparece no lugar da prévia quando a pessoa desliga "mostrar prévia do texto".</summary>
@@ -46,7 +46,7 @@ public static class NotificationText
 public enum PopupChannel { Sound, InApp, Native }
 
 /// <summary>
-/// (1.7.9) Limite de som e de pop-up, para uma sequência de mensagens não virar uma chuva de avisos. Só decide se o som
+/// (1.8.0) Limite de som e de pop-up, para uma sequência de mensagens não virar uma chuva de avisos. Só decide se o som
 /// toca ou o pop-up aparece agora: o aviso sempre entra na central. Pedidos críticos (controle remoto, chamada) nunca
 /// são limitados.
 /// </summary>

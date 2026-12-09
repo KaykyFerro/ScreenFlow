@@ -20,7 +20,7 @@ public readonly record struct NotificationPostResult(NotificationPostOutcome Out
 }
 
 /// <summary>
-/// (1.7.9) A central de notificações: o histórico de tudo que avisou (mensagens, menções, amizades, pedidos, chamadas,
+/// (1.8.0) A central de notificações: o histórico de tudo que avisou (mensagens, menções, amizades, pedidos, chamadas,
 /// arquivos, versões). Pode ser usada de qualquer thread. Limite de som e de pop-up nunca descarta um aviso daqui: o
 /// registro sempre entra e conta nas não lidas.
 /// </summary>
