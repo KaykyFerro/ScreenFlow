@@ -609,7 +609,7 @@ public sealed class ViewerSession : IAsyncDisposable
         private readonly ViewerSession _owner;
         private readonly NetworkStream _stream;
         private readonly Socket _udp;
-        private readonly IPEndPoint _hostMedia;
+        private readonly SocketAddress _hostMedia;
         private readonly PacketCipher _cipher;
         private readonly FrameReassembler _reassembler = new();
         private readonly object _reassemblyGate = new();
@@ -637,6 +637,8 @@ public sealed class ViewerSession : IAsyncDisposable
         private ulong _highestPacket;
         private ulong _windowStartPacket;
         private long _windowReceived;
+        private readonly JitterEstimator _jitter = new();
+        private long _lastAudioJitterUs;
         private ulong _firstPacket;
         private long _totalReceived;
         private long _decoderLate;
@@ -653,7 +655,7 @@ public sealed class ViewerSession : IAsyncDisposable
             _owner = owner;
             _stream = stream;
             _udp = udp;
-            _hostMedia = hostMedia;
+            _hostMedia = MediaEndpoints.Serialize(hostMedia);
             _cipher = cipher;
             _config = config;
             // Hosts 1.1.1 reenviam um frame que sumiu inteiro: ele é pedido de novo em vez de pulado.
@@ -706,7 +708,13 @@ public sealed class ViewerSession : IAsyncDisposable
                     current.Dispose();
                 }
                 if (_owner._audio is { } reused) reused.NewStream();
-                else _owner._audio = new AudioPlayer(_owner._volume, profile, _owner._options.AudioOutput);
+                else
+                {
+                    var player = new AudioPlayer(_owner._volume, profile, _owner._options.AudioOutput);
+                    // Sem som depois de trocar de dispositivo de saída: o aviso aparece na linha de estado (o vídeo segue).
+                    player.Notice += message => { if (_owner.State == ConnectionState.Connected) _owner.SetState(ConnectionState.Connected, message); };
+                    _owner._audio = player;
+                }
             }
             catch (Exception exception) { Log.Warn($"Saída de áudio indisponível: {exception.Message}"); }
         }
@@ -775,7 +783,8 @@ public sealed class ViewerSession : IAsyncDisposable
         {
             var buffer = new byte[16 * 1024];
             var plain = new byte[16 * 1024];
-            var from = new SocketAddress(AddressFamily.InterNetwork); // reaproveitado: nenhuma alocação por pacote
+            var from = MediaEndpoints.ReceiveBuffer(_udp); // reaproveitado: nenhuma alocação por pacote
+            var readyFrames = new List<AssembledFrame>(4);  // idem: o remontador acrescenta aqui os frames prontos
             _udp.ReceiveTimeout = 250;
             while (!token.IsCancellationRequested)
             {
@@ -792,20 +801,21 @@ public sealed class ViewerSession : IAsyncDisposable
                 _bytes.Add(length, now);
                 CountPacket(header.PacketNumber);
                 var payload = plain.AsSpan(0, header.PayloadLength);
+                MeasureJitter(header, now);
                 switch (header.Type)
                 {
                     case MediaPacketType.Video:
                     case MediaPacketType.VideoFec:
-                        List<AssembledFrame> ready;
-                        lock (_reassemblyGate) ready = _reassembler.Add(header, payload, MediaClock.Now);
-                        Enqueue(ready);
+                        readyFrames.Clear();
+                        lock (_reassemblyGate) _reassembler.Add(header, payload, MediaClock.Now, readyFrames);
+                        Enqueue(readyFrames);
                         break;
                     case MediaPacketType.CameraVideo:
                     case MediaPacketType.CameraFec:
-                        List<AssembledFrame> cameraReady;
-                        lock (_cameraGate) cameraReady = _cameraReassembler.Add(header, payload, MediaClock.Now);
+                        readyFrames.Clear();
+                        lock (_cameraGate) _cameraReassembler.Add(header, payload, MediaClock.Now, readyFrames);
                         _cameraSeen = true;
-                        EnqueueCamera(cameraReady);
+                        EnqueueCamera(readyFrames);
                         break;
                     case MediaPacketType.Audio:
                         var audio = _owner._receiveAudio ? _owner._audio : null;
@@ -824,6 +834,25 @@ public sealed class ViewerSession : IAsyncDisposable
                         Interlocked.Increment(ref _probeCount);
                         break;
                 }
+            }
+        }
+
+        /// <summary>
+        /// Jitter de chegada (RFC 3550). O áudio sai do host sem ritmo próprio, então é a medida limpa; sem áudio (festa
+        /// sem som, vídeo mudo) usa o primeiro pacote de cada frame, que sai logo que o frame é codificado. Retransmissão
+        /// chega atrasada por definição e fica de fora.
+        /// </summary>
+        private void MeasureJitter(in MediaHeader header, long nowUs)
+        {
+            if ((header.Flags & MediaPacketFlags.Retransmit) != 0) return;
+            if (header.Type is MediaPacketType.Audio or MediaPacketType.AudioPair)
+            {
+                _lastAudioJitterUs = nowUs;
+                _jitter.Add(nowUs, header.TimestampUs);
+            }
+            else if (header.Type == MediaPacketType.Video && header.Index == 0 && nowUs - _lastAudioJitterUs > 1_000_000)
+            {
+                _jitter.Add(nowUs, header.TimestampUs);
             }
         }
 
@@ -1043,7 +1072,7 @@ public sealed class ViewerSession : IAsyncDisposable
                 if (ticks % 4 != 0) continue;
 
                 // Mantém o firewall/NAT aberto para o tráfego UDP do host.
-                try { _udp.SendTo(punch, _hostMedia); } catch { }
+                try { _udp.SendTo(punch, SocketFlags.None, _hostMedia); } catch { }
 
                 var now = MediaClock.NowUs;
                 var received = Interlocked.Exchange(ref _windowReceived, 0);
@@ -1055,7 +1084,7 @@ public sealed class ViewerSession : IAsyncDisposable
                 var kbps = _bytes.PerSecond(now) * 8 / 1000.0;
                 var fps = _decoded.PerSecond(now);
                 TuneReassembly(_clock.RoundTripMs);
-                await SendAsync(new StatsMessage(_lossRate, _clock.RoundTripMs, kbps, fps, _latencyMs), token);
+                await SendAsync(new StatsMessage(_lossRate, _clock.RoundTripMs, kbps, fps, _latencyMs, _jitter.JitterMs), token);
 
                 var audio = _owner._audio;
                 long expired, missing, superseded, fec, nack;

@@ -170,7 +170,7 @@ public sealed partial class HostSession
     private static async Task DrainServerSocketAsync(Socket socket, CancellationToken token)
     {
         var buffer = new byte[2048];
-        EndPoint any = new IPEndPoint(IPAddress.Any, 0);
+        EndPoint any = MediaEndpoints.AnyEndPoint(socket);
         while (!token.IsCancellationRequested)
         {
             try { await socket.ReceiveFromAsync(buffer, SocketFlags.None, any, token); }

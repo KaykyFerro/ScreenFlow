@@ -137,6 +137,13 @@ public static class Packetizer
     public const int DefaultPayloadSize = 1150;
     public const int MaximumPacketsPerFrame = ushort.MaxValue;
 
+    /// <summary>
+    /// Quantos pacotes de dados um frame pode ter para o viewer aceitar. Um keyframe 4K do maior perfil (150 Mbps, uns
+    /// 0,25 s de stream, ~4,7 MB) tem ~4.080 pacotes de <see cref="DefaultPayloadSize"/> bytes; 4.096 cobre os frames
+    /// reais e recusa o Count forjado (até 65.535) que faria o viewer alocar memória à toa.
+    /// </summary>
+    public const int MaximumReceivedPacketsPerFrame = 4096;
+
     /// <summary>Pacotes de dados e paridade, já na ordem de envio.</summary>
     public static List<MediaChunk> Packetize(MediaPacketType type, uint frameId, ReadOnlyMemory<byte> frame, long timestampUs,
         bool keyframe, int payloadSize = DefaultPayloadSize, int fecGroupSize = 10, bool spreadFec = false)

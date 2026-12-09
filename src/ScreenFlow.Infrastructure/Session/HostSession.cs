@@ -146,6 +146,7 @@ public sealed partial class HostSession : IAsyncDisposable
     private VideoCodec _codec;
     private string _encoderName = "";
     private AdaptiveBitrateController? _adaptive;
+    private readonly LinkAggregator _links = new();
     private string _reason = "perfil escolhido";
     private string _captureBackend = "";
     private long _lastKeyframeUs;
@@ -202,6 +203,12 @@ public sealed partial class HostSession : IAsyncDisposable
     public void ConfigureAudio(SystemAudioOptions options) => (_audio as SystemAudioCapture)?.Configure(options);
 
     public event Action<string>? StatusChanged;
+
+    /// <summary>
+    /// A captura da tela se perdeu de vez (janela fechada, monitor desligado): quem assiste já foi avisado e o pipeline parou.
+    /// Quem transmite pode encerrar ou escolher outra fonte. Chamado fora da thread da interface.
+    /// </summary>
+    public event Action<string>? CaptureLost;
     public event Action? ViewersChanged;
     public event Action<HostStatistics>? StatisticsUpdated;
     public event Action<string, double>? BandwidthMeasured;
@@ -760,6 +767,7 @@ public sealed partial class HostSession : IAsyncDisposable
             if (viewer is not null && _viewers.TryRemove(viewer.Id, out _))
             {
                 RemoteInput?.Forget(viewer.Id);
+                _links.Remove(viewer.Id);
                 viewer.Dispose();
                 ViewersChanged?.Invoke();
                 if (viewer.State == ViewerState.Streaming && !isServer) StatusChanged?.Invoke($"{viewer.Name} saiu.");
@@ -782,13 +790,15 @@ public sealed partial class HostSession : IAsyncDisposable
                     break;
                 case StatsMessage stats:
                     viewer.LastStats = stats;
+                    // Quem vê a própria tela não passa pela rede: não conta no pior caso do controle adaptativo.
+                    if (!viewer.IsSelf) _links.Report(viewer.Id, stats, MediaClock.Now);
                     break;
                 case NackMessage nack:
                     // Sem índices: o viewer não recebeu nada do frame e pede ele inteiro (1.1.1).
                     var cache = nack.Track == VideoTrack.Camera ? _cameraRetransmit : _retransmit;
                     var resend = cache.Lookup(nack.FrameId, (nack.Missing ?? []).Take(512));
                     if (resend.Count > 512) resend = resend[..512];
-                    if (resend.Count > 0) _pacer?.EnqueueRetransmission(viewer, resend);
+                    if (resend.Count > 0) ThrottleRetransmission(viewer, resend);
                     break;
                 case KeyframeRequestMessage request:
                     if (request.Track == VideoTrack.Camera) _cameraKeyframeRequested = true;
@@ -823,6 +833,31 @@ public sealed partial class HostSession : IAsyncDisposable
                     return;
             }
         }
+    }
+
+    /// <summary>
+    /// Passa a retransmissão pelo orçamento do viewer (25% do bitrate do stream): o que estoura é descartado, então quem
+    /// manda NACK sem parar não tira a banda dos outros nem do vídeo novo.
+    /// </summary>
+    private void ThrottleRetransmission(RemoteViewer viewer, List<MediaChunk> resend)
+    {
+        var streamKbps = (HasVideo ? _target.BitrateKbps : 0) + (HasCameraOverlay ? Volatile.Read(ref _cameraKbps) : 0);
+        var now = MediaClock.Now;
+        // Cada pacote paga o seu tamanho; o que não cabe no saldo é descartado (e contado no orçamento).
+        List<MediaChunk>? allowed = null;
+        for (var i = 0; i < resend.Count; i++)
+        {
+            var chunk = resend[i];
+            if (viewer.Retransmit.TryTake(chunk.Payload.Length + MediaHeader.Size + PacketCipher.TagSize, now, streamKbps)) allowed?.Add(chunk);
+            else allowed ??= resend.GetRange(0, i);
+        }
+        if (allowed is not null && Environment.TickCount64 - viewer.LastRetransmitLogMs > 5000)
+        {
+            viewer.LastRetransmitLogMs = Environment.TickCount64;
+            Log.Warn($"{viewer.Name} pediu mais retransmissão que o orçamento ({viewer.Retransmit.DroppedPackets} pacotes descartados até agora).");
+        }
+        var toSend = allowed ?? resend;
+        if (toSend.Count > 0) _pacer?.EnqueueRetransmission(viewer, toSend);
     }
 
     public int RecheckMembers()
@@ -882,7 +917,7 @@ public sealed partial class HostSession : IAsyncDisposable
     {
         // Lê os "keepalive" dos viewers (abrem o firewall deles para o nosso tráfego) e descarta.
         var buffer = new byte[2048];
-        EndPoint any = new IPEndPoint(IPAddress.Any, 0);
+        EndPoint any = MediaEndpoints.AnyEndPoint(_udp!);
         while (!_cancellation.IsCancellationRequested)
         {
             try { await _udp!.ReceiveFromAsync(buffer, SocketFlags.None, any, _cancellation.Token); }
@@ -1017,21 +1052,8 @@ public sealed partial class HostSession : IAsyncDisposable
             var streaming = _viewers.Values.Where(IsWatching).ToList();
             var now = MediaClock.NowUs;
 
-            // Controle adaptativo pela pior rede entre os viewers. O FPS que o viewer decodifica é comparado com o que
-            // saiu daqui: com a tela parada ou um vídeo de 30 FPS saem menos frames, e isso não é o viewer lento.
-            if (_adaptive is not null && streaming.Count > 0)
-            {
-                var samples = streaming.Where(v => v.LastStats is not null).Select(v => v.LastStats!).ToList();
-                if (samples.Count > 0)
-                {
-                    var worst = new NetworkSample(samples.Max(s => s.LossRate), samples.Max(s => s.RoundTripMs), samples.Min(s => s.ReceivedKbps), samples.Min(s => s.DecodeFps),
-                        _encodedFrames.PerSecond(now));
-                    if (_adaptive.Update(worst) is { } next) SetTarget(ApplyUploadBudget(next), _adaptive.LastReason);
-                    else if (ApplyUploadBudget(_adaptive.Current) is var budget && budget != _target) SetTarget(budget, $"upload dividido entre {streaming.Count} viewers");
-                }
-            }
-            if (_pacer is { } pacer) pacer.BytesPerSecond = PacingRate();
-
+            // O que saiu pelo socket no último segundo (o do servidor, se houver, soma): repartido entre quem recebe, é o que
+            // cada viewer devia ter recebido, e o controle adaptativo compara com o que o viewer diz que recebeu.
             var sentMbps = 0.0;
             if (_sender is not null)
             {
@@ -1039,6 +1061,21 @@ public sealed partial class HostSession : IAsyncDisposable
                 if (_serverSender is { } serverSender) total += Interlocked.Exchange(ref serverSender.BytesSent, 0);
                 sentMbps = total * 8 / 1_000_000.0;
             }
+
+            // Controle adaptativo pela pior rede entre os viewers. O FPS que o viewer decodifica é comparado com o que
+            // saiu daqui: com a tela parada ou um vídeo de 30 FPS saem menos frames, e isso não é o viewer lento.
+            // Amostras com mais de 3 s ficam de fora e quem vê a própria tela não entra (ver LinkAggregator).
+            if (_adaptive is not null && streaming.Count > 0)
+            {
+                var sentKbpsPerViewer = sentMbps * 1000 / streaming.Count;
+                if (_links.Worst(MediaClock.Now, streaming.Where(v => !v.IsSelf).Select(v => v.Id), _encodedFrames.PerSecond(now), sentKbpsPerViewer) is { } worst)
+                {
+                    if (_adaptive.Update(worst) is { } next) SetTarget(ApplyUploadBudget(next), _adaptive.LastReason);
+                    else if (ApplyUploadBudget(_adaptive.Current) is var budget && budget != _target) SetTarget(budget, $"upload dividido entre {streaming.Count} viewers");
+                }
+            }
+            if (_pacer is { } pacer) pacer.BytesPerSecond = PacingRate();
+
             var encoder = !HasVideo ? $"Opus {_audioProfile.BitrateKbps} kbps" : string.IsNullOrEmpty(_encoderName) ? "—" : $"{Quality.CodecLabel(_codec)} · {_encoderName}";
             StatisticsUpdated?.Invoke(new HostStatistics(streaming.Sum(v => v.IsServer ? v.Audience : 1), _encodedFrames.PerSecond(now), _encodedBytes.PerSecond(now) * 8 / 1_000_000.0, sentMbps,
                 encoder, HasVideo ? _captureBackend : "WASAPI loopback", _target, HasVideo ? _reason : "festa de música", _options.Mode, _audioBytes.PerSecond(now) * 8 / 1000.0,
@@ -1063,14 +1100,41 @@ public sealed partial class HostSession : IAsyncDisposable
         var packets = new List<EncodedPacket>(4);
         long lastEncodeUs = 0;
         CaptureArea? captureArea = null;
+        CaptureRecoveryPolicy? recovery = null;
+        var gaveUp = false;
 
-        void TearDown()
+        // Solta tudo menos o device da GPU: quando só a origem da captura sumiu (janela fechada), o device continua bom
+        // e não precisa ser criado de novo a cada tentativa.
+        void TearDownKeepingGpu()
         {
             encoder?.Dispose(); encoder = null;
             converter?.Dispose(); converter = null;
             capture?.Dispose(); capture = null;
-            gpu?.Dispose(); gpu = null;
             active = null;
+        }
+
+        void TearDown()
+        {
+            TearDownKeepingGpu();
+            gpu?.Dispose(); gpu = null;
+        }
+
+        // Uma falha da captura. Devolve true se desistiu (viewers avisados, captura parada); senão já esperou o backoff.
+        bool CaptureFailed(string reason, bool keepGpu)
+        {
+            var step = (recovery ??= CaptureRecoveryPolicy.For(_options.Target.Kind == CaptureKind.Window)).Failed(Environment.TickCount64);
+            if (keepGpu) TearDownKeepingGpu(); else TearDown();
+            if (step.GiveUp)
+            {
+                TearDown();
+                recovery = null;
+                gaveUp = true;
+                GiveUpCapture(reason);
+                return true;
+            }
+            StatusChanged?.Invoke($"{reason} Tentando de novo ({step.Failures} de {recovery.MaxFailures - 1})…");
+            _cancellation.Token.WaitHandle.WaitOne(step.Wait);
+            return false;
         }
 
         try
@@ -1081,27 +1145,44 @@ public sealed partial class HostSession : IAsyncDisposable
                 if (audience.Length == 0)
                 {
                     if (gpu is not null) { TearDown(); Log.Info("Ninguém assistindo: captura e encoder pausados."); }
+                    // Quem estava aqui foi embora (avisado da captura perdida): quem entrar agora começa do zero.
+                    gaveUp = false;
+                    recovery = null;
                     _wake.WaitOne(250);
+                    continue;
+                }
+                if (gaveUp)
+                {
+                    // Desistiu e os viewers ainda estão saindo: não recria a captura para eles.
+                    _wake.WaitOne(100);
                     continue;
                 }
 
                 try
                 {
                     var target = _target;
-                    if (gpu is null)
+                    if (capture is null)
                     {
                         captureTarget = _options.Target;
                         captureFps = target.Fps;
-                        gpu = GpuDevice.Create(_options.Monitor?.DeviceName);
+                        gpu ??= GpuDevice.Create(_options.Monitor?.DeviceName);
                         captureArea = _captureArea;
                         capture = CaptureFactory.Create(gpu, captureTarget, _options.Monitor, captureFps, captureArea);
                         _captureBackend = capture.Backend;
                         _sourceSize = (capture.Width, capture.Height);
+                        (recovery ??= CaptureRecoveryPolicy.For(captureTarget.Kind == CaptureKind.Window)).Started(Environment.TickCount64);
                     }
-                    if (capture!.SizeChanged)
+                    if (capture.Lost)
+                    {
+                        // Janela fechada ou monitor desligado (Item.Closed): recriar de imediato só repete a falha.
+                        Log.Warn("A origem da captura foi fechada (Item.Closed).");
+                        CaptureFailed(captureTarget?.Kind == CaptureKind.Window ? "A janela capturada foi fechada." : "A tela capturada ficou indisponível.", keepGpu: true);
+                        continue;
+                    }
+                    if (capture.SizeChanged)
                     {
                         Log.Info("Tamanho da origem mudou: recriando captura.");
-                        TearDown();
+                        TearDownKeepingGpu();
                         continue;
                     }
                     // Qualidade trocada ao vivo: a câmera muda de formato, e a captura da tela foi aberta com um limite
@@ -1109,7 +1190,8 @@ public sealed partial class HostSession : IAsyncDisposable
                     if (_options.Target != captureTarget || target.Fps > captureFps || !ReferenceEquals(_captureArea, captureArea))
                     {
                         Log.Info("Qualidade nova pede outra captura: recriando.");
-                        TearDown();
+                        if (_options.Target != captureTarget) recovery = null;
+                        TearDownKeepingGpu();
                         continue;
                     }
 
@@ -1123,8 +1205,8 @@ public sealed partial class HostSession : IAsyncDisposable
                             encoder?.Dispose();
                             converter?.Dispose();
                             var (w, h) = target.Resolution.FitTo(capture.Width, capture.Height);
-                            converter = new GpuColorConverter(gpu, capture.Texture, capture.Width, capture.Height, w, h, target.Fps);
-                            encoder = OpenEncoder(gpu, w, h, target);
+                            converter = new GpuColorConverter(gpu!, capture.Texture, capture.Width, capture.Height, w, h, target.Fps);
+                            encoder = OpenEncoder(gpu!, w, h, target);
                             _keyframeRequested = true;
                         }
                         active = target;
@@ -1162,9 +1244,9 @@ public sealed partial class HostSession : IAsyncDisposable
                 catch (Exception exception) when (!_cancellation.IsCancellationRequested)
                 {
                     Log.Error("Falha no pipeline de vídeo", exception);
-                    StatusChanged?.Invoke($"Erro na captura ou no encoder: {exception.Message}. Tentando de novo…");
-                    TearDown();
-                    Thread.Sleep(1000);
+                    // Falhou ao criar a captura (janela que não existe mais, por exemplo): o device da GPU está bom e é reaproveitado.
+                    // Falhou com a captura rodando (encoder, device perdido): recria tudo.
+                    CaptureFailed($"Erro na captura ou no encoder: {exception.Message}.", keepGpu: capture is null && gpu is not null);
                 }
             }
         }
@@ -1172,6 +1254,25 @@ public sealed partial class HostSession : IAsyncDisposable
         {
             TearDown();
         }
+    }
+
+    /// <summary>
+    /// A captura da tela falhou vezes demais seguidas (janela fechada, monitor desligado). Em vez de recriar para sempre
+    /// com a imagem congelada nos viewers, avisa todos (despedida sem volta), avisa a interface e deixa o pipeline parado.
+    /// </summary>
+    private void GiveUpCapture(string reason)
+    {
+        var message = _options.Target.Kind == CaptureKind.Window
+            ? $"{reason} A transmissão da janela foi encerrada."
+            : $"{reason} A transmissão foi encerrada porque a captura não voltou.";
+        Log.Warn($"Captura perdida, encerrando para os viewers: {message}");
+        var farewell = new ByeMessage(message, ByeMessage.Ended);
+        var sends = new List<Task>();
+        foreach (var viewer in _viewers.Values) sends.Add(viewer.SendAsync(farewell, CancellationToken.None));
+        try { Task.WaitAll([.. sends], TimeSpan.FromMilliseconds(500)); } catch { }
+        foreach (var viewer in _viewers.Values) viewer.Kicked.Cancel();
+        StatusChanged?.Invoke(message);
+        CaptureLost?.Invoke(message);
     }
 
     // ───────────────────────── Câmera junto com a tela ─────────────────────────
@@ -1486,7 +1587,7 @@ public sealed partial class HostSession : IAsyncDisposable
             Client = client;
             Stream = stream;
             MediaEndpoint = mediaEndpoint;
-            MediaAddress = mediaEndpoint.Serialize();
+            MediaAddress = MediaEndpoints.Serialize(mediaEndpoint); // na família do socket de mídia (IPv6 dual-mode quando há)
             Address = address;
             Cipher = new PacketCipher(key, salt);
             _hello = hello;
@@ -1558,6 +1659,10 @@ public sealed partial class HostSession : IAsyncDisposable
         }
 
         public RequestLimiter Limiter { get; } = new();
+
+        /// <summary>Quanto este viewer pode gastar do upload em retransmissão (NACK).</summary>
+        public RetransmitBudget Retransmit { get; } = new();
+        public long LastRetransmitLogMs;
         public RequestDeduper Requests { get; } = new();
         public ulong PacketCounter;
         public volatile ViewerState State = ViewerState.Authenticating;

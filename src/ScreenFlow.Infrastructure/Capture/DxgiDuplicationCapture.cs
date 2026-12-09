@@ -19,17 +19,28 @@ public sealed class DxgiDuplicationCapture : ICaptureSource
     private CaptureCrop? _crop;
     private int _sourceWidth;
     private int _sourceHeight;
+    private bool _disposed;
 
     public DxgiDuplicationCapture(GpuDevice gpu, string monitorDeviceName, CaptureArea? area = null)
     {
         _gpu = gpu;
         _deviceName = monitorDeviceName;
         _area = area ?? CaptureArea.Default;
-        CreateDuplication();
-        _crop = new CaptureCrop(gpu, _area, _sourceWidth, _sourceHeight);
-        Width = _crop.Width;
-        Height = _crop.Height;
-        Texture = gpu.CreateTexture(Width, Height, Format.B8G8R8A8_UNorm, BindFlags.RenderTarget | BindFlags.ShaderResource);
+        try
+        {
+            CreateDuplication();
+            _crop = new CaptureCrop(gpu, _area, _sourceWidth, _sourceHeight);
+            Width = _crop.Width;
+            Height = _crop.Height;
+            Texture = gpu.CreateTexture(Width, Height, Format.B8G8R8A8_UNorm, BindFlags.RenderTarget | BindFlags.ShaderResource);
+        }
+        catch
+        {
+            // Falhou no meio: não deixa a duplicação (que é única por monitor) nem o crop presos até o coletor passar.
+            _duplication?.Dispose();
+            _crop?.Dispose();
+            throw;
+        }
     }
 
     public string Backend => "DXGI Desktop Duplication";
@@ -64,8 +75,10 @@ public sealed class DxgiDuplicationCapture : ICaptureSource
     {
         timestampUs = MediaClock.NowUs;
         if (_duplication is null) return false;
+        if (_disposed) return false;
         Result result;
         IDXGIResource? resource = null;
+        var acquired = false;
         try
         {
             result = _duplication.AcquireNextFrame((uint)Math.Max(0, timeout.TotalMilliseconds), out var info, out resource);
@@ -78,33 +91,39 @@ public sealed class DxgiDuplicationCapture : ICaptureSource
                 return false;
             }
             result.CheckError();
-            if (info.LastPresentTime == 0 || resource is null)
-            {
-                _duplication.ReleaseFrame();
-                return false; // só o cursor mudou
-            }
+            acquired = true;
+            if (info.LastPresentTime == 0 || resource is null) return false; // só o cursor mudou
             using var texture = resource.QueryInterface<ID3D11Texture2D>();
             if (_crop is { IsWhole: true } && _crop.Width == _sourceWidth && _crop.Height == _sourceHeight) _gpu.Context.CopyResource(Texture, texture);
             else _crop?.Copy(texture, Texture);
-            _duplication.ReleaseFrame();
             return true;
         }
         catch (SharpGenException exception)
         {
             Log.Warn($"Falha na captura DXGI: {exception.Message}");
+            acquired = false; // a duplicação antiga vai ser descartada junto com o frame
             try { CreateDuplication(); } catch { Thread.Sleep(200); }
             return false;
         }
         finally
         {
+            // O frame adquirido sempre é devolvido, mesmo se a cópia lançar: sem isso o próximo AcquireNextFrame falha.
+            if (acquired)
+            {
+                try { _duplication?.ReleaseFrame(); } catch (SharpGenException) { }
+            }
             resource?.Dispose();
         }
     }
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _duplication?.Dispose();
+        _duplication = null;
         Texture.Dispose();
         _crop?.Dispose();
+        _crop = null;
     }
 }
