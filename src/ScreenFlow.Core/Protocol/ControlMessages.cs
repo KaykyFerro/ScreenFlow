@@ -143,12 +143,15 @@ public sealed record PingMessage(long ViewerTimeUs) : ControlMessage;
 
 public sealed record PongMessage(long ViewerTimeUs, long HostTimeUs) : ControlMessage;
 
+/// <param name="JitterMs">Jitter de chegada dos pacotes de mídia (RFC 3550), medido por quem assiste. Fica no fim e
+/// com padrão 0: versões antigas ignoram o campo novo e uma mensagem antiga sem ele chega como 0 (desconhecido).</param>
 public sealed record StatsMessage(
     double LossRate,
     double RoundTripMs,
     double ReceivedKbps,
     double DecodeFps,
-    double LatencyMs) : ControlMessage;
+    double LatencyMs,
+    double JitterMs = 0) : ControlMessage;
 
 /// <param name="Track">Faixa de vídeo (<see cref="VideoTrack"/>): 0 é a tela, 1 é a câmera junto com a tela (1.1.0).</param>
 public sealed record NackMessage(uint FrameId, ushort[] Missing, int Track = VideoTrack.Main) : ControlMessage;

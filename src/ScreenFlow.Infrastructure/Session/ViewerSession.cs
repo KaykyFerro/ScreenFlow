@@ -539,6 +539,8 @@ public sealed class ViewerSession : IAsyncDisposable
         private ulong _highestPacket;
         private ulong _windowStartPacket;
         private long _windowReceived;
+        private readonly JitterEstimator _jitter = new();
+        private long _lastAudioJitterUs;
         private ulong _firstPacket;
         private long _totalReceived;
         private long _decoderLate;
@@ -694,6 +696,7 @@ public sealed class ViewerSession : IAsyncDisposable
                 _bytes.Add(length, now);
                 CountPacket(header.PacketNumber);
                 var payload = plain.AsSpan(0, header.PayloadLength);
+                MeasureJitter(header, now);
                 switch (header.Type)
                 {
                     case MediaPacketType.Video:
@@ -726,6 +729,25 @@ public sealed class ViewerSession : IAsyncDisposable
                         Interlocked.Increment(ref _probeCount);
                         break;
                 }
+            }
+        }
+
+        /// <summary>
+        /// Jitter de chegada (RFC 3550). O áudio sai do host sem ritmo próprio, então é a medida limpa; sem áudio (festa
+        /// sem som, vídeo mudo) usa o primeiro pacote de cada frame, que sai logo que o frame é codificado. Retransmissão
+        /// chega atrasada por definição e fica de fora.
+        /// </summary>
+        private void MeasureJitter(in MediaHeader header, long nowUs)
+        {
+            if ((header.Flags & MediaPacketFlags.Retransmit) != 0) return;
+            if (header.Type is MediaPacketType.Audio or MediaPacketType.AudioPair)
+            {
+                _lastAudioJitterUs = nowUs;
+                _jitter.Add(nowUs, header.TimestampUs);
+            }
+            else if (header.Type == MediaPacketType.Video && header.Index == 0 && nowUs - _lastAudioJitterUs > 1_000_000)
+            {
+                _jitter.Add(nowUs, header.TimestampUs);
             }
         }
 
@@ -954,7 +976,7 @@ public sealed class ViewerSession : IAsyncDisposable
                 var kbps = _bytes.PerSecond(now) * 8 / 1000.0;
                 var fps = _decoded.PerSecond(now);
                 TuneReassembly(_clock.RoundTripMs);
-                await SendAsync(new StatsMessage(_lossRate, _clock.RoundTripMs, kbps, fps, _latencyMs), token);
+                await SendAsync(new StatsMessage(_lossRate, _clock.RoundTripMs, kbps, fps, _latencyMs, _jitter.JitterMs), token);
 
                 var audio = _owner._audio;
                 long expired, missing, superseded, fec, nack;

@@ -145,6 +145,7 @@ public sealed partial class HostSession : IAsyncDisposable
     private VideoCodec _codec;
     private string _encoderName = "";
     private AdaptiveBitrateController? _adaptive;
+    private readonly LinkAggregator _links = new();
     private string _reason = "perfil escolhido";
     private string _captureBackend = "";
     private long _lastKeyframeUs;
@@ -765,6 +766,7 @@ public sealed partial class HostSession : IAsyncDisposable
             if (viewer is not null && _viewers.TryRemove(viewer.Id, out _))
             {
                 RemoteInput?.Forget(viewer.Id);
+                _links.Remove(viewer.Id);
                 viewer.Dispose();
                 ViewersChanged?.Invoke();
                 if (viewer.State == ViewerState.Streaming && !isServer) StatusChanged?.Invoke($"{viewer.Name} saiu.");
@@ -787,6 +789,8 @@ public sealed partial class HostSession : IAsyncDisposable
                     break;
                 case StatsMessage stats:
                     viewer.LastStats = stats;
+                    // Quem vê a própria tela não passa pela rede: não conta no pior caso do controle adaptativo.
+                    if (!viewer.IsSelf) _links.Report(viewer.Id, stats, MediaClock.Now);
                     break;
                 case NackMessage nack:
                     // Sem índices: o viewer não recebeu nada do frame e pede ele inteiro (1.1.1).
@@ -1050,21 +1054,8 @@ public sealed partial class HostSession : IAsyncDisposable
             var streaming = _viewers.Values.Where(IsWatching).ToList();
             var now = MediaClock.NowUs;
 
-            // Controle adaptativo pela pior rede entre os viewers. O FPS que o viewer decodifica é comparado com o que
-            // saiu daqui: com a tela parada ou um vídeo de 30 FPS saem menos frames, e isso não é o viewer lento.
-            if (_adaptive is not null && streaming.Count > 0)
-            {
-                var samples = streaming.Where(v => v.LastStats is not null).Select(v => v.LastStats!).ToList();
-                if (samples.Count > 0)
-                {
-                    var worst = new NetworkSample(samples.Max(s => s.LossRate), samples.Max(s => s.RoundTripMs), samples.Min(s => s.ReceivedKbps), samples.Min(s => s.DecodeFps),
-                        _encodedFrames.PerSecond(now));
-                    if (_adaptive.Update(worst) is { } next) SetTarget(ApplyUploadBudget(next), _adaptive.LastReason);
-                    else if (ApplyUploadBudget(_adaptive.Current) is var budget && budget != _target) SetTarget(budget, $"upload dividido entre {streaming.Count} viewers");
-                }
-            }
-            if (_pacer is { } pacer) pacer.BytesPerSecond = PacingRate();
-
+            // O que saiu pelo socket no último segundo (o do servidor, se houver, soma): repartido entre quem recebe, é o que
+            // cada viewer devia ter recebido, e o controle adaptativo compara com o que o viewer diz que recebeu.
             var sentMbps = 0.0;
             if (_sender is not null)
             {
@@ -1072,6 +1063,21 @@ public sealed partial class HostSession : IAsyncDisposable
                 if (_serverSender is { } serverSender) total += Interlocked.Exchange(ref serverSender.BytesSent, 0);
                 sentMbps = total * 8 / 1_000_000.0;
             }
+
+            // Controle adaptativo pela pior rede entre os viewers. O FPS que o viewer decodifica é comparado com o que
+            // saiu daqui: com a tela parada ou um vídeo de 30 FPS saem menos frames, e isso não é o viewer lento.
+            // Amostras com mais de 3 s ficam de fora e quem vê a própria tela não entra (ver LinkAggregator).
+            if (_adaptive is not null && streaming.Count > 0)
+            {
+                var sentKbpsPerViewer = sentMbps * 1000 / streaming.Count;
+                if (_links.Worst(MediaClock.Now, streaming.Where(v => !v.IsSelf).Select(v => v.Id), _encodedFrames.PerSecond(now), sentKbpsPerViewer) is { } worst)
+                {
+                    if (_adaptive.Update(worst) is { } next) SetTarget(ApplyUploadBudget(next), _adaptive.LastReason);
+                    else if (ApplyUploadBudget(_adaptive.Current) is var budget && budget != _target) SetTarget(budget, $"upload dividido entre {streaming.Count} viewers");
+                }
+            }
+            if (_pacer is { } pacer) pacer.BytesPerSecond = PacingRate();
+
             var encoder = !HasVideo ? $"Opus {_audioProfile.BitrateKbps} kbps" : string.IsNullOrEmpty(_encoderName) ? "—" : $"{Quality.CodecLabel(_codec)} · {_encoderName}";
             StatisticsUpdated?.Invoke(new HostStatistics(streaming.Sum(v => v.IsServer ? v.Audience : 1), _encodedFrames.PerSecond(now), _encodedBytes.PerSecond(now) * 8 / 1_000_000.0, sentMbps,
                 encoder, HasVideo ? _captureBackend : "WASAPI loopback", _target, HasVideo ? _reason : "festa de música", _options.Mode, _audioBytes.PerSecond(now) * 8 / 1000.0,

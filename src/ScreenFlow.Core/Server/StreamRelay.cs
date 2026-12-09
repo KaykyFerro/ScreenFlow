@@ -1120,7 +1120,8 @@ public sealed class StreamRelay : IAsyncDisposable
                 upstream.Clock.RoundTripMs + samples.Max(s => s.RoundTripMs),
                 Math.Min(upstream.InKbps, samples.Min(s => s.ReceivedKbps)),
                 samples.Min(s => s.DecodeFps),
-                samples.Max(s => s.LatencyMs));
+                samples.Max(s => s.LatencyMs),
+                samples.Max(s => s.JitterMs));
         }
 
         public ServerStreamInfo Info()
