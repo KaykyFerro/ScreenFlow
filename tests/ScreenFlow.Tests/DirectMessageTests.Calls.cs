@@ -134,6 +134,29 @@ public sealed partial class DirectMessageTests
     }
 
     [Fact]
+    public void NotAcceptingCallsAnswersBusyWithoutRinging()
+    {
+        var (_, ana, bia) = Phones();
+        bia.Controller.AcceptIncoming = false;
+        ana.Controller.Dial(bia.Person.Id, Now);
+        Assert.Empty(bia.Rings);
+        Assert.Null(bia.Controller.Current);
+        Assert.Equal(CallResult.Busy, ana.Done.Single().Result);
+    }
+
+    [Fact]
+    public void ServerLocationIdIsTheSameForTheSameKeyTagAndCarriedToTheCallee()
+    {
+        Assert.Equal(CallLocation.SpaceId("ab12cd34"), CallLocation.SpaceId("ab12cd34"));
+        Assert.NotEqual(CallLocation.SpaceId("ab12cd34"), CallLocation.SpaceId("ab12cd35"));
+        var (_, ana, bia) = Phones();
+        ana.Space = bia.Space = CallLocation.SpaceId("tag-do-servidor");
+        ana.Controller.Dial(bia.Person.Id, Now);
+        Assert.Equal(ana.Space, bia.Rings.Single().Space);
+        Assert.Equal(ana.Space, bia.Controller.Current!.Space);
+    }
+
+    [Fact]
     public void CallerCancelingMakesAMissedCall()
     {
         var (_, ana, bia) = Phones();

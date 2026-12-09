@@ -236,6 +236,7 @@ public sealed class CallReplayGuard
 {
     public const int Window = 32;
     private const int MaxTracked = 256;
+    private const int MaxPerPeer = 16;
     private static readonly TimeSpan Keep = TimeSpan.FromMinutes(10);
     private readonly Dictionary<(Guid Peer, Guid Call), Track> _tracks = [];
 
@@ -246,7 +247,11 @@ public sealed class CallReplayGuard
         var key = (peer, signal.CallId);
         if (!_tracks.TryGetValue(key, out var track))
         {
-            if (_tracks.Count >= MaxTracked) return CallSignalVerdict.Replay;
+            // Um amigo que gera ids de chamada sem parar não pode encher a memória nem bloquear as chamadas dos outros:
+            // cada pessoa guarda poucas chamadas (a mais antiga sai) e, no total, também sai a mais antiga.
+            var mine = _tracks.Where(t => t.Key.Peer == peer).OrderBy(t => t.Value.Seen).ToList();
+            if (mine.Count >= MaxPerPeer) _tracks.Remove(mine[0].Key);
+            if (_tracks.Count >= MaxTracked) _tracks.Remove(_tracks.MinBy(t => t.Value.Seen).Key);
             _tracks[key] = new Track { Highest = signal.Sequence, Mask = 1, Seen = now };
             return CallSignalVerdict.Accepted;
         }

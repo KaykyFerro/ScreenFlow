@@ -502,6 +502,14 @@ public sealed class AppSettings
         => (ids ?? []).Where(id => Guid.TryParseExact(id, "N", out var guid) && guid != Guid.Empty).Distinct(StringComparer.OrdinalIgnoreCase).Take(max).ToList();
 
     private static int ValidPort(int port, int fallback) => port is >= 1024 and <= 65535 ? port : fallback;
+
+    // ───────── (1.8.0) Chamadas privadas ─────────
+
+    /// <summary>Receber chamadas de amigos (desligado: quem liga recebe "ocupado" e nada toca aqui).</summary>
+    public bool CallsAcceptIncoming { get; set; } = true;
+
+    /// <summary>Não tocar o som de chamada recebida (o aviso na tela continua).</summary>
+    public bool CallsRingtoneMuted { get; set; }
 }
 
 /// <summary>

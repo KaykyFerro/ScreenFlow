@@ -832,6 +832,11 @@
 
                     <DockPanel Height="48" Margin="16,0,12,0">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <!-- (1.8.0) Chamadas privadas: só na conversa privada. Ligar para a pessoa, ou criar/convidar para uma sala privada de voz. -->
+                            <Button x:Name="CallButton" Content="📞 Ligar" Height="30" MinHeight="30" Padding="12,0" Margin="0,0,8,0" FontSize="12.5" Visibility="Collapsed"
+                                    ToolTip="Ligar para a pessoa (chamada de voz cifrada)" Click="CallButton_Click" AutomationProperties.Name="Ligar"/>
+                            <Button x:Name="RoomCallButton" Content="👥 Criar sala privada" Height="30" MinHeight="30" Padding="12,0" Margin="0,0,8,0" FontSize="12.5" Visibility="Collapsed"
+                                    ToolTip="Cria uma sala privada de voz e convida a pessoa" Click="RoomCallButton_Click" AutomationProperties.Name="Criar sala privada"/>
                             <Border x:Name="SafetyPill" Style="{StaticResource Pill}" Margin="0,0,8,0" Cursor="Hand" Visibility="Collapsed"
                                     ToolTip="Só você e a pessoa leem esta conversa. Clique para ver o código de segurança."
                                     MouseLeftButtonUp="SafetyPill_MouseLeftButtonUp">

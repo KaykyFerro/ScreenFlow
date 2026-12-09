@@ -164,15 +164,19 @@ public sealed class RoomPersonRow(Guid id) : RoomRowBase, IRoomRow
             ? (presence.LiveMode == StreamMode.AudioOnly ? "Ao vivo · festa de música" : $"Ao vivo · {presence.LiveSummary}")
               + (presence.LiveViaServer ? " · pelo servidor" : presence.Flags.HasFlag(PresenceFlags.PinRequired) ? " · com PIN" : string.Empty)
             : presence.Watching ? "Assistindo uma transmissão" : "Online";
-        if (presence.CurrentVoiceChannel is { } channel)
+        // (1.8.0) O canal efêmero de uma chamada privada não mostra o nome técnico.
+        if (presence.CurrentVoiceChannel is { } rawChannel)
+        {
+            var channel = CallChannels.IsCall(rawChannel) ? "chamada privada" : rawChannel;
             status += presence.Deafened ? $" · na voz: {channel}, sem som" : presence.Muted ? $" · na voz: {channel}, mudo" : $" · na voz: {channel}";
+        }
         if (!presence.SupportsChannels) status += " · versão antiga, só vê o #geral";
         LiveDescription = status.StartsWith("Ao vivo · ", StringComparison.Ordinal) ? status["Ao vivo · ".Length..] : "agora";
         Presence = presence.Status;
         Activity = presence.Activity;
         CustomStatus = presence.CustomStatus;
         Since = peer.FirstSeen;
-        VoiceChannel = presence.CurrentVoiceChannel;
+        VoiceChannel = presence.CurrentVoiceChannel is { } voiceChannel && CallChannels.IsCall(voiceChannel) ? "chamada privada" : presence.CurrentVoiceChannel;
         Viewers = presence.Live ? presence.Viewers : 0;
         StatusText = Decorate(status, presence.Status, presence.CustomStatus ?? presence.Activity);
     }

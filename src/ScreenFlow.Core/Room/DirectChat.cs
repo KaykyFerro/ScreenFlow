@@ -416,6 +416,9 @@ public sealed class DirectChat
         => contact is { IdentityKey: not null, ChangedKey: null, Friend: not FriendState.Blocked }
            && (contact.Friend == FriendState.Friends || (!contact.FromRequest && contact.LastPreview is not null));
 
+    /// <summary>(1.8.0) A pessoa é um contato que pode receber chamadas (amigo, ou com conversa; nunca bloqueado nem com a chave trocada).</summary>
+    public bool AllowsCalls(Guid peer) => Store.Find(peer) is { } contact && AllowsCalls(contact);
+
     /// <summary>(1.8.0) Dá para ligar para a pessoa: é um contato que pode, e está agora numa sala ou servidor em comum.</summary>
     public bool CanCall(Guid peer) => Store.Find(peer) is { IdentityKey: { } key } contact && AllowsCalls(contact) && _transport.CanReach(peer, key);
 

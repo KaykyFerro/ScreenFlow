@@ -97,6 +97,10 @@ public sealed class CallTests
         Assert.False(CallChannels.IsCall("Geral"));
         Assert.False(CallChannels.IsCall("call-1234"));
         Assert.False(CallChannels.IsCall(null));
+        // O nome passa pela limpeza de canais de voz sem mudar (é o que a presença anuncia e o que a voz compara).
+        Assert.Equal(channel, RoomChannels.CleanName(RoomChannelKind.Voice, channel));
+        Assert.True(RoomChannels.SameName(channel, channel.ToUpperInvariant()));
+        Assert.False(RoomChannels.IsDefaultVoice(channel));
         Assert.Equal(channel, CallChannels.For(id));
         Assert.NotEqual(channel, CallChannels.For(CallSignal.NewCallId()));
     }
@@ -118,6 +122,16 @@ public sealed class CallTests
         Assert.Equal(CallSignalVerdict.Accepted, guard.Check(Guid.NewGuid(), first, T0.AddSeconds(3)));
         Assert.Equal(CallSignalVerdict.Expired, guard.Check(peer, Invite(), T0 + CallSignal.Validity + TimeSpan.FromSeconds(1)));
         Assert.Equal(CallSignalVerdict.Expired, guard.Check(peer, Invite(issued: T0.AddMinutes(5)), T0));
+    }
+
+    [Fact]
+    public void FloodingWithNewCallIdsNeitherGrowsForeverNorBlocksOthers()
+    {
+        var guard = new CallReplayGuard();
+        var flooder = Guid.NewGuid();
+        for (var i = 0; i < 2000; i++) Assert.Equal(CallSignalVerdict.Accepted, guard.Check(flooder, Invite(), T0));
+        // Outra pessoa continua conseguindo ligar.
+        Assert.Equal(CallSignalVerdict.Accepted, guard.Check(Guid.NewGuid(), Invite(), T0));
     }
 
     // ───────────────────────── Cifra do áudio ─────────────────────────

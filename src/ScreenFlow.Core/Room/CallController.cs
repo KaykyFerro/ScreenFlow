@@ -1,7 +1,15 @@
 namespace ScreenFlow.Core.Room;
 
 /// <summary>Onde duas pessoas têm uma sala em comum: o servidor (por rede) ou, com null, a sala da rede.</summary>
-public readonly record struct CallLocation(Guid? Space);
+public readonly record struct CallLocation(Guid? Space)
+{
+    /// <summary>
+    /// O id de um servidor por rede igual nos dois PCs (o id guardado em cada PC é local): um resumo da etiqueta da chave do
+    /// servidor, que é a mesma para todo mundo do servidor.
+    /// </summary>
+    public static Guid SpaceId(string tag)
+        => new(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("ScreenFlow chamada servidor v1|" + tag))[..16]);
+}
 
 /// <summary>
 /// (1.8.0) Por onde os sinais de chamada vão e vêm. A implementação real de hoje são as mensagens privadas pela sala
@@ -158,6 +166,10 @@ public sealed class CallController
 {
     /// <summary>Quantas pessoas cabem numa sala privada (a voz é de todos para todos).</summary>
     public const int MaxRoomPeople = 8;
+
+    /// <summary>Falso: ninguém toca aqui (quem liga recebe "ocupado").</summary>
+    public bool AcceptIncoming { get; set; } = true;
+
     private static readonly TimeSpan InviteResend = TimeSpan.FromSeconds(2);
     private const int MaxInviteSends = 4;
 
@@ -405,9 +417,9 @@ public sealed class CallController
         // Só vale se for para este PC (id e chave de chat privado): um convite para outra pessoa, ou com a chave errada, é descartado.
         if (!invite.IsFor(_self, _signaling.SelfKey)) return;
         if (Current is { } current && (current.Id == invite.CallId)) return;
-        if (Current is { Machine.IsLive: true })
+        if (Current is { Machine.IsLive: true } || !AcceptIncoming)
         {
-            // Já em outra chamada: ocupado, sem tocar.
+            // Já em outra chamada (ou sem receber chamadas): ocupado, sem tocar.
             _signaling.Send(peer, new CallSignal(CallAction.Busy, invite.CallId, 1, now, InviteId: invite.InviteId));
             return;
         }
