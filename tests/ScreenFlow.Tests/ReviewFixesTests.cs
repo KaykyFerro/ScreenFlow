@@ -85,4 +85,55 @@ public sealed class ReviewFixesTests
         var mbps = 500 * 1_200 * 8 / now.TotalSeconds / 1_000_000;
         Assert.InRange(mbps, 20, 20 * PacedQueue<int>.UrgentBoost * 1.15);
     }
+
+    [Fact]
+    public void PooledFramesKeepTheReassembledFrameOutOfTheLargeObjectHeap()
+    {
+        // 600 frames de 125 KB (4K60 a ~60 Mbps), entregues e devolvidos como o decoder faz.
+        const int Frames = 600;
+        var bytes = RandomNumberGenerator.GetBytes(125_000);
+        var chunks = new List<MediaChunk>();
+        for (uint f = 0; f < Frames; f++) chunks.AddRange(Packetizer.Packetize(MediaPacketType.Video, f, bytes, 0, f % 60 == 0, fecGroupSize: 10));
+
+        (long PerFrame, int Delivered) Run(bool pooled)
+        {
+            var warm = new FrameReassembler { PooledFrames = pooled };
+            var ready = new List<AssembledFrame>(4);
+            for (var i = 0; i < 400; i++) warm.Add(chunks[i].Header, chunks[i].Payload.Span, TimeSpan.Zero, ready);
+            foreach (var frame in ready) frame.Return();
+            var reassembler = new FrameReassembler { PooledFrames = pooled };
+            var delivered = 0;
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var ms = 0.0;
+            foreach (var chunk in chunks)
+            {
+                ready.Clear();
+                reassembler.Add(chunk.Header, chunk.Payload.Span, TimeSpan.FromMilliseconds(ms += 0.05), ready);
+                foreach (var frame in ready)
+                {
+                    Assert.True(frame.Data.AsSpan(0, frame.Length).SequenceEqual(bytes));
+                    delivered++;
+                    frame.Return();
+                }
+            }
+            return ((GC.GetAllocatedBytesForCurrentThread() - before) / Frames, delivered);
+        }
+
+        var exact = Run(pooled: false);
+        var pooled = Run(pooled: true);
+        Assert.Equal(Frames, exact.Delivered);
+        Assert.Equal(Frames, pooled.Delivered);
+        // Antes: o próprio frame (125 KB, no LOH) a cada frame. Com o pool sobra só o que é por pacote (~110 pacotes por frame).
+        Assert.True(exact.PerFrame >= 125_000, $"sem pool: {exact.PerFrame} B por frame");
+        Assert.True(pooled.PerFrame < 60_000, $"com pool: {pooled.PerFrame} B por frame");
+    }
+
+    [Fact]
+    public void ReturningAFrameTwiceIsHarmless()
+    {
+        var frame = new AssembledFrame(1, System.Buffers.ArrayPool<byte>.Shared.Rent(1000), true, 0, false) { Length = 1000, Pooled = true };
+        frame.Return();
+        frame.Return();
+        new AssembledFrame(2, new byte[10], true, 0, false).Return(); // não alugado: nada acontece
+    }
 }

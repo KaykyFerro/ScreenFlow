@@ -152,13 +152,26 @@ public sealed unsafe class VideoDecoder : IDisposable
     /// os demais são convertidos para BGRA em <paramref name="cpuFrame"/>.
     /// </summary>
     public DecodeOutcome Decode(byte[] data, long timestampUs, GpuFrameHandler? gpu, out DecodedFrame? cpuFrame)
+        => Decode(data, data.Length, timestampUs, gpu, out cpuFrame);
+
+    /// <summary>
+    /// (1.8.0) O mesmo, com os bytes do frame nos primeiros <paramref name="length"/> de <paramref name="data"/> (buffer
+    /// alugado). O FFmpeg copia o pacote não referenciado em <c>avcodec_send_packet</c>: o buffer pode voltar ao pool logo
+    /// depois desta chamada.
+    /// </summary>
+    public DecodedFrame? Decode(byte[] data, int length, long timestampUs)
+        => Decode(data, length, timestampUs, null, out var frame) == DecodeOutcome.Cpu ? frame : null;
+
+    public DecodeOutcome Decode(byte[] data, int length, long timestampUs, GpuFrameHandler? gpu, out DecodedFrame? cpuFrame)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(length);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(length, data.Length);
         cpuFrame = null;
         var outcome = DecodeOutcome.None;
         fixed (byte* pointer = data)
         {
             _packet->data = pointer;
-            _packet->size = data.Length;
+            _packet->size = length;
             _packet->pts = timestampUs;
             var sent = ffmpeg.avcodec_send_packet(_context, _packet);
             _packet->data = null;

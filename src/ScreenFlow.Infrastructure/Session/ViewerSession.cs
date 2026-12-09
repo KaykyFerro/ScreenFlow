@@ -613,10 +613,11 @@ public sealed class ViewerSession : IAsyncDisposable
         private readonly Socket _udp;
         private readonly SocketAddress _hostMedia;
         private readonly PacketCipher _cipher;
-        private readonly FrameReassembler _reassembler = new();
+        // (1.8.0) Frames em buffers alugados: devolvidos depois do decode (ou quando a fila descarta), sem um array no LOH por frame.
+        private readonly FrameReassembler _reassembler = new() { PooledFrames = true };
         private readonly object _reassemblyGate = new();
         private readonly BlockingCollection<AssembledFrame> _decodeQueue = new(8);
-        private readonly FrameReassembler _cameraReassembler = new(dataType: MediaPacketType.CameraVideo);
+        private readonly FrameReassembler _cameraReassembler = new(dataType: MediaPacketType.CameraVideo) { PooledFrames = true };
         private readonly object _cameraGate = new();
         private readonly BlockingCollection<AssembledFrame> _cameraQueue = new(4);
         private readonly RateMeter _cameraDecoded = new();
@@ -875,8 +876,8 @@ public sealed class ViewerSession : IAsyncDisposable
                 if (!_decodeQueue.TryAdd(frame))
                 {
                     // Decoder atrasado: descarta o mais antigo para não acumular latência.
-                    _decodeQueue.TryTake(out _);
-                    _decodeQueue.TryAdd(frame);
+                    if (_decodeQueue.TryTake(out var oldest)) oldest.Return();
+                    if (!_decodeQueue.TryAdd(frame)) frame.Return();
                     Interlocked.Increment(ref _decoderLate);
                     RequestKeyframe("decoder atrasado");
                 }
@@ -891,8 +892,8 @@ public sealed class ViewerSession : IAsyncDisposable
                 if (frame.AfterGap && !frame.Keyframe) RequestKeyframe("perda de frame da câmera", VideoTrack.Camera);
                 if (!_cameraQueue.TryAdd(frame))
                 {
-                    _cameraQueue.TryTake(out _);
-                    _cameraQueue.TryAdd(frame);
+                    if (_cameraQueue.TryTake(out var oldest)) oldest.Return();
+                    if (!_cameraQueue.TryAdd(frame)) frame.Return();
                     RequestKeyframe("decoder da câmera atrasado", VideoTrack.Camera);
                 }
             }
@@ -926,7 +927,10 @@ public sealed class ViewerSession : IAsyncDisposable
                         _codecChanged = false;
                         if (!frame.Keyframe) RequestKeyframe("decoder novo");
                     }
-                    var outcome = _decoder.Decode(frame.Data, frame.TimestampUs, _gpuHandler, out var image);
+                    DecodeOutcome outcome;
+                    DecodedFrame? image;
+                    try { outcome = _decoder.Decode(frame.Data, frame.Length, frame.TimestampUs, _gpuHandler, out image); }
+                    finally { frame.Return(); } // o FFmpeg já copiou o pacote
                     if (outcome == DecodeOutcome.None) continue;
                     var now = MediaClock.NowUs;
                     _decoded.Add(1, now);
@@ -964,7 +968,7 @@ public sealed class ViewerSession : IAsyncDisposable
             {
                 foreach (var frame in _cameraQueue.GetConsumingEnumerable(token))
                 {
-                    if (MediaClock.NowUs < retryAfterUs) continue;
+                    if (MediaClock.NowUs < retryAfterUs) { frame.Return(); continue; }
                     try
                     {
                         var codec = _config.Codec;
@@ -975,7 +979,9 @@ public sealed class ViewerSession : IAsyncDisposable
                             decoder = new VideoDecoder(codec);
                             if (!frame.Keyframe) RequestKeyframe("decoder da câmera novo", VideoTrack.Camera);
                         }
-                        var image = decoder.Decode(frame.Data, frame.TimestampUs);
+                        DecodedFrame? image;
+                        try { image = decoder.Decode(frame.Data, frame.Length, frame.TimestampUs); }
+                        finally { frame.Return(); }
                         if (image is null) continue;
                         _cameraDecoded.Add(1, MediaClock.NowUs);
                         _cameraWidth = image.Width;

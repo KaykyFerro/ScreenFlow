@@ -3,7 +3,27 @@ using System.Buffers.Binary;
 
 namespace ScreenFlow.Core.Protocol;
 
-public sealed record AssembledFrame(uint FrameId, byte[] Data, bool Keyframe, long TimestampUs, bool AfterGap);
+public sealed record AssembledFrame(uint FrameId, byte[] Data, bool Keyframe, long TimestampUs, bool AfterGap)
+{
+    /// <summary>
+    /// Os bytes do frame em <see cref="Data"/> (que, com <see cref="Pooled"/>, é um buffer alugado e pode ser maior).
+    /// </summary>
+    public int Length { get; init; } = Data.Length;
+
+    /// <summary>(1.8.0) <see cref="Data"/> veio do <see cref="System.Buffers.ArrayPool{T}"/>: quem consome chama <see cref="Return"/>.</summary>
+    public bool Pooled { get; init; }
+
+    private int _returned;
+
+    /// <summary>
+    /// Devolve o buffer ao pool (só se ele veio de lá; seguro chamar mais de uma vez). Depois disso <see cref="Data"/> não
+    /// pode mais ser lido.
+    /// </summary>
+    public void Return()
+    {
+        if (Pooled && Interlocked.Exchange(ref _returned, 1) == 0) System.Buffers.ArrayPool<byte>.Shared.Return(Data);
+    }
+}
 
 /// <summary>Pedido de retransmissão. <see cref="Missing"/> vazio pede o frame inteiro (1.1.1: o frame sumiu todo).</summary>
 public sealed record NackRequest(uint FrameId, ushort[] Missing);
@@ -40,6 +60,13 @@ public sealed class FrameReassembler
 
     /// <param name="dataType">Faixa remontada: <see cref="MediaPacketType.Video"/> (a tela) ou <see cref="MediaPacketType.CameraVideo"/>
     /// (a câmera que vai junto). Pacotes da outra faixa são ignorados.</param>
+    /// <summary>
+    /// (1.8.0) Os frames prontos vêm em buffers alugados do <see cref="System.Buffers.ArrayPool{T}"/> (ver
+    /// <see cref="AssembledFrame.Return"/>): quem consome devolve depois de decodificar. Desligado, cada frame tem um array
+    /// próprio do tamanho exato (o padrão, para quem guarda o frame).
+    /// </summary>
+    public bool PooledFrames { get; init; }
+
     public FrameReassembler(TimeSpan? nackDelay = null, TimeSpan? deadline = null, MediaPacketType dataType = MediaPacketType.Video)
     {
         _nackDelay = nackDelay ?? TimeSpan.FromMilliseconds(8);
@@ -264,7 +291,8 @@ public sealed class FrameReassembler
         while (_frames.TryGetValue(_nextFrame, out var frame) && frame.Complete)
         {
             _frames.Remove(_nextFrame);
-            ready.Add(new AssembledFrame(_nextFrame, frame.Build(), frame.Keyframe, frame.TimestampUs, _gapPending && !frame.Keyframe));
+            var (data, length) = frame.Build(PooledFrames);
+            ready.Add(new AssembledFrame(_nextFrame, data, frame.Keyframe, frame.TimestampUs, _gapPending && !frame.Keyframe) { Length = length, Pooled = PooledFrames });
             frame.Release(); // os pedaços voltam ao pool: Build já copiou tudo para o frame entregue
             _gapPending = false;
             FramesCompleted++;
@@ -405,18 +433,20 @@ public sealed class FrameReassembler
             return list.ToArray();
         }
 
-        public byte[] Build()
+        public (byte[] Data, int Length) Build(bool pooled)
         {
             var total = 0;
             foreach (var length in _dataLength) total += length;
-            var result = new byte[total];
+            // (1.8.0) Um frame 4K tem ~125 KB: um array novo por frame vai para o LOH e cada coleta vira gen2 (medido: 138
+            // coletas gen2 em 3.600 frames). Alugado do pool, o buffer volta depois que o decoder o consome.
+            var result = pooled ? System.Buffers.ArrayPool<byte>.Shared.Rent(Math.Max(1, total)) : new byte[total];
             var offset = 0;
             for (var i = 0; i < _data.Length; i++)
             {
                 _data[i].AsSpan(0, _dataLength[i]).CopyTo(result.AsSpan(offset));
                 offset += _dataLength[i];
             }
-            return result;
+            return (result, total);
         }
 
         /// <summary>Devolve os pedaços ao pool. Seguro chamar mais de uma vez; depois disso o frame não serve mais para montar.</summary>
