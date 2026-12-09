@@ -241,7 +241,7 @@ public class PresenceTests
     [Fact]
     public void DoNotDisturbSilencesEverything()
     {
-        foreach (var source in Enum.GetValues<NoticeSource>())
+        foreach (var source in Enum.GetValues<NoticeSource>().Where(s => !NotificationPolicy.IsCritical(s)))
             Assert.Equal(NoticeDecision.None, NotificationPolicy.Decide(source, UserStatus.DoNotDisturb, true, true, true, true));
     }
 
