@@ -76,7 +76,7 @@ public sealed partial class HostSession
 
         using var handshake = CancellationTokenSource.CreateLinkedTokenSource(token);
         handshake.CancelAfter(TimeSpan.FromSeconds(20));
-        var first = await ControlFraming.ReadAsync(stream, handshake.Token);
+        var first = await ControlFraming.ReadAsync(stream, ControlFraming.HandshakeMaximumMessageBytes, handshake.Token);
         if (first is RejectedMessage early) return Refused(early);
         if (first is not ChallengeMessage challenge) throw new InvalidDataException("Resposta inesperada do servidor.");
         if (challenge.PinRequired && string.IsNullOrEmpty(server.Password))
@@ -86,13 +86,14 @@ public sealed partial class HostSession
         }
         var secret = exchange.DeriveSharedSecret(challenge.PublicKey);
         var transcript = SessionCrypto.Transcript(exchange.PublicKey, challenge.PublicKey, challenge.Nonce);
-        await ControlFraming.WriteAsync(stream, new AuthMessage(SessionCrypto.CreateProof(secret, challenge.PinRequired ? server.Password : null, transcript)), token);
+        await ControlFraming.WriteAsync(stream, new AuthMessage(SessionCrypto.CreateProof(secret, challenge.PinRequired ? server.Password : null, transcript)), handshake.Token);
         CryptographicOperations.ZeroMemory(secret);
 
-        var reply = await ControlFraming.ReadAsync(stream, handshake.Token);
+        var reply = await ControlFraming.ReadAsync(stream, ControlFraming.HandshakeMaximumMessageBytes, handshake.Token);
         if (reply is RejectedMessage rejected) return Refused(rejected);
         if (reply is not PublishAcceptedMessage accepted) throw new InvalidDataException("Resposta inesperada do servidor.");
-        if (await ControlFraming.ReadAsync(stream, handshake.Token) is not HelloMessage hello) throw new InvalidDataException("O servidor não seguiu o combinado.");
+        if (await ControlFraming.ReadAsync(stream, ControlFraming.HandshakeMaximumMessageBytes, handshake.Token) is not HelloMessage hello)
+            throw new InvalidDataException("O servidor não seguiu o combinado.");
 
         // A mídia para o servidor sai de um socket próprio, sem endereço fixo: o Windows escolhe a rede que chega no
         // servidor (o socket da transmissão fica no endereço da rede escolhida na tela, que pode não chegar lá).
@@ -105,7 +106,7 @@ public sealed partial class HostSession
         backoff.Reset();
         _serverName = Core.Room.RoomPacket.CleanName(accepted.ServerName) is { Length: > 0 } clean ? clean : server.Host;
         SetServerState(ServerLinkState.Live, $"No servidor {_serverName}: quem está nele já pode assistir.");
-        await ServeViewerAsync(client, stream, (IPEndPoint)client.Client.RemoteEndPoint!, hello, _serverName, sender, token);
+        await ServeViewerAsync(client, stream, (IPEndPoint)client.Client.RemoteEndPoint!, hello, _serverName, sender, token, handshake.Token);
         if (!token.IsCancellationRequested) SetServerState(ServerLinkState.Connecting, "A conexão com o servidor caiu. Tentando de novo…");
         return false;
     }

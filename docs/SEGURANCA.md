@@ -41,3 +41,21 @@ instalador (`installer/ScreenFlow.iss`) e no app (`FirewallRules` em Core e `Fir
 - Liberação com prazo opcional, conferida a cada segundo; registro na memória de pedidos, liberações, cortes e recusas.
 - Tecla de pânico Ctrl+Alt+F12 e "Cortar tudo agora" continuam cortando tudo, inclusive o controle de jogo.
 - Detalhes em `docs/CONTROLE-REMOTO.md`.
+
+## Antes da autenticação
+
+Vale para o canal de controle de quem transmite (TCP 47801, `HostSession`) e para o servidor embutido (TCP 47810,
+`StreamRelay`).
+
+- **Limite de handshakes** (`ConnectionGate`): no máximo 32 conexões ainda não autenticadas ao mesmo tempo e 4 do mesmo
+  IP. A conexão que passa do limite é fechada na hora, sem tarefa nem leitura. A vaga é devolvida quando a prova
+  (PIN/senha) confere ou a conexão acaba.
+- **Teto das mensagens**: 16 KB antes de autenticar (Hello, Challenge, Auth, Publish, Welcome) e 256 KB depois, como
+  antes. O corpo é lido aos pedaços, conforme chega: o tamanho anunciado no cabeçalho não reserva memória sozinho.
+- **Prazo do handshake inteiro**, leituras e escritas: 20 s desde a conexão. No servidor embutido, depois do Challenge a
+  pessoa ganha 60 s para mandar a senha (dá tempo de digitar). Quem demora mais para digitar o PIN direto num host
+  reconecta sozinho com o PIN já digitado.
+- **Aprovação de cada pessoa**: no máximo 2 pessoas do mesmo IP esperando a aprovação ao mesmo tempo (cada uma ocupa uma
+  vaga de "máximo de pessoas" por até 2 min).
+- **Quem erra o PIN/senha** (`FailureThrottle`): 5 erros em 1 min bloqueiam o IP até o fim do minuto; a lista guarda no
+  máximo 1024 IPs (os vencidos saem primeiro).

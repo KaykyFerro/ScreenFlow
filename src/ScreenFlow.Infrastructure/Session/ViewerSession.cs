@@ -386,7 +386,7 @@ public sealed class ViewerSession : IAsyncDisposable
             _options.Decoders, _options.MaxWidth, _options.MaxHeight, _options.MaxFps, udpPort, exchange.PublicKey,
             _options.SelfViewToken is { } self ? [.. StreamModes.ViewerFeatures, StreamModes.SelfViewPrefix + self] : [.. StreamModes.ViewerFeatures], _options.StreamId), token);
 
-        if (await ControlFraming.ReadAsync(stream, token) is var first && first is RejectedMessage early)
+        if (await ControlFraming.ReadAsync(stream, ControlFraming.HandshakeMaximumMessageBytes, token) is var first && first is RejectedMessage early)
             throw new ConnectionRejectedException(early.Code, early.Message);
         if (first is not ChallengeMessage challenge) throw new InvalidDataException("Resposta inesperada do host.");
         HostName = challenge.HostName;
@@ -415,7 +415,7 @@ public sealed class ViewerSession : IAsyncDisposable
         WelcomeMessage welcome;
         while (true)
         {
-            var message = await ControlFraming.ReadAsync(stream, token);
+            var message = await ControlFraming.ReadAsync(stream, ControlFraming.HandshakeMaximumMessageBytes, token);
             if (message is PendingApprovalMessage pending) { SetState(ConnectionState.WaitingApproval, $"{challenge.HostName}: {pending.Message}"); continue; }
             if (message is RejectedMessage rejected) throw new ConnectionRejectedException(rejected.Code, rejected.Message);
             if (message is WelcomeMessage w) { welcome = w; break; }

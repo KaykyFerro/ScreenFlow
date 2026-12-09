@@ -339,6 +339,15 @@ public static class ControlFraming
 {
     public const int MaximumMessageBytes = 256 * 1024;
 
+    /// <summary>
+    /// (Segurança) Teto das mensagens antes da autenticação (Hello, Challenge, Auth, Publish, Welcome): todas cabem com folga
+    /// em poucos KB, e quem ainda não provou nada não faz o outro lado reservar 256 KB por conexão.
+    /// </summary>
+    public const int HandshakeMaximumMessageBytes = 16 * 1024;
+
+    /// <summary>A memória do corpo cresce aos pedaços, conforme os bytes chegam (não pelo tamanho anunciado no cabeçalho).</summary>
+    private const int ReadChunkBytes = 16 * 1024;
+
     private static readonly JsonSerializerOptions Options = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -405,14 +414,29 @@ public static class ControlFraming
         await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public static async Task<ControlMessage> ReadAsync(Stream stream, CancellationToken cancellationToken)
+    public static Task<ControlMessage> ReadAsync(Stream stream, CancellationToken cancellationToken)
+        => ReadAsync(stream, MaximumMessageBytes, cancellationToken);
+
+    /// <summary>
+    /// Lê uma mensagem de no máximo <paramref name="maximumBytes"/> (<see cref="HandshakeMaximumMessageBytes"/> antes de
+    /// autenticar). Tamanho fora do teto: <see cref="InvalidDataException"/>, sem ler nem reservar o corpo.
+    /// </summary>
+    public static async Task<ControlMessage> ReadAsync(Stream stream, int maximumBytes, CancellationToken cancellationToken)
     {
+        maximumBytes = Math.Clamp(maximumBytes, 1, MaximumMessageBytes);
         var header = new byte[4];
         await stream.ReadExactlyAsync(header, cancellationToken).ConfigureAwait(false);
         var length = BinaryPrimitives.ReadInt32BigEndian(header);
-        if (length is <= 0 or > MaximumMessageBytes) throw new InvalidDataException($"Tamanho de mensagem inválido: {length}.");
-        var body = new byte[length];
-        await stream.ReadExactlyAsync(body, cancellationToken).ConfigureAwait(false);
+        if (length <= 0 || length > maximumBytes) throw new InvalidDataException($"Tamanho de mensagem inválido: {length}.");
+        var body = new byte[Math.Min(length, ReadChunkBytes)];
+        var read = 0;
+        while (read < length)
+        {
+            if (read == body.Length) Array.Resize(ref body, (int)Math.Min(length, (long)body.Length * 2));
+            var count = await stream.ReadAsync(body.AsMemory(read, body.Length - read), cancellationToken).ConfigureAwait(false);
+            if (count == 0) throw new EndOfStreamException();
+            read += count;
+        }
         return Deserialize(body);
     }
 }

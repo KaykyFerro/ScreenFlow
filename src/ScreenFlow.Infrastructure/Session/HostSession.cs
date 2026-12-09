@@ -8,6 +8,7 @@ using ScreenFlow.Core.Control;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Infrastructure.Control;
 using ScreenFlow.Core.Media;
+using ScreenFlow.Core.Network;
 using ScreenFlow.Core.Protocol;
 using ScreenFlow.Core.Security;
 using ScreenFlow.Core.Settings;
@@ -107,7 +108,7 @@ public sealed partial class HostSession : IAsyncDisposable
     private volatile HostOptions _options;
     private volatile CaptureArea _captureArea = CaptureArea.Default;
     private readonly ConcurrentDictionary<Guid, RemoteViewer> _viewers = new();
-    private readonly ConcurrentDictionary<string, (DateTimeOffset Start, int Count)> _failures = new();
+    private readonly FailureThrottle _failures = new();
     private readonly CancellationTokenSource _cancellation = new();
     // ~1,5 s a 165 FPS e mais de 4 s a 60 FPS: cobre o prazo de remontagem do viewer com folga.
     private readonly RetransmitCache _retransmit = new(256);
@@ -540,29 +541,32 @@ public sealed partial class HostSession : IAsyncDisposable
             catch (OperationCanceledException) { break; }
             catch (ObjectDisposedException) { break; }
             catch (SocketException exception) { Log.Warn($"accept: {exception.Message}"); continue; }
-            _ = Task.Run(() => HandleViewerAsync(client, token));
+            // (Segurança) Handshakes demais ao mesmo tempo (no total ou do mesmo IP): a conexão fecha na hora, sem tarefa nem leitura.
+            if (TryEnterHandshake(client) is not { } lease) continue;
+            _ = Task.Run(() => HandleViewerAsync(client, lease, token));
         }
     }
 
-    private async Task HandleViewerAsync(TcpClient client, CancellationToken token)
+    private async Task HandleViewerAsync(TcpClient client, ConnectionGate.Lease lease, CancellationToken token)
     {
         client.NoDelay = true;
         var remote = (IPEndPoint)client.Client.RemoteEndPoint!;
         var ip = remote.Address.ToString();
+        // (Segurança) Um prazo só para o handshake inteiro (leituras e escritas), contado desde a conexão.
+        using var handshake = CancellationTokenSource.CreateLinkedTokenSource(token);
+        handshake.CancelAfter(HandshakeTimeout);
         try
         {
             if (IsThrottled(ip))
             {
-                await ControlFraming.WriteAsync(client.GetStream(), new RejectedMessage(RejectedMessage.Throttled, "Muitas tentativas erradas. Aguarde um minuto."), token);
+                await ControlFraming.WriteAsync(client.GetStream(), new RejectedMessage(RejectedMessage.Throttled, "Muitas tentativas erradas. Aguarde um minuto."), handshake.Token);
                 return;
             }
 
             var stream = client.GetStream();
-            using var handshakeTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            handshakeTimeout.CancelAfter(TimeSpan.FromSeconds(15));
-            if (await ControlFraming.ReadAsync(stream, handshakeTimeout.Token) is not HelloMessage hello)
+            if (await ControlFraming.ReadAsync(stream, ControlFraming.HandshakeMaximumMessageBytes, handshake.Token) is not HelloMessage hello)
                 return;
-            await ServeViewerAsync(client, stream, remote, hello, null, null, token);
+            await ServeViewerAsync(client, stream, remote, hello, null, null, token, handshake.Token, lease);
         }
         catch (OperationCanceledException) { }
         catch (Exception exception) when (exception is IOException or SocketException or InvalidDataException or System.Text.Json.JsonException)
@@ -575,6 +579,7 @@ public sealed partial class HostSession : IAsyncDisposable
         }
         finally
         {
+            lease.Dispose();
             client.Dispose();
         }
     }
@@ -598,33 +603,39 @@ public sealed partial class HostSession : IAsyncDisposable
     /// O handshake e a conversa com quem assiste. <paramref name="serverName"/> diferente de null: é o servidor ScreenFlow
     /// (1.4.1), que já provou a senha dele e assiste por todo mundo que está nele, então não tem PIN, aprovação nem limite
     /// de pessoas (o servidor cuida disso). A mídia para ele sai por <paramref name="serverSender"/>.
+    /// (Segurança) <paramref name="handshake"/> é o prazo do handshake (leituras e escritas até a prova do PIN);
+    /// <paramref name="lease"/>, a vaga no limite de handshakes, devolvida assim que a prova confere.
     /// </summary>
     private async Task ServeViewerAsync(TcpClient client, NetworkStream stream, IPEndPoint remote, HelloMessage hello, string? serverName, MediaSender? serverSender,
-        CancellationToken token)
+        CancellationToken token, CancellationToken handshake, IDisposable? lease = null)
     {
         var ip = remote.Address.ToString();
         var isServer = serverName is not null;
         RemoteViewer? viewer = null;
-        using var handshakeTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        handshakeTimeout.CancelAfter(TimeSpan.FromSeconds(15));
         try
         {
             if (hello.Protocol != AppInfo.ProtocolVersion)
             {
-                await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.VersionMismatch, $"Versões diferentes do ScreenFlow (host {AppInfo.DisplayVersion}, viewer {hello.AppVersion}). Atualize os dois."), token);
+                await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.VersionMismatch, $"Versões diferentes do ScreenFlow (host {AppInfo.DisplayVersion}, viewer {hello.AppVersion}). Atualize os dois."), handshake);
                 return;
             }
             if (_options.Mode == StreamMode.AudioOnly && !hello.Supports(StreamModes.FeatureAudioOnly))
             {
                 await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.VersionMismatch,
-                    $"{_options.DeviceName} está numa festa de música (só áudio). Atualize o ScreenFlow para a versão {AppInfo.DisplayVersion} para ouvir."), token);
+                    $"{_options.DeviceName} está numa festa de música (só áudio). Atualize o ScreenFlow para a versão {AppInfo.DisplayVersion} para ouvir."), handshake);
                 return;
             }
             // (1.7.2) Quem transmite assistindo a própria tela: do mesmo PC e com a chave deste processo.
             var isSelf = !isServer && IsSelfView(client, remote, hello);
             if (!isServer && !isSelf && _viewers.Values.Count(v => !v.IsServer && !v.IsSelf) >= _options.MaxViewers)
             {
-                await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.Busy, $"O host já tem {_options.MaxViewers} pessoas assistindo."), token);
+                await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.Busy, $"O host já tem {_options.MaxViewers} pessoas assistindo."), handshake);
+                return;
+            }
+            // (Segurança) Quem espera a aprovação ocupa uma vaga de MaxViewers por até 2 min: poucas por IP.
+            if (!isServer && !isSelf && _options.ApproveEachViewer && TooManyWaitingFrom(ip))
+            {
+                await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.Busy, "Já tem pedidos de entrada deste endereço esperando o host. Aguarde a resposta."), handshake);
                 return;
             }
 
@@ -634,8 +645,8 @@ public sealed partial class HostSession : IAsyncDisposable
             // (1.6.0) Só para membros: a chave do servidor entra na prova (junto com o PIN, se tiver) e quem assiste assina.
             var membersOnly = !isServer && !isSelf && _options.ServerAccess is not null;
             var pinRequired = !isServer && !isSelf && (!string.IsNullOrEmpty(_options.Pin) || membersOnly);
-            await ControlFraming.WriteAsync(stream, new ChallengeMessage(_options.DeviceName, exchange.PublicKey, nonce, pinRequired, membersOnly), token);
-            if (await ControlFraming.ReadAsync(stream, handshakeTimeout.Token) is not AuthMessage auth) return;
+            await ControlFraming.WriteAsync(stream, new ChallengeMessage(_options.DeviceName, exchange.PublicKey, nonce, pinRequired, membersOnly), handshake);
+            if (await ControlFraming.ReadAsync(stream, ControlFraming.HandshakeMaximumMessageBytes, handshake) is not AuthMessage auth) return;
 
             var secret = exchange.DeriveSharedSecret(hello.PublicKey);
             var transcript = SessionCrypto.Transcript(hello.PublicKey, exchange.PublicKey, nonce);
@@ -648,7 +659,7 @@ public sealed partial class HostSession : IAsyncDisposable
                 Log.Warn(onlyServer ? $"{ip} tentou assistir sem estar no servidor" : $"PIN incorreto de {ip}");
                 await ControlFraming.WriteAsync(stream, onlyServer
                     ? new RejectedMessage(RejectedMessage.Denied, "Esta transmissão é só para quem está no servidor de quem transmite.")
-                    : new RejectedMessage(RejectedMessage.WrongPin, "PIN incorreto."), token);
+                    : new RejectedMessage(RejectedMessage.WrongPin, "PIN incorreto."), handshake);
                 return;
             }
             Guid? verifiedMember = null;
@@ -667,11 +678,13 @@ public sealed partial class HostSession : IAsyncDisposable
                 if (refusal is not null)
                 {
                     Log.Warn($"Viewer {ip} recusado na transmissão só para membros: {refusal}");
-                    await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.Denied, refusal), token);
+                    await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.Denied, refusal), handshake);
                     return;
                 }
             }
-            _failures.TryRemove(ip, out _);
+            _failures.Reset(ip);
+            // A prova conferiu: a vaga do limite de handshakes fica livre (daqui em diante vale o limite de quem assiste).
+            lease?.Dispose();
 
             var key = SessionCrypto.DeriveMediaKey(secret, transcript);
             CryptographicOperations.ZeroMemory(secret);
@@ -877,14 +890,9 @@ public sealed partial class HostSession : IAsyncDisposable
         }
     }
 
-    private bool IsThrottled(string ip)
-        => _failures.TryGetValue(ip, out var f) && f.Count >= 5 && DateTimeOffset.UtcNow - f.Start < TimeSpan.FromMinutes(1);
+    private bool IsThrottled(string ip) => _failures.IsThrottled(ip, DateTimeOffset.UtcNow);
 
-    private void RegisterFailure(string ip)
-    {
-        var now = DateTimeOffset.UtcNow;
-        _failures.AddOrUpdate(ip, _ => (now, 1), (_, f) => now - f.Start > TimeSpan.FromMinutes(1) ? (now, 1) : (f.Start, f.Count + 1));
-    }
+    private void RegisterFailure(string ip) => _failures.RegisterFailure(ip, DateTimeOffset.UtcNow);
 
     // ───────────────────────── Negociação e configuração ─────────────────────────
 
