@@ -1207,8 +1207,8 @@ public sealed partial class HostSession : IAsyncDisposable
                             encoder?.Dispose();
                             converter?.Dispose();
                             var (w, h) = target.Resolution.FitTo(capture.Width, capture.Height);
-                            converter = new GpuColorConverter(gpu, capture.Texture, capture.Width, capture.Height, w, h, target.Fps);
-                            encoder = OpenEncoder(gpu, w, h, target);
+                            converter = new GpuColorConverter(gpu!, capture.Texture, capture.Width, capture.Height, w, h, target.Fps);
+                            encoder = OpenEncoder(gpu!, w, h, target);
                             _keyframeRequested = true;
                         }
                         active = target;
