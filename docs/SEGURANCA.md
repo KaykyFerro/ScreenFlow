@@ -71,7 +71,7 @@ Hello, mandar o próprio Challenge e ficar com a prova do PIN para tentar adivin
   (`SpaceSigner`, ECDSA P-256 — a mesma que já assina a presença). A assinatura amarra a chave ECDH desta conexão, então
   não dá para reaproveitar um Challenge de outra.
 - Quem assiste confere a assinatura **antes** de mandar o PIN. Assinatura inválida derruba a conexão.
-- A chave esperada vem, nesta ordem, da presença do espaço (`PresenceKey` assinada) ou da chave guardada da última vez
+- A chave esperada vem, nesta ordem, da presença do espaço (a chave de assinatura que a pessoa publica) ou da chave guardada da última vez
   (`AppSettings.TrustedHostKeys`, "host:porta" → chave, no máximo 256, sai a mais antiga). `HostTrust.Evaluate` decide:
 
 | Situação | Decisão | O que acontece |
