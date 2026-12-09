@@ -22,7 +22,10 @@ Quem transmite pode deixar uma pessoa que assiste mexer no PC dele: mouse, tecla
   decide se mostra); `Pending` e `Approve(viewerId, escopos)` ficam disponíveis para a central de notificações.
 
 ## O que mudou na 1.7.5
-- **Controle de jogo sempre ligado**: quem assiste (direto, com cargo que deixa pedir controle remoto) não precisa pedir. O
+> **Substituído na 1.8.0:** o controle de jogo deixou de ser liberado sozinho; agora ele é aprovado à parte, como mouse e
+> teclado (veja acima). O texto abaixo descreve só a 1.7.5.
+
+- **Controle de jogo sempre ligado** (até a 1.7.8): quem assiste (direto, com cargo que deixa pedir controle remoto) não precisa pedir. O
   player liga sozinho a captura só do controle (XInput) quando há um controle plugado e o player está na frente; o
   controle virtual só nasce no PC do host quando a pessoa mexe no dela. **Mouse e teclado continuam só com o "sim" de quem
   transmite.** O botão **Cortar** de uma pessoa tira tudo dela, até o controle de jogo (volta com **Liberar**). **Cortar tudo
@@ -118,7 +121,7 @@ pessoa não deixa pedir, o host responde e o player dela diz isso (antes o pedid
 - Com só o controle de jogo (ou só o mouse) liberado, o teclado de quem assiste era engolido e não ia para lugar nenhum.
 - O SendInput recusado (janela de administrador, tela bloqueada) agora fica no log.
 
-## Integração com cargos## Integração com cargos
+## Integração com cargos
 Em transmissões só para membros de um servidor, só quem tem a permissão `RequestRemoteControl` ("Pedir controle remoto")
 consegue pedir ou ser liberado (`SpaceRemoteControlAuthority`, ligado a `IRemoteControlAuthority`). Ter a permissão não liga
 nada: quem transmite continua sendo quem libera. Fora de servidores, qualquer um pode pedir e o host decide.

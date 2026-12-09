@@ -269,9 +269,11 @@ Mensagens JSON com 4 bytes de tamanho.
 
 ## Firewall
 
-O instalador cria as regras (UDP 47800, TCP 47801, UDP 47802, TCP 47803 desde a 1.5.0 e o próprio `ScreenFlow.exe`) uma vez só, com os mesmos nomes que o app usa, e as remove na desinstalação. O app confere as regras ao abrir e só pede permissão de novo (pelo sininho) se as portas mudarem.
-
-A regra do `ScreenFlow.exe` também cobre o servidor dentro do app (47810/tcp, 47811/udp e 47812/udp). O programa do servidor no Windows precisa de uma regra própria, e no Linux o `install-server.sh` libera as portas no `ufw` ou no `firewalld`.
+(1.8.0) Uma regra de entrada por porta, só para o `ScreenFlow.exe`: UDP 47800, TCP 47801, UDP 47802 e TCP 47803; as do
+servidor dentro do app (TCP 47810, UDP 47811 e UDP 47812) só no PC que hospeda o servidor. A regra geral "ScreenFlow
+(aplicativo)", que liberava qualquer porta para o exe, saiu e é apagada na instalação, na atualização e quando o app recria as
+regras. Detalhes e tabela em [SEGURANCA.md](./SEGURANCA.md) e [REDE.md](./REDE.md). O programa do servidor no Windows precisa
+de uma regra própria, e no Linux o `install-server.sh` libera as portas no `ufw` ou no `firewalld`.
 
 ## Bandeja e encerramento
 
