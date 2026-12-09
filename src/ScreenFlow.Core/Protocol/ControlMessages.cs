@@ -96,7 +96,13 @@ public sealed record AudienceMessage(int Viewers, string[] Names, VideoCodec[] D
 /// (1.6.0) A transmissão é só para quem está no servidor de quem transmite: a prova do <see cref="AuthMessage"/> leva o
 /// acesso do servidor (<see cref="ScreenFlow.Core.Room.StreamAccess"/>) e a assinatura de quem assiste. Hosts antigos não mandam.
 /// </param>
-public sealed record ChallengeMessage(string HostName, string PublicKey, string Nonce, bool PinRequired, bool MembersOnly = false) : ControlMessage;
+/// <param name="HostKey">
+/// (Segurança, "host-auth-v1") A chave de assinatura persistente do host (base64), só quando quem assiste anunciou o recurso
+/// no Hello. Hosts antigos não mandam.
+/// </param>
+/// <param name="HostSignature">(Segurança) A assinatura do host sobre esta conexão (<see cref="ScreenFlow.Core.Security.HostAuth.Statement"/>).</param>
+public sealed record ChallengeMessage(string HostName, string PublicKey, string Nonce, bool PinRequired, bool MembersOnly = false,
+    string? HostKey = null, string? HostSignature = null) : ControlMessage;
 
 /// <param name="Member">(1.6.0) Só nas transmissões só para membros: o id de quem assiste na sala ("N").</param>
 /// <param name="MemberKey">(1.6.0) A chave de assinatura dos servidores de quem assiste (base64).</param>

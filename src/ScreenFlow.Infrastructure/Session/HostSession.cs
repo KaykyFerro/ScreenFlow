@@ -645,7 +645,9 @@ public sealed partial class HostSession : IAsyncDisposable
             // (1.6.0) Só para membros: a chave do servidor entra na prova (junto com o PIN, se tiver) e quem assiste assina.
             var membersOnly = !isServer && !isSelf && _options.ServerAccess is not null;
             var pinRequired = !isServer && !isSelf && (!string.IsNullOrEmpty(_options.Pin) || membersOnly);
-            await ControlFraming.WriteAsync(stream, new ChallengeMessage(_options.DeviceName, exchange.PublicKey, nonce, pinRequired, membersOnly), handshake);
+            // (Segurança) Para quem pediu ("host-auth-v1"), o Challenge vai assinado: quem assiste confere antes de mandar o PIN.
+            var (hostKey, hostSignature) = isServer ? (null, null) : SignChallenge(hello, exchange.PublicKey, nonce, pinRequired, membersOnly);
+            await ControlFraming.WriteAsync(stream, new ChallengeMessage(_options.DeviceName, exchange.PublicKey, nonce, pinRequired, membersOnly, hostKey, hostSignature), handshake);
             if (await ControlFraming.ReadAsync(stream, ControlFraming.HandshakeMaximumMessageBytes, handshake) is not AuthMessage auth) return;
 
             var secret = exchange.DeriveSharedSecret(hello.PublicKey);

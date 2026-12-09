@@ -38,6 +38,9 @@ public static partial class SelfTest
     private const int StickerRoomA = 47923, StickerRoomB = 47924;
     private const int ServerControlPort = 47920, ServerMediaPort = 47921, ServerRoomPort = 47922;
 
+    /// <summary>(Segurança) A chave dos hosts do autoteste: o Challenge vai assinado, como no app ("host-auth-v1").</summary>
+    private static readonly Core.Room.SpaceSigner HostIdentity = Core.Room.SpaceSigner.Create();
+
     public static async Task<(bool Ok, string Report)> RunAsync()
     {
         var report = new StringBuilder();
@@ -52,7 +55,7 @@ public static partial class SelfTest
         ViewerSession? viewer = null;
         try
         {
-            host = new HostSession(hostOptions);
+            host = new HostSession(hostOptions) { Identity = HostIdentity };
             host.StatusChanged += message => Line($"host: {message}");
             await Task.Run(host.Start);
             Line("Host no ar.");
@@ -90,6 +93,10 @@ public static partial class SelfTest
 
             ok = viewer.Config?.Mode == StreamMode.AudioOnly && meter is { Updates: > 20, Level: > 0.01f } && last is { AudioKbps: > 0 } && viewers == 1;
             Line(ok ? "PASSOU: o som saiu do host, atravessou a rede local e foi decodificado no viewer." : "FALHOU: o áudio não chegou ao viewer.");
+            // (Segurança) O host provou quem é antes do PIN, com a chave dele ("host-auth-v1").
+            var identityOk = viewer.HostFingerprint == Core.Room.SpaceSigner.Fingerprint(HostIdentity.PublicKey);
+            Line(identityOk ? $"PASSOU: o host provou quem é (chave {viewer.HostFingerprint})." : "FALHOU: o viewer não conferiu a chave do host.");
+            ok &= identityOk;
             ok &= await RemoteControlTestAsync(host, viewer, Line);
             ok &= await PcControlTestAsync(host, viewer, Line);
         }
@@ -187,7 +194,7 @@ public static partial class SelfTest
         ViewerSession? viewer = null;
         try
         {
-            host = new HostSession(PartyOptions(128));
+            host = new HostSession(PartyOptions(128)) { Identity = HostIdentity };
             await Task.Run(host.Start);
             viewer = new ViewerSession(new ViewerOptions("127.0.0.1", ControlPort, "Autoteste viewer", null, 0.8f, [], 1280, 720, 60, AudioOutput: false));
             var connections = 0;
@@ -225,7 +232,7 @@ public static partial class SelfTest
             await host.DisposeAsync();
             host = null;
             await Task.Delay(800);
-            host = new HostSession(PartyOptions(256));
+            host = new HostSession(PartyOptions(256)) { Identity = HostIdentity };
             await Task.Run(host.Start);
             await back.Task.WaitAsync(TimeSpan.FromSeconds(20));
             var ok = connections >= 2 && waited && viewer.State == ConnectionState.Connected;
@@ -261,6 +268,7 @@ public static partial class SelfTest
             host = new HostSession(PartyOptions(128) with { Pin = "4821", ApproveEachViewer = true })
             {
                 ApprovalHandler = (_, _) => Task.FromResult(false),
+                Identity = HostIdentity,
             };
             await Task.Run(host.Start);
             async Task<(ConnectionState State, string Message)> ConnectAsync(ViewerSession viewer)

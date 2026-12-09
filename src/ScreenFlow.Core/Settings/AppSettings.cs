@@ -296,6 +296,11 @@ public sealed class AppSettings
     [JsonIgnore] public byte[]? SigningKey { get; set; }
     [JsonInclude, JsonPropertyName("SigningKeyProtected")]
     private string? SigningKeyProtected { get => ProtectBytes(SigningKey); set => SigningKey = UnprotectBytes(value) ?? SigningKey; }
+    /// <summary>
+    /// (Segurança) As chaves de quem transmite, fixadas na primeira conexão ("endereço:porta" → chave pública e a última vez
+    /// vista; <see cref="Security.HostKeyPins"/>, no máximo 256). Uma chave diferente depois bloqueia a conexão antes do PIN.
+    /// </summary>
+    public Dictionary<string, Security.TrustedHostKey> TrustedHostKeys { get; set; } = [];
     [JsonInclude, JsonPropertyName("DirectIdentityProtected")]
     private string? DirectIdentityProtected { get => ProtectBytes(DirectIdentityKey); set => DirectIdentityKey = UnprotectBytes(value) ?? DirectIdentityKey; }
     [JsonInclude, JsonPropertyName("DirectHistoryKeyProtected")]

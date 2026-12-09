@@ -17,6 +17,7 @@ using ScreenFlow.Core.Protocol;
 using ScreenFlow.Core.Settings;
 using ScreenFlow.Infrastructure.Hardware;
 using ScreenFlow.Infrastructure.Network;
+using ScreenFlow.Core.Security;
 using ScreenFlow.Infrastructure.Session;
 
 namespace ScreenFlow.App.Pages;
@@ -329,6 +330,11 @@ public partial class WatchPage : UserControl, IShellPage
             session.PinProvider = request.ViaServer
                 ? wrong => Dispatcher.InvokeAsync(() => AskServerPassword(player, wrong)).Task
                 : wrong => Dispatcher.InvokeAsync(() => PinDialog.Ask(Window.GetWindow(player) is { IsVisible: true } owner ? owner : Window.GetWindow(this), host, wrong)).Task;
+            // (Segurança) Quem transmite prova quem é antes do PIN: a chave esperada é a da presença da pessoa (quando a conexão
+            // vem dela) ou a fixada na primeira conexão com este endereço; a decisão de quem assiste vem pela mesma via do PIN.
+            session.HostKeys = AppServices.HostKeys;
+            session.ExpectedHostKey = PresenceKeyOf(request.Person ?? live?.Person);
+            session.HostIdentityProvider = check => Dispatcher.InvokeAsync(() => AskHostIdentity(player, check)).Task;
             var watched = new Watched(player, window, request);
             session.StateChanged += (state, message) => Dispatcher.BeginInvoke(() => OnStateChanged(watched, state, message));
             session.StatisticsUpdated += stats => Dispatcher.BeginInvoke(() =>
@@ -388,6 +394,21 @@ public partial class WatchPage : UserControl, IShellPage
                 break;
         }
         UpdateNowCard();
+    }
+
+    /// <summary>(Segurança) A chave de assinatura que a presença da pessoa anuncia (em qualquer servidor ou na sala da rede).</summary>
+    private static byte[]? PresenceKeyOf(Guid? person)
+        => person is { } id && id != AppServices.Room.SelfId ? AppServices.Room.AllServers.Select(s => s.SigningKeyOf(id)).FirstOrDefault(k => k is not null) : null;
+
+    /// <summary>(Segurança) Chave nova: só avisa (e guarda). Chave trocada ou host antigo: pergunta, e o padrão é não seguir.</summary>
+    private bool AskHostIdentity(PlayerView player, HostIdentityCheck check)
+    {
+        if (check.Decision == HostTrustDecision.New)
+        {
+            _shell.Toast($"Primeira conexão com {check.HostName}: a chave dele ({check.Fingerprint}) ficou guardada neste PC.", ToastKind.Info);
+            return true;
+        }
+        return HostIdentityDialog.Ask(Window.GetWindow(player) is { IsVisible: true } owner ? owner : Window.GetWindow(this), check);
     }
 
     /// <summary>A senha do servidor (pedida quando faltou ou estava errada). Fica salva para as próximas vezes.</summary>

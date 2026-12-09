@@ -1044,7 +1044,8 @@ public partial class TransmitPage : UserControl, IShellPage
                 ServerAccess: scope?.StreamAccessFor(scope.SelfId),
                 MemberGate: scope is null ? null : scope.CheckViewer);
 
-            var session = new HostSession(options) { ApprovalHandler = RequestApprovalAsync, SelfViewToken = SelfViewToken };
+            // (Segurança) Identity: o Challenge vai assinado com a chave deste PC (a mesma da presença) para quem assiste conferir.
+            var session = new HostSession(options) { ApprovalHandler = RequestApprovalAsync, SelfViewToken = SelfViewToken, Identity = AppServices.Signer };
             session.StatusChanged += message => Dispatcher.BeginInvoke(() => StateText.Text = message);
             session.ViewersChanged += () => Dispatcher.BeginInvoke(RefreshViewers);
             session.StatisticsUpdated += stats => Dispatcher.BeginInvoke(() => ShowStatistics(stats));

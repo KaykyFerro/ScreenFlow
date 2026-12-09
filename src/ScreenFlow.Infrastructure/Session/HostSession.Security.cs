@@ -2,12 +2,16 @@ using System.Net;
 using System.Net.Sockets;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Network;
+using ScreenFlow.Core.Protocol;
+using ScreenFlow.Core.Room;
+using ScreenFlow.Core.Security;
 
 namespace ScreenFlow.Infrastructure.Session;
 
 /// <summary>
 /// (Segurança) Os limites de quem ainda não provou nada: quantos handshakes ao mesmo tempo (<see cref="ConnectionGate"/>),
-/// o prazo do handshake inteiro e quantas pessoas do mesmo IP podem esperar a aprovação de quem transmite.
+/// o prazo do handshake inteiro e quantas pessoas do mesmo IP podem esperar a aprovação de quem transmite. E a prova de
+/// quem transmite ("host-auth-v1"): o Challenge vai assinado com a chave persistente deste PC (<see cref="Identity"/>).
 /// </summary>
 public sealed partial class HostSession
 {
@@ -31,4 +35,18 @@ public sealed partial class HostSession
 
     private bool TooManyWaitingFrom(string ip)
         => _viewers.Values.Count(v => v.State == ViewerState.WaitingApproval && v.Address == ip) >= MaxWaitingApprovalPerAddress;
+
+    /// <summary>
+    /// A chave de assinatura persistente deste PC (a mesma da presença), que assina o Challenge para quem assiste anunciar
+    /// <see cref="HostAuth.Feature"/>. Null: o Challenge vai sem assinatura, como nas versões antigas.
+    /// </summary>
+    public SpaceSigner? Identity { get; init; }
+
+    /// <summary>A chave e a assinatura do Challenge desta conexão (null, null: quem assiste não pediu, ou não há identidade).</summary>
+    private (string? Key, string? Signature) SignChallenge(HelloMessage hello, string hostPublicKey, string nonce, bool pinRequired, bool membersOnly)
+    {
+        if (Identity is not { } identity || !hello.Supports(HostAuth.Feature)) return (null, null);
+        var transcript = SessionCrypto.Transcript(hello.PublicKey, hostPublicKey, nonce);
+        return HostAuth.Sign(identity, transcript, pinRequired, membersOnly, _options.DeviceName);
+    }
 }

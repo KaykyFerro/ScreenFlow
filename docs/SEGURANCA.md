@@ -59,3 +59,53 @@ Vale para o canal de controle de quem transmite (TCP 47801, `HostSession`) e par
   vaga de "máximo de pessoas" por até 2 min).
 - **Quem erra o PIN/senha** (`FailureThrottle`): 5 erros em 1 min bloqueiam o IP até o fim do minuto; a lista guarda no
   máximo 1024 IPs (os vencidos saem primeiro).
+
+## Quem transmite prova quem é (host-auth-v1)
+
+Antes, só quem assiste provava alguma coisa (o PIN). Um impostor na rede podia responder no lugar do host, receber o
+Hello, mandar o próprio Challenge e ficar com a prova do PIN para tentar adivinhá-lo offline. Agora:
+
+- Quem assiste anuncia a capacidade `host-auth-v1` no Hello. O host que a entende assina no Challenge
+  (`HostKey`/`HostSignature`, campos opcionais) a frase `"SF host transmite1|"` + transcrição da troca de chaves
+  (as duas chaves ECDH e o nonce) + PIN exigido + só membros + nome do host, com a chave de assinatura do espaço
+  (`SpaceSigner`, ECDSA P-256 — a mesma que já assina a presença). A assinatura amarra a chave ECDH desta conexão, então
+  não dá para reaproveitar um Challenge de outra.
+- Quem assiste confere a assinatura **antes** de mandar o PIN. Assinatura inválida derruba a conexão.
+- A chave esperada vem, nesta ordem, da presença do espaço (`PresenceKey` assinada) ou da chave guardada da última vez
+  (`AppSettings.TrustedHostKeys`, "host:porta" → chave, no máximo 256, sai a mais antiga). `HostTrust.Evaluate` decide:
+
+| Situação | Decisão | O que acontece |
+|---|---|---|
+| Chave igual à esperada | `Match` | Segue; atualiza a data da chave guardada. |
+| Nada esperado, host assinou | `New` | Segue e guarda a chave (TOFU); mostra a impressão digital num aviso. |
+| Chave diferente da esperada | `Changed` | Pergunta (vermelho, com as duas impressões digitais). Se aceitar, troca a guardada. |
+| Esperava chave, host não assinou | `Downgrade` | Recusa, sem opção. Um host que já assinou não "desaprende". |
+| Nada esperado, host não assinou (1.7.x) | `Legacy` | Pergunta uma vez por sessão, avisando que o PIN pode vazar. |
+
+- Compatibilidade: o host 1.7.x ignora a capacidade e manda o Challenge sem os campos novos (`Legacy`); quem assiste em
+  1.7.x ignora os campos novos. `ProtocolVersion` continua 1.
+- Sem quem responda à pergunta (sessões sem interface), `Changed` e `Legacy` são recusados.
+
+### Pendente: servidor embutido
+
+O servidor ScreenFlow (`StreamRelay`) ainda não assina o Challenge nem o `PublishAccepted`. Quem assiste pelo servidor
+continua dependendo só da senha do servidor, e o trecho servidor → host não é autenticado. A verificação é pulada nas
+conexões via servidor (e na própria tela). Para fechar: dar ao servidor um `SpaceSigner` próprio, publicá-lo junto do
+endereço do servidor no espaço e reaproveitar `HostAuth` com um rótulo diferente ("SF servidor1|").
+
+## Pendente: cifra do canal de controle
+
+Depois do handshake, o canal de controle (TCP, JSON com tamanho na frente) **não é cifrado**. O que já é protegido:
+a mídia (AES-GCM com a chave da sessão), a entrada remota (`InputSealer`, AES-GCM só na direção viewer→host, com
+número de sequência) e as provas do PIN/membro (HMAC). O que ainda passa em claro: chat, nomes, lista de pessoas,
+pedidos e concessões de controle, avisos.
+
+Não ficou pronto nesta revisão porque mexe em todas as leituras e escritas do canal nos dois lados e no servidor
+embutido, e precisa de teste de ponta a ponta com 1.7.x. Desenho previsto:
+
+- capacidade `control-seal-v1` no Hello/Welcome; só liga quando os dois lados anunciam;
+- duas chaves derivadas da chave da sessão por HKDF ("screenflow-control-v1 h2v" e "v2h"), uma por direção, para nunca
+  repetir nonce;
+- cada quadro vira `contador (8 bytes) + AES-GCM(JSON)`, o contador entra no nonce e no AAD; quadro repetido, fora de
+  ordem ou adulterado derruba a conexão;
+- o teto de 256 KB continua valendo sobre o quadro cifrado.

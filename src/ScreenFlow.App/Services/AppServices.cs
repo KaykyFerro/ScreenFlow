@@ -100,6 +100,9 @@ public static class AppServices
         return settings.FilesKey;
     }
 
+    /// <summary>(Segurança) As chaves de quem transmite fixadas na primeira conexão (TOFU), nas configurações.</summary>
+    public static HostKeyStore HostKeys { get; } = new();
+
     private static Core.Room.SpaceSigner? _signer;
     private static readonly object SignerGate = new();
 

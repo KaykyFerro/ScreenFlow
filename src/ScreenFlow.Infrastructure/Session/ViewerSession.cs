@@ -108,6 +108,92 @@ public sealed class ViewerSession : IAsyncDisposable
     /// <summary>Chamado quando o host exige PIN e nenhum foi informado (ou o informado estava errado).</summary>
     public Func<bool, Task<string?>>? PinProvider { get; set; }
 
+    // ───────────────────────── Identidade do host (segurança, "host-auth-v1") ─────────────────────────
+
+    /// <summary>
+    /// (Segurança) Chamado pela mesma via do PIN quando a identidade do host precisa de quem assiste: chave nova
+    /// (<see cref="HostTrustDecision.New"/>, só informa; a resposta é ignorada), chave trocada
+    /// (<see cref="HostTrustDecision.Changed"/>: true aceita a chave nova) ou host antigo sem assinatura
+    /// (<see cref="HostTrustDecision.Legacy"/>: true segue mesmo assim). Sem ele, chave trocada e host antigo são recusados.
+    /// </summary>
+    public Func<HostIdentityCheck, Task<bool>>? HostIdentityProvider { get; set; }
+
+    /// <summary>(Segurança) As chaves de host fixadas na primeira conexão (TOFU). Sem ele, nada é lembrado.</summary>
+    public IHostKeyStore? HostKeys { get; set; }
+
+    /// <summary>
+    /// (Segurança) A chave que o host deve mostrar: a de assinatura que a presença da pessoa anuncia, quando a conexão veio
+    /// de uma pessoa conhecida. Null: vale a fixada para o endereço.
+    /// </summary>
+    public byte[]? ExpectedHostKey { get; set; }
+
+    /// <summary>A impressão digital da chave do host conferida nesta conexão (null: host antigo, sem assinatura).</summary>
+    public string? HostFingerprint { get; private set; }
+
+    /// <summary>O host não provou quem é (versão antiga) e quem assiste aceitou seguir assim nesta sessão.</summary>
+    private bool _legacyAccepted;
+
+    /// <summary>Recusa de identidade do host: a conexão para antes do PIN e não tenta de novo sozinha.</summary>
+    public const string HostIdentityRejected = "host-identity";
+
+    /// <summary>
+    /// Confere quem é o host antes de pedir o PIN ou mandar a prova (<see cref="HostAuth"/>, <see cref="HostTrust"/>). Pelo
+    /// servidor ScreenFlow não vale (quem responde é o servidor, que ainda não assina: docs/SEGURANCA.md), nem vendo a própria tela.
+    /// </summary>
+    private async Task VerifyHostAsync(ChallengeMessage challenge, string viewerPublicKey, string host, int port)
+    {
+        if (_options.ViaServer || IsSelfView) return;
+        var where = port == AppInfo.DefaultControlPort ? host : $"{host}:{port}";
+        var transcript = SessionCrypto.Transcript(viewerPublicKey, challenge.PublicKey, challenge.Nonce);
+        byte[]? presented = null;
+        if (challenge.HostKey is not null || challenge.HostSignature is not null)
+        {
+            if (!HostAuth.Verify(challenge.HostKey, challenge.HostSignature, transcript, challenge.PinRequired, challenge.MembersOnly, challenge.HostName, out var key))
+                throw new ConnectionRejectedException(HostIdentityRejected,
+                    $"A assinatura de {where} não confere com esta conexão. Paramos antes do PIN: alguém pode estar no meio do caminho.");
+            presented = key;
+        }
+        var pinKey = HostKeyPins.Key(host, port);
+        var pinned = HostKeys?.Find(pinKey);
+        var decision = HostTrust.Evaluate(ExpectedHostKey, pinned, presented);
+        var fingerprint = presented is null ? null : Core.Room.SpaceSigner.Fingerprint(presented);
+        var previous = (ExpectedHostKey ?? pinned) is { } old ? Core.Room.SpaceSigner.Fingerprint(old) : null;
+        var check = new HostIdentityCheck(decision, challenge.HostName, where, fingerprint, previous, challenge.PinRequired);
+        switch (decision)
+        {
+            case HostTrustDecision.Match:
+                HostKeys?.Pin(pinKey, presented!);
+                break;
+            case HostTrustDecision.New:
+                HostKeys?.Pin(pinKey, presented!);
+                Log.Info($"Viewer: primeira conexão com {challenge.HostName} ({where}); chave do host {fingerprint} fixada.");
+                if (HostIdentityProvider is { } notify) await notify(check);
+                break;
+            case HostTrustDecision.Changed:
+                Log.Warn($"Viewer: a chave de {challenge.HostName} ({where}) mudou: era {previous}, agora {fingerprint}.");
+                if (HostIdentityProvider is not { } askChanged || !await askChanged(check))
+                    throw new ConnectionRejectedException(HostIdentityRejected,
+                        $"A chave de {challenge.HostName} ({where}) mudou (era {previous}, agora {fingerprint}). Paramos antes do PIN: confirme com a pessoa antes de aceitar a chave nova.");
+                HostKeys?.Pin(pinKey, presented!);
+                // Aceita nesta sessão: as reconexões seguem com a chave nova (a da presença pode demorar a mudar).
+                ExpectedHostKey = presented;
+                break;
+            case HostTrustDecision.Downgrade:
+                Log.Warn($"Viewer: {challenge.HostName} ({where}) não assinou, mas este PC já tem a chave dele ({previous}).");
+                throw new ConnectionRejectedException(HostIdentityRejected,
+                    $"{challenge.HostName} ({where}) não provou quem é, mas da outra vez provou (chave {previous}). Paramos antes do PIN: alguém pode estar no meio do caminho, ou a pessoa voltou para uma versão antiga do ScreenFlow.");
+            case HostTrustDecision.Legacy:
+                if (_legacyAccepted) break;
+                Log.Warn($"Viewer: {challenge.HostName} ({where}) usa uma versão sem a assinatura do host.");
+                if (HostIdentityProvider is not { } askLegacy || !await askLegacy(check))
+                    throw new ConnectionRejectedException(HostIdentityRejected,
+                        $"{challenge.HostName} ({where}) usa uma versão antiga do ScreenFlow, que não prova quem é. Peça para atualizar.");
+                _legacyAccepted = true;
+                break;
+        }
+        HostFingerprint = fingerprint;
+    }
+
     // ───────────────────────── Controles de quem assiste (1.2.0) ─────────────────────────
 
     /// <summary>Conectado a um host que aceita os pedidos de quem assiste (1.2.0 ou mais nova). Hosts antigos não têm os controles.</summary>
@@ -384,12 +470,15 @@ public sealed class ViewerSession : IAsyncDisposable
         using var exchange = new KeyExchange();
         await ControlFraming.WriteAsync(stream, new HelloMessage(AppInfo.ProtocolVersion, AppInfo.DisplayVersion, _options.DeviceName,
             _options.Decoders, _options.MaxWidth, _options.MaxHeight, _options.MaxFps, udpPort, exchange.PublicKey,
-            _options.SelfViewToken is { } self ? [.. StreamModes.ViewerFeatures, StreamModes.SelfViewPrefix + self] : [.. StreamModes.ViewerFeatures], _options.StreamId), token);
+            _options.SelfViewToken is { } self ? [.. StreamModes.ViewerFeatures, HostAuth.Feature, StreamModes.SelfViewPrefix + self] : [.. StreamModes.ViewerFeatures, HostAuth.Feature],
+            _options.StreamId), token);
 
         if (await ControlFraming.ReadAsync(stream, ControlFraming.HandshakeMaximumMessageBytes, token) is var first && first is RejectedMessage early)
             throw new ConnectionRejectedException(early.Code, early.Message);
         if (first is not ChallengeMessage challenge) throw new InvalidDataException("Resposta inesperada do host.");
         HostName = challenge.HostName;
+        // (Segurança) Quem é o host, conferido antes de pedir o PIN ou mandar qualquer prova.
+        await VerifyHostAsync(challenge, exchange.PublicKey, hostText, controlPort);
 
         // (1.6.0) Só para membros: o acesso do servidor vai na prova sozinho; o PIN só é pedido se o host recusar.
         var serverAccess = challenge.MembersOnly ? _options.ServerAccess : null;
