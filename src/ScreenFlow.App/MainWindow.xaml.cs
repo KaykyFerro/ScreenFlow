@@ -590,7 +590,9 @@ public partial class MainWindow : Window
     {
         var s = AppServices.Settings.Current;
         var exists = await Task.Run(() => FirewallManager.RulesExist(s.MediaPort, s.ControlPort, s.DiscoveryPort, s.FilePort));
-        if (exists)
+        // (Segurança) A regra geral das versões antigas libera qualquer porta para o ScreenFlow: recriar as regras a apaga.
+        var legacy = exists && await Task.Run(FirewallManager.LegacyRuleExists);
+        if (exists && !legacy)
         {
             if (!s.FirewallConfigured)
             {
@@ -602,15 +604,21 @@ public partial class MainWindow : Window
         }
         s.FirewallConfigured = false;
         AppServices.Settings.Save();
-        Notifications.Post(new Notice("firewall", NoticeKind.Firewall, "Portas fechadas no firewall",
-            "Sem liberar as portas, quem está na sua rede Radmin não consegue assistir. O Windows pede permissão uma vez.",
-            "Liberar portas", () => _ = OpenFirewallAsync()));
+        Notifications.Post(legacy
+            ? new Notice("firewall", NoticeKind.Firewall, "Regra antiga no firewall",
+                "Uma regra de uma versão antiga libera qualquer porta para o ScreenFlow. Troque pelas regras de cada porta: o Windows pede permissão uma vez.",
+                "Corrigir regras", () => _ = OpenFirewallAsync())
+            : new Notice("firewall", NoticeKind.Firewall, "Portas fechadas no firewall",
+                "Sem liberar as portas, quem está na sua rede Radmin não consegue assistir. O Windows pede permissão uma vez.",
+                "Liberar portas", () => _ = OpenFirewallAsync()));
     }
 
     public async Task<bool> OpenFirewallAsync()
     {
         var s = AppServices.Settings.Current;
-        var ok = await Task.Run(() => FirewallManager.CreateRules(s.MediaPort, s.ControlPort, s.DiscoveryPort, s.FilePort));
+        // As do servidor embutido só entram (e continuam) com o servidor ligado neste PC.
+        var server = AppServices.Server.Hosted is not null;
+        var ok = await Task.Run(() => FirewallManager.CreateRules(s.MediaPort, s.ControlPort, s.DiscoveryPort, s.FilePort, server));
         s.FirewallConfigured = ok;
         AppServices.Settings.Save();
         if (ok)

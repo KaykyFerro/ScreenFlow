@@ -933,6 +933,9 @@ public sealed class ViewerSession : IAsyncDisposable
         {
             var punch = new byte[MediaHeader.Size];
             new MediaHeader { Type = MediaPacketType.Probe }.Write(punch);
+            // (Segurança) O primeiro pacote sai logo depois do Welcome, não 1 s depois: é ele que abre o firewall/NAT deste PC
+            // para a mídia do host, sem precisar de regra de entrada numa porta efêmera (docs/SEGURANCA.md).
+            try { _udp.SendTo(punch, _hostMedia); } catch (Exception exception) when (exception is SocketException or ObjectDisposedException) { }
             var ticks = 0;
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
             while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
