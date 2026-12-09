@@ -680,6 +680,7 @@ public sealed class ViewerSession : IAsyncDisposable
             var buffer = new byte[16 * 1024];
             var plain = new byte[16 * 1024];
             var from = new SocketAddress(AddressFamily.InterNetwork); // reaproveitado: nenhuma alocação por pacote
+            var readyFrames = new List<AssembledFrame>(4);  // idem: o remontador acrescenta aqui os frames prontos
             _udp.ReceiveTimeout = 250;
             while (!token.IsCancellationRequested)
             {
@@ -701,16 +702,16 @@ public sealed class ViewerSession : IAsyncDisposable
                 {
                     case MediaPacketType.Video:
                     case MediaPacketType.VideoFec:
-                        List<AssembledFrame> ready;
-                        lock (_reassemblyGate) ready = _reassembler.Add(header, payload, MediaClock.Now);
-                        Enqueue(ready);
+                        readyFrames.Clear();
+                        lock (_reassemblyGate) _reassembler.Add(header, payload, MediaClock.Now, readyFrames);
+                        Enqueue(readyFrames);
                         break;
                     case MediaPacketType.CameraVideo:
                     case MediaPacketType.CameraFec:
-                        List<AssembledFrame> cameraReady;
-                        lock (_cameraGate) cameraReady = _cameraReassembler.Add(header, payload, MediaClock.Now);
+                        readyFrames.Clear();
+                        lock (_cameraGate) _cameraReassembler.Add(header, payload, MediaClock.Now, readyFrames);
                         _cameraSeen = true;
-                        EnqueueCamera(cameraReady);
+                        EnqueueCamera(readyFrames);
                         break;
                     case MediaPacketType.Audio:
                         var audio = _owner._receiveAudio ? _owner._audio : null;
