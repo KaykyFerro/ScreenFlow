@@ -9,6 +9,7 @@
 | `ScreenFlow.App` | WPF, gera `ScreenFlow.exe` | Tema escuro/claro, menu lateral com o painel da voz e o seu perfil, telas (Visão geral, Transmissão, Assistir, Chat da rede, Monitoramento, Configurações, Atualizações), fotos e imagens (abrir, virar, diminuir), sininho de avisos, ícone na bandeja, player, telemetria, `--diagnostico`, `--autoteste`, `--capturas` |
 | `ScreenFlow.Server` | `net10.0`, gera `screenflow-servidor` (Linux x64/arm64 e Windows) | O programa do servidor ScreenFlow (1.4.1): opções da linha de comando e das variáveis `SCREENFLOW_*`, resumo no console e desligar com calma no Ctrl+C ou no `systemctl stop`. O servidor em si fica no Core (`Core/Server`), e o app usa o mesmo código no "Este PC é o servidor" |
 | `ScreenFlow.Tests` | xUnit | Testes do Core (com o servidor de ponta a ponta no 127.0.0.1) |
+| `ScreenFlow.WindowsTests` | xUnit, `net10.0-windows` | Testes do que só existe no Windows (mixer, sons do app, ruído, clipes). Só rodam no Windows (veja [TESTES.md](TESTES.md)) |
 
 ## Pipeline de vídeo (host)
 
@@ -277,3 +278,73 @@ A regra do `ScreenFlow.exe` também cobre o servidor dentro do app (47810/tcp, 4
 - Fechar a janela no X (com **Configurações › Geral › Fechar (X) leva o ScreenFlow para a bandeja**, ligado por padrão) só esconde a janela. Desde a 1.5.0, minimizar deixa o app na barra de tarefas, como qualquer programa: a transmissão, a voz e o chat continuam. Quando a transmissão acaba ou o player fecha, a janela volta sozinha (dá para desligar nas Configurações). A dica do ícone mostra se está ao vivo e o que está indo (tela, som, câmera), quantas pessoas assistem e a voz; o menu do botão direito tem abrir, transmitir ou encerrar, os controles da voz, o chat e **Sair do ScreenFlow**.
 - Só uma cópia do app roda por vez (mutex `Local\ScreenFlow.Instancia`). Abrir de novo mostra a janela que já estava aberta.
 - **Sair do ScreenFlow** (ou fechar com a bandeja desligada, ou o Windows desligando) encerra a sessão (manda `bye`, para áudio, pipeline, sockets, libera encoder/decoder/texturas/device D3D11), sai da sala da rede e só então fecha.
+
+## Mapa dos fluxos de dados (1.8.0)
+
+Cada etapa com o arquivo onde ela está (caminhos a partir de `src/`). É um mapa para achar o código; os detalhes de cada
+parte estão nas seções acima e nos docs citados.
+
+### Vídeo: do host ao viewer
+
+| Etapa | Onde |
+|---|---|
+| Captura (monitor, janela, câmera) | `ScreenFlow.Infrastructure/Capture/WgcCapture.cs`, `DxgiDuplicationCapture.cs` (reserva), `CameraCapture.cs`; contrato em `ICaptureSource.cs`; recuperação de origem perdida em `ScreenFlow.Core/Media/CaptureRecovery.cs` |
+| GPU: corte, máscaras, escala e BGRA→NV12 | `Capture/GpuDevice.cs`, `GpuColorConverter.cs`, `CaptureCrop.cs`; o laço é `HostSession.PipelineLoop` (`Session/HostSession.cs`) |
+| Encoder (NVENC/AMF/QSV/software) | `ScreenFlow.Infrastructure/Media/VideoEncoder.cs` |
+| Pacotes e FEC | `Packetizer.Split` e `Packetizer.WithFec` em `ScreenFlow.Core/Protocol/MediaPacket.cs`; guardados para NACK em `RetransmitCache.cs` |
+| Ritmo de envio (pacer) | `Pacer` em `Session/HostSession.Pacing.cs` (`SendFrame` entrega os pacotes de cada viewer); orçamento de retransmissão em `Core/Protocol/RetransmitBudget.cs` |
+| Cifra e envio UDP | `Core/Protocol/MediaSender.cs` (AES-GCM por viewer, `PacketCipher` em `Core/Security/SessionCrypto.cs`) para o socket de mídia (UDP 47800, dual-mode IPv6 pelo `Core/Protocol/MediaEndpoints.cs`) |
+| Recepção, decifra e remontagem | `ViewerSession.ReceiveLoop` (`Session/ViewerSession.cs`) → `Core/Protocol/FrameReassembler.cs` (FEC, NACK, limites, ressincronização por salto de FrameId) |
+| Decoder | `ViewerSession.DecodeLoop` → `Media/VideoDecoder.cs` (D3D11VA) |
+| Render | `ScreenFlow.Infrastructure/Rendering/D3D11VideoPresenter.cs` (swapchain na GPU); reserva por CPU via `FrameReady` |
+
+Controle de qualidade: o viewer manda `stats` (perda, RTT, jitter) pelo canal TCP; o host junta as amostras em
+`Core/Media/LinkAggregator.cs` e decide em `Core/Media/AdaptiveBitrateController.cs`. A sonda do viewer (pacote `Probe`) sai
+logo depois do `Welcome` (`ViewerSession.TimerLoopAsync`) e abre o caminho no firewall/NAT para a mídia do host
+([SEGURANCA.md](SEGURANCA.md), [REDE.md](REDE.md)).
+
+### Áudio da transmissão
+
+Captura WASAPI/loopback por processo (`Media/AudioPipeline.cs`: `SystemAudioCapture`, com `ProcessLoopbackCapture.cs` e
+`AppAudioMixer.cs`) → `OpusFramer`/`OpusEncoder` (mesmo arquivo) → o mesmo caminho de pacotes (`MediaPacketType.Audio` e
+`AudioPair`, sem FEC de vídeo) → `ViewerSession` → `AudioPlayer` e `JitterBuffer` (`AudioPipeline.cs`) → `WasapiOut`. Quedas de
+captura ou saída são reabertas com espera crescente (`Media/AudioRetry.cs`, `Core/Media/RetryBackoff.cs`).
+
+### Sala UDP 47802: presença, chat, voz e mensagens privadas
+
+`Room/NetworkRoom.cs` abre o socket IPv4 da sala e despacha por tipo de pacote (`Core/Room/RoomProtocol.cs`, `RoomFields.cs`):
+
+- **Presença e descoberta**: `Network/DiscoveryService.cs` e a presença em `NetworkRoom`/`Core/Presence`.
+- **Chat e arquivos pequenos**: `NetworkRoom`, `NetworkRoom.ChatControl.cs`, `Core/Room/RoomState.cs`, `RoomBlobs.cs`; a interface em
+  `App/Services/RoomServer.cs`. Servidores e salas privadas: `NetworkRoom.Space.cs`, `PrivateRoom.cs`, `RoomSpaces.cs`.
+- **Voz**: microfone → `Room/VoiceEngine.cs` (portão, ganho, Opus) → `NetworkRoom.SendVoice` → pacote `Voice` → um buffer de
+  jitter por pessoa → mixagem e saída.
+- **Mensagens privadas**: `NetworkRoom.Direct.cs` e `Core/Room/DirectChat.cs` (ECDH por par, AES-GCM, fila de reenvio) com o
+  armazenamento cifrado em `DirectStore.cs`.
+- **Servidores por rede e servidor embutido**: o mesmo protocolo passa por `Core/Server/RoomRelay.cs` (UDP 47812) e
+  `StreamRelay.cs` (TCP 47810, mídia UDP 47811), ligados por `Core/Server/ScreenFlowServer.cs` e `App/Services/ServerService.cs`.
+- Arquivos grandes: TCP 47803 (`Core/Room/RoomFiles.cs`, `App/Services/FileService.cs`).
+
+### Chamadas privadas
+
+Botão na conversa (`App/Pages/ChatPage.Calls.cs`) → `App/Services/CallService.cs` → `Core/Room/CallController.cs` e
+`CallStateMachine.cs`. Sinais cifrados por par (`CallSignal.cs`) viajam como mensagem privada efêmera
+(`DirectCallSignaling.cs`, `DirectChat.SendCall`); o áudio vai pela voz da sala em um canal `call-xxxxxxxx`, cifrado pelo
+segredo da chamada (`CallMedia.cs`). Janela em `App/Windows/CallWindow.cs` e `App/MainWindow.Calls.cs`. Texto completo em
+[CHAMADAS.md](CHAMADAS.md).
+
+### Notificações
+
+Fontes (mensagens, amizade, transmissão, arquivos, atualização, chamada, controle remoto) → `App/Services/Notifications.cs` →
+`Core/Notifications/NotificationCenter.cs` (dedupe, agrupamento, não lidas) com `NotificationPolicy` (`Core/Presence/PresenceRules.cs`) e `PopupLimiter` (`NotificationText.cs`) →
+sininho e pop-ups; segundo plano em `App/Services/NativeToast.cs` (toast) ou na bandeja; persistência cifrada em
+`NotificationStore.cs`. O clique chama `MainWindow.OpenNotice`; pedidos críticos vêm de `App/MainWindow.CriticalNotices.cs` e
+`MainWindow.Calls.cs`. Texto completo em [NOTIFICACOES.md](NOTIFICACOES.md).
+
+### Controle remoto
+
+Viewer: `App/Services/RemoteInputCapture.cs` captura mouse, teclado e controle → `Core/Control/InputSealer.cs` (AES-GCM, só
+viewer→host, com sequência) → canal TCP 47801. Host: `HostSession` abre → `App/Services/RemoteControlService.cs` →
+`Core/Control/RemoteControlRequests.cs` (pedidos), `RemoteControlHost.cs` e `RemoteInputGate.cs` (o que foi liberado, prazo,
+pânico) → `Infrastructure/Control/InputInjector.cs` (`SendInput`) e o controle virtual (`VirtualGamepad.cs`, ViGEm). Pedidos chegam à central de
+notificações. Regras em [CONTROLE-REMOTO.md](CONTROLE-REMOTO.md).
