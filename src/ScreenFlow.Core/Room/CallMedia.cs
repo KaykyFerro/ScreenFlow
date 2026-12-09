@@ -22,7 +22,12 @@ public sealed class CallMediaCipher
     private readonly byte[] _secret;
     private readonly Guid _callId;
     private readonly Guid _self;
-    private readonly uint _epoch = BinaryPrimitives.ReadUInt32BigEndian(RandomNumberGenerator.GetBytes(EpochBytes));
+    private uint _epoch = NewEpoch();
+    // (Revisão) A sequência dos quadros vem do VoiceEngine e volta a 0 quando a voz é religada (troca de microfone ou de
+    // alto-falante). Com a mesma chave, repetir (época, sequência) repetiria o nonce do AES-GCM: por isso a cifra guarda a
+    // última sequência lacrada e troca de época sozinha quando a sequência não anda para a frente.
+    private uint _lastSealed;
+    private bool _sealedAny;
     private readonly Dictionary<Guid, byte[]> _keys = [];
     private readonly Dictionary<Guid, Track> _tracks = [];
     private readonly object _gate = new();
@@ -46,9 +51,22 @@ public sealed class CallMediaCipher
         current.CopyTo(plain.AsSpan(2));
         previous.CopyTo(plain.AsSpan(2 + current.Length));
         var output = new byte[EpochBytes + plain.Length + TagBytes];
-        BinaryPrimitives.WriteUInt32BigEndian(output, _epoch);
+        uint epoch;
+        lock (_gate)
+        {
+            if (_sealedAny && sequence <= _lastSealed)
+            {
+                var fresh = NewEpoch();
+                while (fresh == _epoch) fresh = NewEpoch();
+                _epoch = fresh;
+            }
+            _sealedAny = true;
+            _lastSealed = sequence;
+            epoch = _epoch;
+        }
+        BinaryPrimitives.WriteUInt32BigEndian(output, epoch);
         Span<byte> nonce = stackalloc byte[12];
-        Nonce(_epoch, sequence, nonce);
+        Nonce(epoch, sequence, nonce);
         using var aes = new AesGcm(KeyOf(_self), TagBytes);
         aes.Encrypt(nonce, plain, output.AsSpan(EpochBytes, plain.Length), output.AsSpan(output.Length - TagBytes), Associated(_self, sequence));
         return output;
@@ -96,6 +114,8 @@ public sealed class CallMediaCipher
             return key;
         }
     }
+
+    private static uint NewEpoch() => BinaryPrimitives.ReadUInt32BigEndian(RandomNumberGenerator.GetBytes(EpochBytes));
 
     private static void Nonce(uint epoch, uint sequence, Span<byte> nonce)
     {

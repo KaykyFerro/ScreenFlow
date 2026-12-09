@@ -328,6 +328,8 @@ public sealed class RemoteControlHost(IInputInjector injector, IVirtualPadFactor
         lock (_gate)
         {
             if (!_entries.TryGetValue(viewerId, out var entry)) return 0;
+            // (Revisão 1.8.0) O prazo vale aqui também, não só no Tick de 1 s (que depende da thread da interface estar livre).
+            if (entry.ExpiresAtMs is { } until && nowMs >= until) return 0;
             _now = nowMs;
             entry.LastInputMs = nowMs;
             var accepted = entry.Gate.Filter(events, nowMs);

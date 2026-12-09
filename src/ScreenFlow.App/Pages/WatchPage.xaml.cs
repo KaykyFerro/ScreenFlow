@@ -397,8 +397,12 @@ public partial class WatchPage : UserControl, IShellPage
     }
 
     /// <summary>(Segurança) A chave de assinatura que a presença da pessoa anuncia (em qualquer servidor ou na sala da rede).</summary>
+    /// <summary>
+    /// (Revisão 1.8.0) A chave esperada do host só vem do cadastro do servidor (chave fixada do membro), nunca do que a
+    /// presença anuncia: na sala da rede qualquer um pode anunciar o id de outra pessoa com a própria chave.
+    /// </summary>
     private static byte[]? PresenceKeyOf(Guid? person)
-        => person is { } id && id != AppServices.Room.SelfId ? AppServices.Room.AllServers.Select(s => s.SigningKeyOf(id)).FirstOrDefault(k => k is not null) : null;
+        => person is { } id && id != AppServices.Room.SelfId ? AppServices.Room.AllServers.Select(s => s.PinnedSigningKeyOf(id)).FirstOrDefault(k => k is not null) : null;
 
     /// <summary>(Segurança) Chave nova: só avisa (e guarda). Chave trocada ou host antigo: pergunta, e o padrão é não seguir.</summary>
     private bool AskHostIdentity(PlayerView player, HostIdentityCheck check)

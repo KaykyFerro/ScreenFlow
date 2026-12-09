@@ -157,7 +157,9 @@ public sealed class ViewerSession : IAsyncDisposable
         var pinned = HostKeys?.Find(pinKey);
         var decision = HostTrust.Evaluate(ExpectedHostKey, pinned, presented);
         var fingerprint = presented is null ? null : Core.Room.SpaceSigner.Fingerprint(presented);
-        var previous = (ExpectedHostKey ?? pinned) is { } old ? Core.Room.SpaceSigner.Fingerprint(old) : null;
+        // A chave conhecida que não bate com a mostrada (a fixada tem prioridade: é a que este PC viu de verdade).
+        var known = pinned is { Length: > 0 } && (presented is null || !pinned.AsSpan().SequenceEqual(presented)) ? pinned : ExpectedHostKey ?? pinned;
+        var previous = known is { Length: > 0 } old ? Core.Room.SpaceSigner.Fingerprint(old) : null;
         var check = new HostIdentityCheck(decision, challenge.HostName, where, fingerprint, previous, challenge.PinRequired);
         switch (decision)
         {

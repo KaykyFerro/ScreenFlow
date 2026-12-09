@@ -426,7 +426,7 @@ public sealed class CallService
         var now = DateTimeOffset.UtcNow;
         controller.Tick(now);
         if (controller.Current is not { Machine.IsLive: true } session) return;
-        if (_mediaServer is { } server && session.SelfInVoice)
+        if (_mediaServer is { } server && session.SelfInVoice && !server.Rejoining)
         {
             // Saiu da voz da chamada por outro caminho (botão da barra de voz, trocou de canal): é desligar.
             if (server.VoiceChannel is not { } channel || !RoomChannels.SameName(channel, session.Channel))

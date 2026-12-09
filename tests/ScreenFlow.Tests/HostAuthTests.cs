@@ -77,7 +77,8 @@ public sealed class HostAuthTests
     [InlineData(null, null, null, HostTrustDecision.Legacy)]
     [InlineData("A", null, "A", HostTrustDecision.Match)]
     [InlineData("A", null, "B", HostTrustDecision.Changed)]
-    [InlineData("A", "B", "A", HostTrustDecision.Match)]   // a presença vale mais que a fixada
+    [InlineData("A", "B", "A", HostTrustDecision.Changed)] // a presença nunca sobrepõe a fixada (outro membro poderia anunciá-la)
+    [InlineData("B", "A", "A", HostTrustDecision.Changed)] // presença divergente da chave mostrada também avisa
     [InlineData("A", "A", "B", HostTrustDecision.Changed)]
     [InlineData("A", null, null, HostTrustDecision.Legacy)] // pessoa conhecida com app antigo, nada fixado
     [InlineData("A", "A", null, HostTrustDecision.Downgrade)]

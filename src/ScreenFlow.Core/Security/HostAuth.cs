@@ -89,14 +89,16 @@ public static class HostTrust
     /// <summary>
     /// <paramref name="presenceKey"/>: a chave que a presença da pessoa anuncia (conexão vinda de uma pessoa conhecida).
     /// <paramref name="pinnedKey"/>: a chave fixada para este endereço:porta. <paramref name="presentedKey"/>: a chave cuja
-    /// assinatura já foi conferida (null: o host não assinou). Vale a da presença quando há; senão a fixada.
+    /// assinatura já foi conferida (null: o host não assinou). (Revisão 1.8.0) A chave mostrada precisa bater com TODAS as
+    /// que este PC conhece: a fixada nunca é sobreposta pela da presença (que outra pessoa da sala poderia anunciar), e
+    /// qualquer divergência é <see cref="HostTrustDecision.Changed"/>, que só segue com a confirmação de quem assiste.
     /// </summary>
     public static HostTrustDecision Evaluate(ReadOnlySpan<byte> presenceKey, ReadOnlySpan<byte> pinnedKey, ReadOnlySpan<byte> presentedKey)
     {
         if (presentedKey.IsEmpty) return pinnedKey.IsEmpty ? HostTrustDecision.Legacy : HostTrustDecision.Downgrade;
-        var expected = presenceKey.IsEmpty ? pinnedKey : presenceKey;
-        if (expected.IsEmpty) return HostTrustDecision.New;
-        return expected.SequenceEqual(presentedKey) ? HostTrustDecision.Match : HostTrustDecision.Changed;
+        if (!pinnedKey.IsEmpty && !pinnedKey.SequenceEqual(presentedKey)) return HostTrustDecision.Changed;
+        if (!presenceKey.IsEmpty && !presenceKey.SequenceEqual(presentedKey)) return HostTrustDecision.Changed;
+        return presenceKey.IsEmpty && pinnedKey.IsEmpty ? HostTrustDecision.New : HostTrustDecision.Match;
     }
 }
 

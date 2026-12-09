@@ -409,4 +409,16 @@ public sealed class RemoteInputTests
         host.Grant(Alice, "Alice", RemoteControlScope.Keyboard, member);
         Assert.Equal(0, host.Apply(Alice, [RemoteInputEvent.KeyEvent(0x43, 0, true, false)], 2, Guid.NewGuid()));
     }
+
+    /// <summary>(Revisão 1.8.0) Liberação com prazo vencido para a entrada na hora, sem esperar o Tick de 1 s.</summary>
+    [Fact]
+    public void ExpiredGrantStopsInputEvenBeforeTheTick()
+    {
+        using var host = new RemoteControlHost(new FakeInjector(), new FakePads());
+        var id = Guid.NewGuid();
+        Assert.Equal(GrantOutcome.Granted, host.Grant(id, "Ana", RemoteControlScope.Keyboard, expiresAtMs: 10_000));
+        RemoteInputEvent[] keys = [RemoteInputEvent.KeyEvent(0x41, 0x1E, true, false), RemoteInputEvent.KeyEvent(0x41, 0x1E, false, false)];
+        Assert.True(host.Apply(id, keys, 5_000) > 0);
+        Assert.Equal(0, host.Apply(id, keys, 10_000));
+    }
 }

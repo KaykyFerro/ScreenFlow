@@ -75,7 +75,8 @@ public sealed class RemoteControlRequests
     {
         var now = request.At;
         Prune(now);
-        if (IsBlocked(request.ViewerId, request.Name, now)) return RequestOutcome.Blocked;
+        var person = PersonKey(request);
+        if (IsBlocked(request.ViewerId, person, now)) return RequestOutcome.Blocked;
         var index = _pending.FindIndex(r => r.ViewerId == request.ViewerId);
         if (index >= 0)
         {
@@ -87,15 +88,23 @@ public sealed class RemoteControlRequests
         _pending.Add(request);
         // Quem reconectou (id novo, mesmo nome) aparece na lista, mas sem um aviso novo dentro do prazo.
         var repeated = (_notifiedIds.TryGetValue(request.ViewerId, out var byId) && now - byId < PendingTimeout)
-                       || (request.Name.Length > 0 && _notifiedNames.TryGetValue(request.Name, out var byName) && now - byName < PendingTimeout);
+                       || (person.Length > 0 && _notifiedNames.TryGetValue(person, out var byName) && now - byName < PendingTimeout);
         if (repeated) return RequestOutcome.Duplicate;
         _notifiedIds[request.ViewerId] = now;
-        if (request.Name.Length > 0) _notifiedNames[request.Name] = now;
+        if (person.Length > 0) _notifiedNames[person] = now;
         Record(now, request.ViewerId, request.Name, request.Scopes, RemoteControlAction.Requested);
         return RequestOutcome.New;
     }
 
-    /// <summary>Esta pessoa (ou este nome) foi recusada há menos de <see cref="DenyCooldown"/>.</summary>
+    /// <summary>
+    /// (Revisão 1.8.0) Quem é "a mesma pessoa" para juntar pedidos e para a recusa valer depois de reconectar: o nome só basta
+    /// quando a identidade foi conferida; sem isso, nome e endereço juntos (senão um impostor com o mesmo nome entraria calado
+    /// como repetido, e recusá-lo bloquearia a pessoa de verdade).
+    /// </summary>
+    public static string PersonKey(RemoteControlRequest request)
+        => request.Name.Length == 0 ? string.Empty : request.IdentityVerified ? $"id:{request.Name}" : $"{request.Name}@{request.Address}";
+
+    /// <summary>Esta pessoa (pelo id ou pela <see cref="PersonKey"/>) foi recusada há menos de <see cref="DenyCooldown"/>.</summary>
     public bool IsBlocked(Guid viewerId, string name, DateTimeOffset now)
         => (_deniedIds.TryGetValue(viewerId, out var until) && now < until)
            || (name.Length > 0 && _deniedNames.TryGetValue(name, out var byName) && now < byName);
@@ -103,14 +112,15 @@ public sealed class RemoteControlRequests
     /// <summary>Quem transmite liberou: o pedido sai da espera e a liberação entra no registro.</summary>
     public void Approve(Guid viewerId, string name, RemoteControlScope scopes, DateTimeOffset now)
     {
+        var person = Find(viewerId) is { } pending ? PersonKey(pending) : string.Empty;
         _pending.RemoveAll(r => r.ViewerId == viewerId);
         // Liberou: uma recusa anterior a esta pessoa não vale mais, e um pedido depois de um corte avisa de novo.
         _deniedIds.Remove(viewerId);
         _notifiedIds.Remove(viewerId);
-        if (name.Length > 0)
+        if (person.Length > 0)
         {
-            _deniedNames.Remove(name);
-            _notifiedNames.Remove(name);
+            _deniedNames.Remove(person);
+            _notifiedNames.Remove(person);
         }
         Record(now, viewerId, name, scopes, RemoteControlAction.Granted);
     }
@@ -126,7 +136,7 @@ public sealed class RemoteControlRequests
         var until = now + DenyCooldown;
         _deniedIds[viewerId] = until;
         var who = request?.Name ?? name;
-        if (who.Length > 0) _deniedNames[who] = until;
+        if (request is not null && PersonKey(request) is { Length: > 0 } person) _deniedNames[person] = until;
         Record(now, viewerId, who, request?.Scopes ?? RemoteControlScope.None, RemoteControlAction.Denied);
         return request;
     }

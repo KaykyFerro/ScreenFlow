@@ -523,9 +523,19 @@ public sealed partial class RoomServer : IEmojiSource
     private async Task RejoinAsync()
     {
         var channel = VoiceChannel;
-        await LeaveVoiceAsync();
-        if (await JoinVoiceAsync(channel) is { } error) Log.Warn($"Troca de microfone: {error}");
+        // (1.8.0) Enquanto religa, a voz some por um instante: quem acompanha a voz (a chamada privada) não deve achar que
+        // a pessoa saiu e desligar.
+        Rejoining = true;
+        try
+        {
+            await LeaveVoiceAsync();
+            if (await JoinVoiceAsync(channel) is { } error) Log.Warn($"Troca de microfone: {error}");
+        }
+        finally { Rejoining = false; }
     }
+
+    /// <summary>(1.8.0) A voz está sendo religada (troca de microfone ou de alto-falante): sair e voltar não é desligar.</summary>
+    public bool Rejoining { get; private set; }
 
     /// <summary>O que este PC mostra para a sala (transmissão, assistindo). O nome e a foto vêm sempre das configurações.</summary>
     public void UpdateLocal(RoomLocalState state)

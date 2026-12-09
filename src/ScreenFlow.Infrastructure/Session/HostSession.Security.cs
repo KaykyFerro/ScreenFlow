@@ -18,6 +18,9 @@ public sealed partial class HostSession
     /// <summary>Prazo do handshake inteiro (Hello, Challenge, Auth e as respostas), contado desde a conexão.</summary>
     internal static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(20);
 
+    /// <summary>(1.8.0) Prazo para a resposta ao Challenge (o PIN ou a confirmação da chave do host são digitados por uma pessoa).</summary>
+    internal static readonly TimeSpan AuthTimeout = TimeSpan.FromSeconds(120);
+
     /// <summary>Quantas pessoas do mesmo IP podem esperar a aprovação de quem transmite ao mesmo tempo.</summary>
     public const int MaxWaitingApprovalPerAddress = 2;
 

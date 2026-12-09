@@ -60,6 +60,13 @@ public static class FirewallRules
         var script = new StringBuilder();
         void Delete(string name) => script.Append($"netsh advfirewall firewall delete rule name=\"{name}\" >nul 2>&1 & ");
         Delete(LegacyApplicationRule);
+        // (Revisão 1.8.0) Porta personalizada trocada de novo (47800 → X → Y): a regra de X tem um nome que não está mais
+        // em lugar nenhum. Saem todas as regras "ScreenFlow …" deste mesmo programa (o filtro pelo caminho do exe garante que
+        // não é regra de outro programa) e as atuais são recriadas logo abaixo.
+        var quoted = program.Replace("'", "''");
+        script.Append("powershell -NoProfile -NonInteractive -Command \"Get-NetFirewallRule -Direction Inbound -DisplayName '")
+              .Append(Prefix).Append(" *' -ErrorAction SilentlyContinue | Where-Object { ($_ | Get-NetFirewallApplicationFilter).Program -eq '")
+              .Append(quoted).Append("' } | Remove-NetFirewallRule\" >nul 2>&1 & ");
         var current = app.Concat(server ?? []).Select(r => r.Name).ToHashSet(StringComparer.Ordinal);
         // Sem servidor, as regras dele (portas de sempre) também saem aqui.
         foreach (var stale in DefaultApp.Concat(DefaultServer).Select(r => r.Name).Where(n => !current.Contains(n))) Delete(stale);

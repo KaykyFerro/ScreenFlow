@@ -655,6 +655,11 @@ public sealed partial class HostSession : IAsyncDisposable
             // (Segurança) Para quem pediu ("host-auth-v1"), o Challenge vai assinado: quem assiste confere antes de mandar o PIN.
             var (hostKey, hostSignature) = isServer ? (null, null) : SignChallenge(hello, exchange.PublicKey, nonce, pinRequired, membersOnly);
             await ControlFraming.WriteAsync(stream, new ChallengeMessage(_options.DeviceName, exchange.PublicKey, nonce, pinRequired, membersOnly, hostKey, hostSignature), handshake);
+            // (Revisão 1.8.0) Depois do Challenge quem assiste pode estar diante de uma pessoa: digitando o PIN ou lendo o aviso de
+            // chave trocada. O resto do handshake ganha um prazo próprio, maior (contado a partir daqui), em vez de cair aos 20 s.
+            using var authWindow = CancellationTokenSource.CreateLinkedTokenSource(token);
+            authWindow.CancelAfter(AuthTimeout);
+            handshake = authWindow.Token;
             if (await ControlFraming.ReadAsync(stream, ControlFraming.HandshakeMaximumMessageBytes, handshake) is not AuthMessage auth) return;
 
             var secret = exchange.DeriveSharedSecret(hello.PublicKey);
@@ -892,6 +897,9 @@ public sealed partial class HostSession : IAsyncDisposable
     public async Task RunBandwidthTestAsync(Guid id, int seconds = 3, int targetMbps = 400)
     {
         if (!_viewers.TryGetValue(id, out var viewer) || _sender is null) return;
+        // (Revisão 1.8.0) O teste satura o link de propósito: enquanto ele roda (e um pouco depois, para as estatísticas
+        // voltarem ao normal) o controle adaptativo não decide nada, senão um teste derrubaria a qualidade de todos.
+        Interlocked.Exchange(ref _adaptivePausedUntilMs, Environment.TickCount64 + (seconds + 3) * 1000L);
         await viewer.SendAsync(new BandwidthTestRequestMessage(seconds, targetMbps), CancellationToken.None);
         await Task.Run(() =>
         {
@@ -1043,6 +1051,9 @@ public sealed partial class HostSession : IAsyncDisposable
             VideoEnabled: true, Mode: _options.Mode, CameraOverlay: HasCameraOverlay);
     }
 
+    /// <summary>Até quando (Environment.TickCount64) o controle adaptativo fica parado por causa de um teste de banda.</summary>
+    private long _adaptivePausedUntilMs;
+
     private async Task StatsLoopAsync()
     {
         var token = _cancellation.Token;
@@ -1065,7 +1076,7 @@ public sealed partial class HostSession : IAsyncDisposable
             // Controle adaptativo pela pior rede entre os viewers. O FPS que o viewer decodifica é comparado com o que
             // saiu daqui: com a tela parada ou um vídeo de 30 FPS saem menos frames, e isso não é o viewer lento.
             // Amostras com mais de 3 s ficam de fora e quem vê a própria tela não entra (ver LinkAggregator).
-            if (_adaptive is not null && streaming.Count > 0)
+            if (_adaptive is not null && streaming.Count > 0 && Environment.TickCount64 >= Interlocked.Read(ref _adaptivePausedUntilMs))
             {
                 var sentKbpsPerViewer = sentMbps * 1000 / streaming.Count;
                 if (_links.Worst(MediaClock.Now, streaming.Where(v => !v.IsSelf).Select(v => v.Id), _encodedFrames.PerSecond(now), sentKbpsPerViewer) is { } worst)

@@ -102,7 +102,10 @@ public static class NativeToast
         if (record.Critical) text.Append(" duration=\"long\"");
         text.Append("><visual><binding template=\"ToastGeneric\">");
         text.Append("<text>").Append(SecurityElement.Escape(record.Title)).Append("</text>");
-        if (record.Body.Length > 0) text.Append("<text>").Append(SecurityElement.Escape(record.Body)).Append("</text>");
+        // (Revisão 1.8.0) O Windows guarda as notificações num banco próprio, em claro, fora da pasta cifrada do ScreenFlow:
+        // o texto de uma conversa privada não vai para lá (a prévia continua no pop-up dentro do app e na central cifrada).
+        var body = record.Kind == NotificationKind.DirectMessage ? "Mensagem direta nova. Abra o ScreenFlow para ler." : record.Body;
+        if (body.Length > 0) text.Append("<text>").Append(SecurityElement.Escape(body)).Append("</text>");
         if (record.Count > 1) text.Append("<text placement=\"attribution\">").Append(record.Count).Append(" notificações</text>");
         text.Append("</binding></visual><audio silent=\"true\"/></toast>");
         return text.ToString();
