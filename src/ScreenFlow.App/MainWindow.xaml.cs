@@ -14,6 +14,7 @@ using ScreenFlow.App.Services;
 using ScreenFlow.App.Windows;
 using ScreenFlow.Core;
 using ScreenFlow.Core.Diagnostics;
+using ScreenFlow.Core.Notifications;
 using ScreenFlow.Core.Media;
 using ScreenFlow.Core.Presence;
 using ScreenFlow.Core.Room;
@@ -51,9 +52,8 @@ public partial class MainWindow : Window
     private bool _exitRequested;
     private WindowState _restoreState = WindowState.Normal;
     private Action? _balloonAction;
-    private DateTimeOffset _lastChatToast;
-    private DateTimeOffset _lastMessageSound;
-    private DateTimeOffset _lastChatBalloon;
+    private NotificationRecord? _balloonRecord;
+    private DateTimeOffset _balloonShownAt;
     private string? _lastArchiveError;
 
     public MainWindow()
@@ -68,9 +68,7 @@ public partial class MainWindow : Window
         // (1.7.2) Os ícones da janela (barra de tarefas) e da bandeja seguem a cor do tema.
         ApplyThemeIcons();
         ThemeManager.Changed += ApplyThemeIcons;
-        NoticeList.ItemsSource = Notifications.Items;
-        Notifications.Changed += UpdateBell;
-        UpdateBell();
+        InitNotifications();
 
         // Voz e chat da rede
         var room = AppServices.Room;
@@ -478,27 +476,6 @@ public partial class MainWindow : Window
 
     // ───────────────────────── Sininho ─────────────────────────
 
-    private void UpdateBell()
-    {
-        var unread = Notifications.Unread;
-        BellBadge.Visibility = unread > 0 ? Visibility.Visible : Visibility.Collapsed;
-        BellCount.Text = unread > 9 ? "9+" : unread.ToString();
-        NoNotices.Visibility = Notifications.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void Bell_Click(object sender, RoutedEventArgs e) => NotificationsPopup.IsOpen = !NotificationsPopup.IsOpen;
-
-    private void NotificationsPopup_Closed(object? sender, EventArgs e) => Notifications.MarkAllRead();
-
-    private void MarkRead_Click(object sender, RoutedEventArgs e) => Notifications.MarkAllRead();
-
-    private void NoticeAction_Click(object sender, RoutedEventArgs e)
-    {
-        if ((sender as FrameworkElement)?.Tag is not Notice notice) return;
-        NotificationsPopup.IsOpen = false;
-        notice.Action?.Invoke();
-    }
-
     // ───────────────────────── Início ─────────────────────────
 
     private async Task OnLoadedAsync()
@@ -650,6 +627,7 @@ public partial class MainWindow : Window
         var ok = await AppServices.Updates.InstallAsync(release, StopAllAsync);
         if (!ok) return;
         _cleanedUp = true;
+        Notifications.Shutdown();
         Application.Current.Shutdown();
     }
 
@@ -845,6 +823,7 @@ public partial class MainWindow : Window
             {
                 var action = _balloonAction;
                 _balloonAction = null;
+                _balloonRecord = null;
                 ShowFromTray();
                 action?.Invoke();
             };
@@ -938,6 +917,8 @@ public partial class MainWindow : Window
     {
         if (_tray is null) return;
         _balloonAction = onClick;
+        _balloonShownAt = DateTimeOffset.UtcNow;
+        _balloonRecord = null;
         _tray.ShowBalloon(title, message, quiet);
     }
 
@@ -979,6 +960,7 @@ public partial class MainWindow : Window
             lines.Add(_radmin is null ? "ScreenFlow · sem Radmin" : "ScreenFlow · disponível");
             lines.Add("Não está transmitindo");
         }
+        if (Notifications.Unread is > 0 and var unread) lines.Add(unread == 1 ? "1 notificação não lida" : $"{unread} notificações não lidas");
         if (VoiceTrayLine() is { } voice)
         {
             lines.Add(voice);
@@ -1179,7 +1161,7 @@ public partial class MainWindow : Window
     {
         AppServices.Direct.Showing = false;
         AppServices.Room.OpenChannel(server, channel);
-        Navigate(ChatPage);
+        ShowFromTray(ChatPage);
     }
 
     /// <summary>(1.5.0) Abre (ou começa) a conversa privada com alguém que está num servidor.</summary>
@@ -1198,40 +1180,6 @@ public partial class MainWindow : Window
     {
         AppServices.Direct.Show(peer);
         ShowFromTray(ChatPage);
-    }
-
-    /// <summary>(1.5.0) Mensagem direta nova sem ninguém ver: som, aviso e bandeja (como as do chat, com o som próprio).</summary>
-    private void OnFileFinished(FileTransferItem item)
-    {
-        if (item.State == Core.Files.FileDownloadState.Completed)
-            Toast($"\"{item.Name}\" baixado e conferido.", ToastKind.Success, "Mostrar na pasta", () => AppServices.Files.ShowInFolder(item));
-        else if (item.Error is { } problem)
-            Toast($"\"{item.Name}\": {problem}", ToastKind.Warning);
-    }
-
-    private void OnDirectMessage(DirectArrival arrival)
-    {
-        var now = DateTimeOffset.UtcNow;
-        // (1.7.0) Não perturbar corta o som e o aviso; cada tipo de aviso também pode ser desligado nas configurações.
-        var decision = AppServices.Presence.Decide(NoticeSource.DirectMessage);
-        if (decision.Sound && now - _lastMessageSound > TimeSpan.FromSeconds(2))
-        {
-            _lastMessageSound = now;
-            AppSoundPlayer.Shared.Play(AppSound.DirectMessage);
-        }
-        if (!decision.Toast) return;
-        var peer = arrival.Peer;
-        var preview = Preview(arrival.Preview, 110);
-        if (IsInBackground)
-        {
-            if (now - _lastChatBalloon < TimeSpan.FromSeconds(10)) return;
-            _lastChatBalloon = now;
-            TrayNotify($"{arrival.Name} mandou uma mensagem direta", preview, () => OpenConversation(peer));
-            return;
-        }
-        if (now - _lastChatToast < TimeSpan.FromSeconds(3)) return;
-        _lastChatToast = now;
-        Toast($"{arrival.Name} (mensagem direta): {preview}", ToastKind.Info, "Responder", () => OpenConversation(peer));
     }
 
     // ───────────────────────── Mixer rápido (1.5.0) ─────────────────────────
@@ -1262,50 +1210,6 @@ public partial class MainWindow : Window
         OpenSettings(SettingsTab.Voice);
     }
 
-    /// <summary>
-    /// Mensagem nova com a sala fechada: aviso rápido na janela, ou notificação do Windows com o app escondido. Com a sala
-    /// aberta, a bolinha do canal já avisa.
-    /// </summary>
-    private void OnRoomMessage(ChatRow row)
-    {
-        if (AppServices.Room.IsChatInFront?.Invoke() == true) return;
-        var now = DateTimeOffset.UtcNow;
-        // (1.5.0) Som de mensagem nova (no volume "Sons do aplicativo"), no máximo um a cada 2 segundos.
-        var decision = AppServices.Presence.Decide(NoticeSource.ChannelMessage);
-        if (decision.Sound && now - _lastMessageSound > TimeSpan.FromSeconds(2))
-        {
-            _lastMessageSound = now;
-            AppSoundPlayer.Shared.Play(AppSound.Message);
-        }
-        if (!decision.Toast) return;
-        var preview = row.Transfer is { } file
-            ? (row.HasText ? $"📎 {Preview(row.Text, 100)}" : $"📎 mandou {file.Name} ({file.File.SizeText})")
-            : row.HasImage
-                ? (row.HasText ? $"📷 {Preview(row.Text, 100)}" : "📷 mandou uma imagem")
-                : Preview(row.Text, 110);
-        // (1.5.0) Num servidor por rede, o aviso diz de qual servidor é (e o canal pelo nome que aparece).
-        var channelName = RoomChannels.IsDefaultText(row.ChannelName) ? null : $"#{(row.ChannelDisplay is { Length: > 0 } shown ? shown : row.ChannelName)}";
-        var where = (channelName, row.ServerName) switch
-        {
-            (null, null) => null,
-            ({ } name, null) => name,
-            (null, { } server) => server,
-            ({ } name, { } server) => $"{name} · {server}",
-        };
-        var channel = row.ChannelName;
-        var serverId = row.ServerId;
-        if (IsInBackground)
-        {
-            if (now - _lastChatBalloon < TimeSpan.FromSeconds(20)) return;
-            _lastChatBalloon = now;
-            TrayNotify(where is null ? $"{row.Author} na sala da rede" : $"{row.Author} em {where}", preview, () => OpenChannel(serverId, channel));
-            return;
-        }
-        if (now - _lastChatToast < TimeSpan.FromSeconds(4)) return;
-        _lastChatToast = now;
-        Toast(where is null ? $"{row.Author}: {preview}" : $"{row.Author} em {where}: {preview}", ToastKind.Info, "Responder", () => OpenChannel(serverId, channel));
-    }
-
     /// <summary>O chat guardado não conseguiu gravar na pasta (o Drive fechou, a pasta sumiu): avisa uma vez por problema.</summary>
     private void OnArchiveFailed(string error)
     {
@@ -1315,14 +1219,6 @@ public partial class MainWindow : Window
             $"{error} As conversas continuam na sala; quando a pasta voltar, as novas são guardadas de novo.",
             "Configurações", () => OpenSettings(SettingsTab.Voice)));
         Toast($"O chat não foi guardado na pasta: {error}", ToastKind.Warning, "Configurações", () => OpenSettings(SettingsTab.Voice));
-    }
-
-    private void OnPersonWentLive(RoomPersonRow person)
-    {
-        if (!AppServices.Presence.Decide(NoticeSource.PersonLive).Toast) return;
-        var what = person.LiveDescription;
-        if (IsInBackground) TrayNotify($"{person.Name} está ao vivo", $"Transmitindo {what}. Clique para {person.ActionText.ToLowerInvariant()}.", () => WatchPerson(person));
-        else Toast($"{person.Name} começou a transmitir: {what}.", ToastKind.Info, person.ActionText, () => WatchPerson(person));
     }
 
     /// <summary>Abre o player na transmissão de alguém da sala (direto no PC dela, ou pelo servidor ScreenFlow).</summary>
@@ -1441,6 +1337,7 @@ public partial class MainWindow : Window
         try { await StopAllAsync(); }
         catch (Exception exception) { Log.Error("Falha ao encerrar", exception); }
         _cleanedUp = true;
+        Notifications.Shutdown();
         Close();
     }
 }

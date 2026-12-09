@@ -7,6 +7,9 @@ public static class AppInfo
 {
     public const string Name = "ScreenFlow";
 
+    /// <summary>(1.7.9) O AppUserModelID: liga o app ao atalho do instalador (installer/ScreenFlow.iss) e às notificações do Windows.</summary>
+    public const string AppUserModelId = "Morfy3D.ScreenFlow";
+
     /// <summary>Versão do protocolo de controle/mídia. Host e viewer precisam usar a mesma.</summary>
     public const int ProtocolVersion = 1;
 

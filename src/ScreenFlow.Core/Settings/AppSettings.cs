@@ -45,6 +45,18 @@ public sealed class AppSettings
     public bool NotifyDirectMessages { get; set; } = true;
     public bool NotifyChannelMessages { get; set; } = true;
     public bool NotifyPersonLive { get; set; } = true;
+    /// <summary>(1.7.9) Aviso de pedido de amizade e de amizade aceita.</summary>
+    public bool NotifyFriends { get; set; } = true;
+    /// <summary>(1.7.9) Mostra o começo do texto da mensagem nos avisos (central, pop-up e Windows). Desligado: o aviso só diz quem mandou, e a prévia também não vai para o disco.</summary>
+    public bool NotifyShowPreview { get; set; } = true;
+    /// <summary>(1.7.9) Som para pedido de amizade e amizade aceita.</summary>
+    public bool SoundFriendRequests { get; set; } = true;
+    /// <summary>(1.7.9) Som para pedido de controle remoto e chamada recebida (não toca com Não perturbar).</summary>
+    public bool SoundCritical { get; set; } = true;
+    /// <summary>(1.7.9) A chave que cifra o histórico da central de notificações (32 bytes). Gravada cifrada.</summary>
+    [JsonIgnore] public byte[]? NotificationHistoryKey { get; set; }
+    [JsonInclude, JsonPropertyName("NotificationHistoryKeyProtected")]
+    private string? NotificationHistoryKeyProtected { get => ProtectBytes(NotificationHistoryKey); set => NotificationHistoryKey = UnprotectBytes(value) ?? NotificationHistoryKey; }
 
     // Rede
     public int MediaPort { get; set; } = AppInfo.DefaultMediaPort;

@@ -352,7 +352,18 @@ public static class PresenceSettingsDialog
             on => { settings.NotifyChannelMessages = on; AppServices.Settings.Save(); }));
         body.Children.Add(Toggle("Quando alguém começa a transmitir", "Aviso com o botão para assistir.", settings.NotifyPersonLive,
             on => { settings.NotifyPersonLive = on; AppServices.Settings.Save(); }));
-        var dnd = PresenceUi.Text("Com o status Não perturbar nenhum som nem aviso aparece. As mensagens continuam chegando no chat.", "Caption", brush: "TextSubtle");
+        body.Children.Add(Toggle("Pedidos de amizade", "Aviso quando alguém pede para ser seu amigo ou aceita o seu pedido.", settings.NotifyFriends,
+            on => { settings.NotifyFriends = on; AppServices.Settings.Save(); }));
+        body.Children.Add(Toggle("Mostrar o começo do texto da mensagem", "Desligado, os avisos só dizem quem mandou, e o texto também não fica guardado na central de notificações.", settings.NotifyShowPreview,
+            on => { settings.NotifyShowPreview = on; AppServices.Settings.Save(); }));
+        body.Children.Add(Section("Sons dos avisos"));
+        body.Children.Add(Toggle("Mensagens e menções", "Toca o som quando chega uma mensagem direta, de canal ou uma menção.", settings.MessageSounds,
+            on => { settings.MessageSounds = on; AppServices.Settings.Save(); }));
+        body.Children.Add(Toggle("Pedidos de amizade", "Toca o som quando alguém pede para ser seu amigo ou aceita.", settings.SoundFriendRequests,
+            on => { settings.SoundFriendRequests = on; AppServices.Settings.Save(); }));
+        body.Children.Add(Toggle("Pedido de controle remoto e chamada", "Toca o som quando alguém pede para controlar este PC ou chama você.", settings.SoundCritical,
+            on => { settings.SoundCritical = on; AppServices.Settings.Save(); }));
+        var dnd = PresenceUi.Text("Com o status Não perturbar nenhum som nem aviso aparece, menos pedido de controle remoto e chamada, que aparecem sem som. Tudo continua na central de notificações (o sininho) e as mensagens continuam chegando no chat.", "Caption", brush: "TextSubtle");
         dnd.TextWrapping = TextWrapping.Wrap;
         dnd.Margin = new Thickness(0, 4, 0, 0);
         body.Children.Add(dnd);
