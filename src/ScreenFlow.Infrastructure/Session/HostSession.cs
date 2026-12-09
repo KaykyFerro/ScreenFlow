@@ -201,6 +201,12 @@ public sealed partial class HostSession : IAsyncDisposable
     public void ConfigureAudio(SystemAudioOptions options) => (_audio as SystemAudioCapture)?.Configure(options);
 
     public event Action<string>? StatusChanged;
+
+    /// <summary>
+    /// A captura da tela se perdeu de vez (janela fechada, monitor desligado): quem assiste já foi avisado e o pipeline parou.
+    /// Quem transmite pode encerrar ou escolher outra fonte. Chamado fora da thread da interface.
+    /// </summary>
+    public event Action<string>? CaptureLost;
     public event Action? ViewersChanged;
     public event Action<HostStatistics>? StatisticsUpdated;
     public event Action<string, double>? BandwidthMeasured;
@@ -1065,14 +1071,41 @@ public sealed partial class HostSession : IAsyncDisposable
         var packets = new List<EncodedPacket>(4);
         long lastEncodeUs = 0;
         CaptureArea? captureArea = null;
+        CaptureRecoveryPolicy? recovery = null;
+        var gaveUp = false;
 
-        void TearDown()
+        // Solta tudo menos o device da GPU: quando só a origem da captura sumiu (janela fechada), o device continua bom
+        // e não precisa ser criado de novo a cada tentativa.
+        void TearDownKeepingGpu()
         {
             encoder?.Dispose(); encoder = null;
             converter?.Dispose(); converter = null;
             capture?.Dispose(); capture = null;
-            gpu?.Dispose(); gpu = null;
             active = null;
+        }
+
+        void TearDown()
+        {
+            TearDownKeepingGpu();
+            gpu?.Dispose(); gpu = null;
+        }
+
+        // Uma falha da captura. Devolve true se desistiu (viewers avisados, captura parada); senão já esperou o backoff.
+        bool CaptureFailed(string reason, bool keepGpu)
+        {
+            var step = (recovery ??= CaptureRecoveryPolicy.For(_options.Target.Kind == CaptureKind.Window)).Failed(Environment.TickCount64);
+            if (keepGpu) TearDownKeepingGpu(); else TearDown();
+            if (step.GiveUp)
+            {
+                TearDown();
+                recovery = null;
+                gaveUp = true;
+                GiveUpCapture(reason);
+                return true;
+            }
+            StatusChanged?.Invoke($"{reason} Tentando de novo ({step.Failures} de {recovery.MaxFailures - 1})…");
+            _cancellation.Token.WaitHandle.WaitOne(step.Wait);
+            return false;
         }
 
         try
@@ -1083,27 +1116,44 @@ public sealed partial class HostSession : IAsyncDisposable
                 if (audience.Length == 0)
                 {
                     if (gpu is not null) { TearDown(); Log.Info("Ninguém assistindo: captura e encoder pausados."); }
+                    // Quem estava aqui foi embora (avisado da captura perdida): quem entrar agora começa do zero.
+                    gaveUp = false;
+                    recovery = null;
                     _wake.WaitOne(250);
+                    continue;
+                }
+                if (gaveUp)
+                {
+                    // Desistiu e os viewers ainda estão saindo: não recria a captura para eles.
+                    _wake.WaitOne(100);
                     continue;
                 }
 
                 try
                 {
                     var target = _target;
-                    if (gpu is null)
+                    if (capture is null)
                     {
                         captureTarget = _options.Target;
                         captureFps = target.Fps;
-                        gpu = GpuDevice.Create(_options.Monitor?.DeviceName);
+                        gpu ??= GpuDevice.Create(_options.Monitor?.DeviceName);
                         captureArea = _captureArea;
                         capture = CaptureFactory.Create(gpu, captureTarget, _options.Monitor, captureFps, captureArea);
                         _captureBackend = capture.Backend;
                         _sourceSize = (capture.Width, capture.Height);
+                        (recovery ??= CaptureRecoveryPolicy.For(captureTarget.Kind == CaptureKind.Window)).Started(Environment.TickCount64);
                     }
-                    if (capture!.SizeChanged)
+                    if (capture.Lost)
+                    {
+                        // Janela fechada ou monitor desligado (Item.Closed): recriar de imediato só repete a falha.
+                        Log.Warn("A origem da captura foi fechada (Item.Closed).");
+                        CaptureFailed(captureTarget?.Kind == CaptureKind.Window ? "A janela capturada foi fechada." : "A tela capturada ficou indisponível.", keepGpu: true);
+                        continue;
+                    }
+                    if (capture.SizeChanged)
                     {
                         Log.Info("Tamanho da origem mudou: recriando captura.");
-                        TearDown();
+                        TearDownKeepingGpu();
                         continue;
                     }
                     // Qualidade trocada ao vivo: a câmera muda de formato, e a captura da tela foi aberta com um limite
@@ -1111,7 +1161,8 @@ public sealed partial class HostSession : IAsyncDisposable
                     if (_options.Target != captureTarget || target.Fps > captureFps || !ReferenceEquals(_captureArea, captureArea))
                     {
                         Log.Info("Qualidade nova pede outra captura: recriando.");
-                        TearDown();
+                        if (_options.Target != captureTarget) recovery = null;
+                        TearDownKeepingGpu();
                         continue;
                     }
 
@@ -1164,9 +1215,9 @@ public sealed partial class HostSession : IAsyncDisposable
                 catch (Exception exception) when (!_cancellation.IsCancellationRequested)
                 {
                     Log.Error("Falha no pipeline de vídeo", exception);
-                    StatusChanged?.Invoke($"Erro na captura ou no encoder: {exception.Message}. Tentando de novo…");
-                    TearDown();
-                    Thread.Sleep(1000);
+                    // Falhou ao criar a captura (janela que não existe mais, por exemplo): o device da GPU está bom e é reaproveitado.
+                    // Falhou com a captura rodando (encoder, device perdido): recria tudo.
+                    CaptureFailed($"Erro na captura ou no encoder: {exception.Message}.", keepGpu: capture is null && gpu is not null);
                 }
             }
         }
@@ -1174,6 +1225,25 @@ public sealed partial class HostSession : IAsyncDisposable
         {
             TearDown();
         }
+    }
+
+    /// <summary>
+    /// A captura da tela falhou vezes demais seguidas (janela fechada, monitor desligado). Em vez de recriar para sempre
+    /// com a imagem congelada nos viewers, avisa todos (despedida sem volta), avisa a interface e deixa o pipeline parado.
+    /// </summary>
+    private void GiveUpCapture(string reason)
+    {
+        var message = _options.Target.Kind == CaptureKind.Window
+            ? $"{reason} A transmissão da janela foi encerrada."
+            : $"{reason} A transmissão foi encerrada porque a captura não voltou.";
+        Log.Warn($"Captura perdida, encerrando para os viewers: {message}");
+        var farewell = new ByeMessage(message, ByeMessage.Ended);
+        var sends = new List<Task>();
+        foreach (var viewer in _viewers.Values) sends.Add(viewer.SendAsync(farewell, CancellationToken.None));
+        try { Task.WaitAll([.. sends], TimeSpan.FromMilliseconds(500)); } catch { }
+        foreach (var viewer in _viewers.Values) viewer.Kicked.Cancel();
+        StatusChanged?.Invoke(message);
+        CaptureLost?.Invoke(message);
     }
 
     // ───────────────────────── Câmera junto com a tela ─────────────────────────
