@@ -610,7 +610,13 @@ public sealed class ViewerSession : IAsyncDisposable
                     current.Dispose();
                 }
                 if (_owner._audio is { } reused) reused.NewStream();
-                else _owner._audio = new AudioPlayer(_owner._volume, profile, _owner._options.AudioOutput);
+                else
+                {
+                    var player = new AudioPlayer(_owner._volume, profile, _owner._options.AudioOutput);
+                    // Sem som depois de trocar de dispositivo de saída: o aviso aparece na linha de estado (o vídeo segue).
+                    player.Notice += message => { if (_owner.State == ConnectionState.Connected) _owner.SetState(ConnectionState.Connected, message); };
+                    _owner._audio = player;
+                }
             }
             catch (Exception exception) { Log.Warn($"Saída de áudio indisponível: {exception.Message}"); }
         }

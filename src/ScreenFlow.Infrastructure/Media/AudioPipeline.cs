@@ -184,6 +184,7 @@ public sealed unsafe class SystemAudioCapture : IAudioSource
     private VolumeCompensation _compensation = new();
     private SystemVolumeMonitor? _volumeMonitor;
     private bool _bypassLogged;
+    private int _restartGeneration;
 
     public SystemAudioCapture(AudioProfile profile, SystemAudioOptions? options = null)
     {
@@ -458,28 +459,57 @@ public sealed unsafe class SystemAudioCapture : IAudioSource
     /// </summary>
     private void Restart(string reason, int delayMs = 400)
     {
-        _ = Task.Run(() =>
-        {
-            if (delayMs > 0) Thread.Sleep(delayMs);
-            IWaveIn? old;
-            lock (_gate)
+        // Um reinício mais novo (o dispositivo mudou de novo) cancela as tentativas do anterior.
+        var generation = Interlocked.Increment(ref _restartGeneration);
+        // Se reabrir falha (o driver ainda está trocando de dispositivo, o app de áudio travou), tenta de novo com espera
+        // crescente em vez de ficar mudo para sempre; só desiste depois de várias tentativas e avisa quem transmite.
+        _ = AudioRetry.RunAsync(delayMs,
+            prepare: () =>
             {
-                if (_disposed) return;
-                Log.Info($"Reiniciando a captura de áudio ({reason}).");
-                old = DetachCapture();
-            }
-            Release(old);
-            lock (_gate)
-            {
-                if (_disposed || _capture is not null) return;
-                try
+                IWaveIn? old;
+                lock (_gate)
                 {
-                    OpenCapture();
-                    if (_started) _capture?.StartRecording();
+                    if (_disposed || generation != _restartGeneration) return false;
+                    Log.Info($"Reiniciando a captura de áudio ({reason}).");
+                    old = DetachCapture();
                 }
-                catch (Exception exception) { Log.Warn($"Não deu para reabrir a captura de áudio: {exception.Message}"); }
-            }
-        });
+                Release(old);
+                return true;
+            },
+            attempt: () =>
+            {
+                IWaveIn? broken;
+                Exception failure;
+                lock (_gate)
+                {
+                    if (_disposed || generation != _restartGeneration || _capture is not null) return AudioAttempt.Cancelled;
+                    try
+                    {
+                        OpenCapture();
+                        if (_started) _capture?.StartRecording();
+                        return AudioAttempt.Succeeded;
+                    }
+                    catch (Exception exception)
+                    {
+                        failure = exception;
+                        broken = DetachCapture(); // abriu pela metade: solta para a próxima tentativa começar limpa
+                    }
+                }
+                Release(broken);
+                return AudioAttempt.Failed(failure);
+            },
+            onRetry: (retry, max, failure, wait) =>
+                Log.Warn($"Não deu para reabrir a captura de áudio ({reason}): {failure.Message}. Tentando de novo em {wait.TotalSeconds:0} s ({retry} de {max})."),
+            onGiveUp: (failure, attempts) =>
+            {
+                Log.Warn($"Não deu para reabrir a captura de áudio depois de {attempts} tentativas ({reason}): {failure.Message}");
+                Warn($"O som da transmissão parou e não voltou ({failure.Message}). O vídeo continua. Reinicie a transmissão ou confira o dispositivo de saída de áudio.");
+            },
+            onRecovered: retries =>
+            {
+                Log.Info($"A captura de áudio voltou depois de {retries} nova(s) tentativa(s).");
+                Warn("O som da transmissão voltou.");
+            });
     }
 
     private IWaveIn? DetachCapture()
@@ -923,18 +953,47 @@ public sealed unsafe class AudioPlayer : IDisposable
         if (outputEnabled)
         {
             OpenOutput();
-            _watcher = new DeviceWatcher(DataFlow.Render, () => Task.Run(() =>
+            _watcher = new DeviceWatcher(DataFlow.Render, () => _ = ReopenOutputAsync());
+        }
+    }
+
+    /// <summary>Aviso para quem assiste (a saída de áudio não voltou depois de trocar de dispositivo). O vídeo não é afetado.</summary>
+    public event Action<string>? Notice;
+
+    private int _reopenGeneration;
+
+    /// <summary>
+    /// O dispositivo de saída padrão mudou: fecha e abre a saída no novo. Se abrir falha, tenta de novo com espera crescente
+    /// (1, 2, 5, 10 s...) em vez de ficar mudo para sempre; ao desistir, avisa e registra a causa.
+    /// </summary>
+    private Task ReopenOutputAsync()
+    {
+        var generation = Interlocked.Increment(ref _reopenGeneration);
+        return AudioRetry.RunAsync(400,
+            prepare: () => true,
+            attempt: () =>
             {
-                Thread.Sleep(400);
                 lock (_gate)
                 {
-                    if (_disposed) return;
+                    if (_disposed || generation != _reopenGeneration) return AudioAttempt.Cancelled;
                     Log.Info("Saída de áudio padrão mudou: tocando no novo dispositivo.");
                     CloseOutput();
-                    try { OpenOutput(); } catch (Exception exception) { Log.Warn($"Não deu para abrir a nova saída de áudio: {exception.Message}"); }
+                    try
+                    {
+                        OpenOutput();
+                        return AudioAttempt.Succeeded;
+                    }
+                    catch (Exception exception) { return AudioAttempt.Failed(exception); }
                 }
-            }));
-        }
+            },
+            onRetry: (retry, max, failure, wait) =>
+                Log.Warn($"Não deu para abrir a nova saída de áudio: {failure.Message}. Tentando de novo em {wait.TotalSeconds:0} s ({retry} de {max})."),
+            onGiveUp: (failure, attempts) =>
+            {
+                Log.Warn($"Não deu para abrir a nova saída de áudio depois de {attempts} tentativas: {failure.Message}");
+                Notice?.Invoke($"Sem som: não deu para abrir a saída de áudio ({failure.Message}). O vídeo continua.");
+            },
+            onRecovered: _ => Notice?.Invoke("O som voltou."));
     }
 
     public AudioProfile Profile { get; }
