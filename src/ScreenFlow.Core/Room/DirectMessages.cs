@@ -183,7 +183,7 @@ public enum FriendAction : byte
 /// quando vem com o arquivo, é a prévia dele).
 /// </summary>
 public sealed record DirectPayload(string Text, DirectImage? Image = null, ChatFile? File = null, ChatVoice? Voice = null, ChatSticker? Sticker = null,
-    FriendAction Friend = FriendAction.None);
+    FriendAction Friend = FriendAction.None, CallSignal? Call = null);
 
 /// <summary>
 /// (1.5.0) O formato e a cifra do chat privado. A mensagem vai num pacote <see cref="RoomPacketType.Direct"/>, endereçada
@@ -203,6 +203,8 @@ public static class DirectCrypto
     private const byte ImageField = 1;
     /// <summary>(1.7.0) Pedido de amizade: 1 byte com a <see cref="FriendAction"/>. Vai dentro da mesma cifra das mensagens.</summary>
     internal const byte FriendField = 6;
+    /// <summary>(1.8.0) Sinal de chamada (<see cref="CallSignal"/>). Efêmero: nunca vai para a conversa nem para a fila de reenvio.</summary>
+    internal const byte CallField = 7;
     private const int ImageFieldBytes = 3 + RoomBlob.IdBytes + 8 + 32;
     /// <summary>O maior conteúdo que cabe num pacote (cabeçalho, envelope, nonce e etiqueta à parte).</summary>
     private const int MaxPlainBytes = RoomPacket.MaximumSize - RoomPacket.HeaderSize - EnvelopeBytes - NonceBytes - TagBytes;
@@ -324,6 +326,7 @@ public static class DirectCrypto
         if (payload.Voice is { IsValid: true, Key.Length: 32 } voice) room -= 3 + ChatVoices.Encode(voice, withKey: true).Length;
         if (payload.Sticker is { IsValid: true, Key.Length: 32 } sticker) room -= 3 + ChatStickers.Encode(sticker, withKey: true).Length;
         if (payload.Friend != FriendAction.None) room -= 4;
+        if (payload.Call is not null) room -= 3 + 160;
         return Math.Clamp(room, 0, MaxTextBytes);
     }
 
@@ -352,6 +355,7 @@ public static class DirectCrypto
         // A figurinha privada também vai com a chave do arquivo cifrado.
         if (payload.Sticker is { IsValid: true, Key.Length: 32 } sticker) RoomFields.Write(stream, ChatStickers.StickerField, ChatStickers.Encode(sticker, withKey: true));
         if (payload.Friend is FriendAction.Request or FriendAction.Accept or FriendAction.Remove) RoomFields.Write(stream, FriendField, [(byte)payload.Friend]);
+        if (payload.Call is { IsWellFormed: true } call) RoomFields.Write(stream, CallField, call.Encode());
         return stream.ToArray();
     }
 
@@ -368,6 +372,7 @@ public static class DirectCrypto
         ChatVoice? voice = null;
         ChatSticker? sticker = null;
         var friend = FriendAction.None;
+        CallSignal? call = null;
         while (offset + 3 <= plain.Length)
         {
             var field = plain[offset];
@@ -389,8 +394,11 @@ public static class DirectCrypto
             else if (field == ChatVoices.VoiceField && ChatVoices.TryDecode(value, withKey: true, out var note)) voice = note;
             else if (field == ChatStickers.StickerField && ChatStickers.TryDecode(value, withKey: true, out var decodedSticker)) sticker = decodedSticker;
             else if (field == FriendField && size == 1 && value[0] is >= (byte)FriendAction.Request and <= (byte)FriendAction.Remove) friend = (FriendAction)value[0];
+            else if (field == CallField && CallSignal.TryDecode(value, out var signal)) call = signal;
         }
-        if (text.Length == 0 && image is null && file is null && voice is null && sticker is null && friend == FriendAction.None) return false;
+        if (text.Length == 0 && image is null && file is null && voice is null && sticker is null && friend == FriendAction.None && call is null) return false;
+        // Um sinal de chamada é só isso (sem texto nem anexo).
+        if (call is not null) { payload = new DirectPayload(string.Empty, Call: call); return true; }
         // Um pacote de amizade é só isso: sem texto nem anexo (ninguém usa o pedido para mandar conteúdo sem ser conversa).
         if (friend != FriendAction.None) payload = new DirectPayload(string.Empty, Friend: friend);
         else payload = new DirectPayload(text, image, file, voice, sticker);

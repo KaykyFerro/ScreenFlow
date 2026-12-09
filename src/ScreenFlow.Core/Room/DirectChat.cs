@@ -27,6 +27,8 @@ public enum DirectReceive
     KeyChanged,
     /// <summary>(1.7.0) Pacote de amizade (pedido, aceitação ou fim): guardado e confirmado.</summary>
     Friend,
+    /// <summary>(1.8.0) Sinal de chamada: entregue a quem escuta <see cref="DirectChat.CallSignalReceived"/>. Não é guardado, não conta como não lido e não é confirmado.</summary>
+    Call,
 }
 
 /// <summary>
@@ -59,6 +61,7 @@ public sealed class DirectChat
     private readonly IDirectTransport _transport;
     private readonly Dictionary<(Guid Peer, ulong Id), Outgoing> _outbox = [];
     private readonly Dictionary<Guid, HashSet<ulong>> _seen = [];
+    private readonly CallReplayGuard _calls = new();
     private readonly RateLimiter<bool> _newConversations = new(NewConversationBurst, NewConversationsPerSecond);
 
     public DirectChat(Guid self, DirectIdentity identity, DirectStore store, IDirectTransport transport)
@@ -87,6 +90,12 @@ public sealed class DirectChat
 
     /// <summary>(1.7.0) Alguém pediu para ser seu amigo (a pessoa nova ou a que voltou a pedir).</summary>
     public event Action<Guid>? FriendRequestReceived;
+
+    /// <summary>
+    /// (1.8.0) Chegou um sinal de chamada de um amigo (ou de alguém com conversa): já aberto, conferido contra repetição e
+    /// validade, e tratado antes de qualquer armazenamento.
+    /// </summary>
+    public event Action<Guid, CallSignal>? CallSignalReceived;
 
     /// <summary>(1.7.0) A amizade com a pessoa mudou por causa dela (aceitou, ou desfez): quem era e quem passou a ser.</summary>
     public event Action<Guid, FriendState, FriendState>? FriendChangedByPeer;
@@ -357,6 +366,8 @@ public sealed class DirectChat
         DateTimeOffset now, Func<byte[], bool> reply)
     {
         if (!DirectCrypto.TryOpenMessage(pair, sender, Self, body, out var id, out var time, out var payload)) return DirectReceive.Ignored;
+        // (1.8.0) Sinal de chamada: efêmero. Não é confirmado, guardado, contado como não lido nem reenviado.
+        if (payload.Call is { } call) return OnCall(sender, contact, call, now);
         // (1.7.0) Quem você nunca viu só pode começar pedindo amizade; aceitar ou desfazer sem pedido não faz sentido.
         if (contact is null && payload.Friend is not (FriendAction.None or FriendAction.Request)) return DirectReceive.Ignored;
         // Pedidos demais esperando resposta: o resto fica sem confirmação (a pessoa tenta de novo mais tarde) e nada é guardado.
@@ -390,6 +401,34 @@ public sealed class DirectChat
         MessageChanged?.Invoke(sender, record);
         ContactChanged?.Invoke(sender);
         return DirectReceive.Message;
+    }
+
+    private DirectReceive OnCall(Guid sender, DirectContact? contact, CallSignal call, DateTimeOffset now)
+    {
+        if (contact is null || !AllowsCalls(contact)) return DirectReceive.Ignored;
+        if (_calls.Check(sender, call, now) != CallSignalVerdict.Accepted) return DirectReceive.Ignored;
+        CallSignalReceived?.Invoke(sender, call);
+        return DirectReceive.Call;
+    }
+
+    /// <summary>(1.8.0) Quem pode ligar e receber ligação: amigos, ou quem já tem conversa (nunca bloqueados, nem com a chave trocada).</summary>
+    private static bool AllowsCalls(DirectContact contact)
+        => contact is { IdentityKey: not null, ChangedKey: null, Friend: not FriendState.Blocked }
+           && (contact.Friend == FriendState.Friends || (!contact.FromRequest && contact.LastPreview is not null));
+
+    /// <summary>(1.8.0) Dá para ligar para a pessoa: é um contato que pode, e está agora numa sala ou servidor em comum.</summary>
+    public bool CanCall(Guid peer) => Store.Find(peer) is { IdentityKey: { } key } contact && AllowsCalls(contact) && _transport.CanReach(peer, key);
+
+    /// <summary>
+    /// (1.8.0) Manda um sinal de chamada pelo mesmo caminho e cifra das mensagens, mas sem fila, sem guardar e sem reenviar:
+    /// um sinal que não saiu agora não faz mais sentido depois. false se a pessoa não pode receber ou não está alcançável.
+    /// </summary>
+    public bool SendCall(Guid peer, CallSignal signal, DateTimeOffset now)
+    {
+        if (!signal.IsWellFormed || Store.Find(peer) is not { IdentityKey: { } key } contact || !AllowsCalls(contact) || !_transport.CanReach(peer, key)) return false;
+        if (_identity.PairKey(key, Self, peer) is not { } pair) return false;
+        var body = DirectCrypto.SealMessage(pair, Self, peer, NewId(), now, new DirectPayload(string.Empty, Call: signal));
+        return _transport.Send(peer, key, RoomPacket.Direct(Self, body));
     }
 
     private DirectReceive OnFriendPacket(Guid sender, string senderName, DirectContact contact, ulong id, DateTimeOffset time, FriendAction action, DateTimeOffset now)
