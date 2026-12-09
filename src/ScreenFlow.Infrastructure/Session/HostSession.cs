@@ -8,6 +8,7 @@ using ScreenFlow.Core.Control;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Infrastructure.Control;
 using ScreenFlow.Core.Media;
+using ScreenFlow.Core.Network;
 using ScreenFlow.Core.Protocol;
 using ScreenFlow.Core.Security;
 using ScreenFlow.Core.Settings;
@@ -107,7 +108,7 @@ public sealed partial class HostSession : IAsyncDisposable
     private volatile HostOptions _options;
     private volatile CaptureArea _captureArea = CaptureArea.Default;
     private readonly ConcurrentDictionary<Guid, RemoteViewer> _viewers = new();
-    private readonly ConcurrentDictionary<string, (DateTimeOffset Start, int Count)> _failures = new();
+    private readonly FailureThrottle _failures = new();
     private readonly CancellationTokenSource _cancellation = new();
     // ~1,5 s a 165 FPS e mais de 4 s a 60 FPS: cobre o prazo de remontagem do viewer com folga.
     private readonly RetransmitCache _retransmit = new(256);
@@ -145,6 +146,7 @@ public sealed partial class HostSession : IAsyncDisposable
     private VideoCodec _codec;
     private string _encoderName = "";
     private AdaptiveBitrateController? _adaptive;
+    private readonly LinkAggregator _links = new();
     private string _reason = "perfil escolhido";
     private string _captureBackend = "";
     private long _lastKeyframeUs;
@@ -201,6 +203,12 @@ public sealed partial class HostSession : IAsyncDisposable
     public void ConfigureAudio(SystemAudioOptions options) => (_audio as SystemAudioCapture)?.Configure(options);
 
     public event Action<string>? StatusChanged;
+
+    /// <summary>
+    /// A captura da tela se perdeu de vez (janela fechada, monitor desligado): quem assiste já foi avisado e o pipeline parou.
+    /// Quem transmite pode encerrar ou escolher outra fonte. Chamado fora da thread da interface.
+    /// </summary>
+    public event Action<string>? CaptureLost;
     public event Action? ViewersChanged;
     public event Action<HostStatistics>? StatisticsUpdated;
     public event Action<string, double>? BandwidthMeasured;
@@ -272,44 +280,35 @@ public sealed partial class HostSession : IAsyncDisposable
 
     // ───────────────────────── Controle remoto do PC (1.6.0) ─────────────────────────
 
-    /// <summary>O controle remoto de quem transmite (null: o app não liga o recurso). Só ele executa entrada no PC.</summary>
+    /// <summary>
+    /// O controle remoto de quem transmite (null: o app não liga o recurso). Só ele executa entrada no PC. (Segurança) Nada é
+    /// liberado ao ligar: nem o controle de jogo (que de 1.7.5 a 1.7.8 valia sem pedir).
+    /// </summary>
     public RemoteControlHost? RemoteInput
     {
         get => _remoteInput;
-        set
-        {
-            _remoteInput = value;
-            // (1.7.5) Quem já estava assistindo também ganha o controle de jogo, que vale sempre.
-            if (value is not null)
-                foreach (var viewer in _viewers.Values) AllowGamepad(viewer);
-        }
+        set => _remoteInput = value;
     }
 
     private volatile RemoteControlHost? _remoteInput;
 
     /// <summary>
-    /// (1.7.5) O controle de jogo de quem assiste vale sempre, sem pedir (só mouse e teclado esperam o "sim" de quem transmite).
-    /// Quem não pode pelo cargo, quem vê a própria tela e quem entra pelo servidor ficam de fora.
+    /// Uma pessoa pediu para controlar o PC (o que ela quer, quem é e de onde). É só um pedido: nada é liberado até o host
+    /// aceitar. Chamado fora da thread da interface.
     /// </summary>
-    private void AllowGamepad(RemoteViewer viewer)
-    {
-        if (RemoteInput is not { } control || viewer.State != ViewerState.Streaming || viewer.IsServer || viewer.IsSelf || !viewer.RemoteInput) return;
-        if (control.EnsureGamepad(viewer.Id, viewer.Name, viewer.Member)) SendQuietly(viewer, new ControlGrantMessage((int)control.ScopeOf(viewer.Id)));
-    }
-
-    /// <summary>Uma pessoa pediu para controlar o PC. É só um pedido: nada é liberado até o host aceitar. Chamado fora da thread da interface.</summary>
-    public event Action<Guid, string, bool>? ControlRequested;
+    public event Action<RemoteControlRequest>? ControlRequested;
 
     /// <summary>
-    /// O host libera (ou muda) o controle de uma pessoa. Só vale para quem está assistindo de verdade, direto (não pelo
-    /// servidor, onde a chave da sessão é outra) e com um app que entende o recurso.
+    /// O host libera (ou muda) o controle de uma pessoa: vale exatamente <paramref name="scope"/>. Só vale para quem está
+    /// assistindo de verdade, direto (não pelo servidor, onde a chave da sessão é outra) e com um app que entende o recurso.
+    /// <paramref name="expiresAtMs"/>: prazo da liberação no relógio <see cref="Environment.TickCount64"/> (null: sem prazo).
     /// </summary>
-    public GrantOutcome? GrantControl(Guid viewerId, RemoteControlScope scope)
+    public GrantOutcome? GrantControl(Guid viewerId, RemoteControlScope scope, long? expiresAtMs = null)
     {
         // (1.7.6) Quem vê a própria tela não controla: o ponteiro dele andaria dentro do vídeo da própria tela, que mostra o ponteiro...
         if (RemoteInput is not { } control || !_viewers.TryGetValue(viewerId, out var viewer)
             || viewer.State != ViewerState.Streaming || viewer.IsServer || viewer.IsSelf || !viewer.RemoteInput) return null;
-        var outcome = control.Grant(viewerId, viewer.Name, scope, viewer.Member);
+        var outcome = control.Grant(viewerId, viewer.Name, scope, viewer.Member, expiresAtMs);
         if (outcome != GrantOutcome.NotAllowed)
             SendQuietly(viewer, new ControlGrantMessage((int)control.ScopeOf(viewerId), outcome == GrantOutcome.GrantedWithoutGamepad ? ControlGrantMessage.NoteNoGamepadDriver : null));
         return outcome;
@@ -328,27 +327,23 @@ public sealed partial class HostSession : IAsyncDisposable
 
     /// <summary>
     /// Corta o mouse e o teclado de uma pessoa. Com <paramref name="includeGamepad"/> (botão "Cortar" de quem transmite), o
-    /// controle de jogo que vale sem pedir também sai, até o host liberar de novo.
+    /// controle de jogo também sai, até o host liberar de novo.
     /// </summary>
     public void RevokeControl(Guid viewerId, bool includeGamepad = false)
     {
         RemoteInput?.Revoke(viewerId, includeGamepad);
-        // Mouse e teclado cortados; o controle de jogo, que vale sempre, continua (a não ser que o host o tenha cortado também).
+        // Mouse e teclado cortados; o controle de jogo que o host liberou continua (a não ser que o host o tenha cortado também).
         if (_viewers.TryGetValue(viewerId, out var viewer) && viewer.RemoteInput) SendQuietly(viewer, new ControlGrantMessage((int)(RemoteInput?.ScopeOf(viewerId) ?? RemoteControlScope.None)));
     }
 
-    /// <summary>
-    /// (1.7.5) Quem transmite religou o controle de jogo de quem assiste depois da tecla de pânico: vale de novo para todo mundo
-    /// que está assistindo (menos quem o host cortou uma a uma).
-    /// </summary>
-    public void ResumeGamepads()
+    /// <summary>(Segurança) Quem transmite recusou o pedido desta pessoa: ela fica sabendo (o que já estava liberado não muda).</summary>
+    public void DenyControl(Guid viewerId)
     {
-        if (RemoteInput is not { } control) return;
-        control.ResumeGamepads();
-        foreach (var viewer in _viewers.Values) AllowGamepad(viewer);
+        if (_viewers.TryGetValue(viewerId, out var viewer) && viewer.RemoteInput && !viewer.IsServer && !viewer.IsSelf)
+            SendQuietly(viewer, new ControlGrantMessage((int)(RemoteInput?.ScopeOf(viewerId) ?? RemoteControlScope.None), ControlGrantMessage.NoteDenied));
     }
 
-    /// <summary>Corta o controle de todo mundo (tecla de pânico), até o controle de jogo que vale sem pedir.</summary>
+    /// <summary>Corta o controle de todo mundo (tecla de pânico), até o controle de jogo.</summary>
     public void RevokeAllControl()
     {
         RemoteInput?.RevokeAll();
@@ -553,29 +548,32 @@ public sealed partial class HostSession : IAsyncDisposable
             catch (OperationCanceledException) { break; }
             catch (ObjectDisposedException) { break; }
             catch (SocketException exception) { Log.Warn($"accept: {exception.Message}"); continue; }
-            _ = Task.Run(() => HandleViewerAsync(client, token));
+            // (Segurança) Handshakes demais ao mesmo tempo (no total ou do mesmo IP): a conexão fecha na hora, sem tarefa nem leitura.
+            if (TryEnterHandshake(client) is not { } lease) continue;
+            _ = Task.Run(() => HandleViewerAsync(client, lease, token));
         }
     }
 
-    private async Task HandleViewerAsync(TcpClient client, CancellationToken token)
+    private async Task HandleViewerAsync(TcpClient client, ConnectionGate.Lease lease, CancellationToken token)
     {
         client.NoDelay = true;
         var remote = (IPEndPoint)client.Client.RemoteEndPoint!;
         var ip = remote.Address.ToString();
+        // (Segurança) Um prazo só para o handshake inteiro (leituras e escritas), contado desde a conexão.
+        using var handshake = CancellationTokenSource.CreateLinkedTokenSource(token);
+        handshake.CancelAfter(HandshakeTimeout);
         try
         {
             if (IsThrottled(ip))
             {
-                await ControlFraming.WriteAsync(client.GetStream(), new RejectedMessage(RejectedMessage.Throttled, "Muitas tentativas erradas. Aguarde um minuto."), token);
+                await ControlFraming.WriteAsync(client.GetStream(), new RejectedMessage(RejectedMessage.Throttled, "Muitas tentativas erradas. Aguarde um minuto."), handshake.Token);
                 return;
             }
 
             var stream = client.GetStream();
-            using var handshakeTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            handshakeTimeout.CancelAfter(TimeSpan.FromSeconds(15));
-            if (await ControlFraming.ReadAsync(stream, handshakeTimeout.Token) is not HelloMessage hello)
+            if (await ControlFraming.ReadAsync(stream, ControlFraming.HandshakeMaximumMessageBytes, handshake.Token) is not HelloMessage hello)
                 return;
-            await ServeViewerAsync(client, stream, remote, hello, null, null, token);
+            await ServeViewerAsync(client, stream, remote, hello, null, null, token, handshake.Token, lease);
         }
         catch (OperationCanceledException) { }
         catch (Exception exception) when (exception is IOException or SocketException or InvalidDataException or System.Text.Json.JsonException)
@@ -588,6 +586,7 @@ public sealed partial class HostSession : IAsyncDisposable
         }
         finally
         {
+            lease.Dispose();
             client.Dispose();
         }
     }
@@ -611,33 +610,39 @@ public sealed partial class HostSession : IAsyncDisposable
     /// O handshake e a conversa com quem assiste. <paramref name="serverName"/> diferente de null: é o servidor ScreenFlow
     /// (1.4.1), que já provou a senha dele e assiste por todo mundo que está nele, então não tem PIN, aprovação nem limite
     /// de pessoas (o servidor cuida disso). A mídia para ele sai por <paramref name="serverSender"/>.
+    /// (Segurança) <paramref name="handshake"/> é o prazo do handshake (leituras e escritas até a prova do PIN);
+    /// <paramref name="lease"/>, a vaga no limite de handshakes, devolvida assim que a prova confere.
     /// </summary>
     private async Task ServeViewerAsync(TcpClient client, NetworkStream stream, IPEndPoint remote, HelloMessage hello, string? serverName, MediaSender? serverSender,
-        CancellationToken token)
+        CancellationToken token, CancellationToken handshake, IDisposable? lease = null)
     {
         var ip = remote.Address.ToString();
         var isServer = serverName is not null;
         RemoteViewer? viewer = null;
-        using var handshakeTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        handshakeTimeout.CancelAfter(TimeSpan.FromSeconds(15));
         try
         {
             if (hello.Protocol != AppInfo.ProtocolVersion)
             {
-                await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.VersionMismatch, $"Versões diferentes do ScreenFlow (host {AppInfo.DisplayVersion}, viewer {hello.AppVersion}). Atualize os dois."), token);
+                await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.VersionMismatch, $"Versões diferentes do ScreenFlow (host {AppInfo.DisplayVersion}, viewer {hello.AppVersion}). Atualize os dois."), handshake);
                 return;
             }
             if (_options.Mode == StreamMode.AudioOnly && !hello.Supports(StreamModes.FeatureAudioOnly))
             {
                 await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.VersionMismatch,
-                    $"{_options.DeviceName} está numa festa de música (só áudio). Atualize o ScreenFlow para a versão {AppInfo.DisplayVersion} para ouvir."), token);
+                    $"{_options.DeviceName} está numa festa de música (só áudio). Atualize o ScreenFlow para a versão {AppInfo.DisplayVersion} para ouvir."), handshake);
                 return;
             }
             // (1.7.2) Quem transmite assistindo a própria tela: do mesmo PC e com a chave deste processo.
             var isSelf = !isServer && IsSelfView(client, remote, hello);
             if (!isServer && !isSelf && _viewers.Values.Count(v => !v.IsServer && !v.IsSelf) >= _options.MaxViewers)
             {
-                await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.Busy, $"O host já tem {_options.MaxViewers} pessoas assistindo."), token);
+                await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.Busy, $"O host já tem {_options.MaxViewers} pessoas assistindo."), handshake);
+                return;
+            }
+            // (Segurança) Quem espera a aprovação ocupa uma vaga de MaxViewers por até 2 min: poucas por IP.
+            if (!isServer && !isSelf && _options.ApproveEachViewer && TooManyWaitingFrom(ip))
+            {
+                await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.Busy, "Já tem pedidos de entrada deste endereço esperando o host. Aguarde a resposta."), handshake);
                 return;
             }
 
@@ -647,8 +652,15 @@ public sealed partial class HostSession : IAsyncDisposable
             // (1.6.0) Só para membros: a chave do servidor entra na prova (junto com o PIN, se tiver) e quem assiste assina.
             var membersOnly = !isServer && !isSelf && _options.ServerAccess is not null;
             var pinRequired = !isServer && !isSelf && (!string.IsNullOrEmpty(_options.Pin) || membersOnly);
-            await ControlFraming.WriteAsync(stream, new ChallengeMessage(_options.DeviceName, exchange.PublicKey, nonce, pinRequired, membersOnly), token);
-            if (await ControlFraming.ReadAsync(stream, handshakeTimeout.Token) is not AuthMessage auth) return;
+            // (Segurança) Para quem pediu ("host-auth-v1"), o Challenge vai assinado: quem assiste confere antes de mandar o PIN.
+            var (hostKey, hostSignature) = isServer ? (null, null) : SignChallenge(hello, exchange.PublicKey, nonce, pinRequired, membersOnly);
+            await ControlFraming.WriteAsync(stream, new ChallengeMessage(_options.DeviceName, exchange.PublicKey, nonce, pinRequired, membersOnly, hostKey, hostSignature), handshake);
+            // (Revisão 1.8.0) Depois do Challenge quem assiste pode estar diante de uma pessoa: digitando o PIN ou lendo o aviso de
+            // chave trocada. O resto do handshake ganha um prazo próprio, maior (contado a partir daqui), em vez de cair aos 20 s.
+            using var authWindow = CancellationTokenSource.CreateLinkedTokenSource(token);
+            authWindow.CancelAfter(AuthTimeout);
+            handshake = authWindow.Token;
+            if (await ControlFraming.ReadAsync(stream, ControlFraming.HandshakeMaximumMessageBytes, handshake) is not AuthMessage auth) return;
 
             var secret = exchange.DeriveSharedSecret(hello.PublicKey);
             var transcript = SessionCrypto.Transcript(hello.PublicKey, exchange.PublicKey, nonce);
@@ -661,7 +673,7 @@ public sealed partial class HostSession : IAsyncDisposable
                 Log.Warn(onlyServer ? $"{ip} tentou assistir sem estar no servidor" : $"PIN incorreto de {ip}");
                 await ControlFraming.WriteAsync(stream, onlyServer
                     ? new RejectedMessage(RejectedMessage.Denied, "Esta transmissão é só para quem está no servidor de quem transmite.")
-                    : new RejectedMessage(RejectedMessage.WrongPin, "PIN incorreto."), token);
+                    : new RejectedMessage(RejectedMessage.WrongPin, "PIN incorreto."), handshake);
                 return;
             }
             Guid? verifiedMember = null;
@@ -680,11 +692,13 @@ public sealed partial class HostSession : IAsyncDisposable
                 if (refusal is not null)
                 {
                     Log.Warn($"Viewer {ip} recusado na transmissão só para membros: {refusal}");
-                    await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.Denied, refusal), token);
+                    await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.Denied, refusal), handshake);
                     return;
                 }
             }
-            _failures.TryRemove(ip, out _);
+            _failures.Reset(ip);
+            // A prova conferiu: a vaga do limite de handshakes fica livre (daqui em diante vale o limite de quem assiste).
+            lease?.Dispose();
 
             var key = SessionCrypto.DeriveMediaKey(secret, transcript);
             CryptographicOperations.ZeroMemory(secret);
@@ -737,7 +751,6 @@ public sealed partial class HostSession : IAsyncDisposable
             await viewer.SendAsync(new WelcomeMessage(_options.DeviceName, Convert.ToBase64String(salt), mediaPort, CurrentConfig("conexão"), [.. StreamModes.HostFeatures]), token);
             viewer.State = ViewerState.Streaming;
             SendRemoteSnapshot(viewer);
-            AllowGamepad(viewer);
             _keyframeRequested = true;
             _cameraKeyframeRequested = true;
             _wake.Set();
@@ -759,6 +772,7 @@ public sealed partial class HostSession : IAsyncDisposable
             if (viewer is not null && _viewers.TryRemove(viewer.Id, out _))
             {
                 RemoteInput?.Forget(viewer.Id);
+                _links.Remove(viewer.Id);
                 viewer.Dispose();
                 ViewersChanged?.Invoke();
                 if (viewer.State == ViewerState.Streaming && !isServer) StatusChanged?.Invoke($"{viewer.Name} saiu.");
@@ -781,13 +795,15 @@ public sealed partial class HostSession : IAsyncDisposable
                     break;
                 case StatsMessage stats:
                     viewer.LastStats = stats;
+                    // Quem vê a própria tela não passa pela rede: não conta no pior caso do controle adaptativo.
+                    if (!viewer.IsSelf) _links.Report(viewer.Id, stats, MediaClock.Now);
                     break;
                 case NackMessage nack:
                     // Sem índices: o viewer não recebeu nada do frame e pede ele inteiro (1.1.1).
                     var cache = nack.Track == VideoTrack.Camera ? _cameraRetransmit : _retransmit;
                     var resend = cache.Lookup(nack.FrameId, (nack.Missing ?? []).Take(512));
                     if (resend.Count > 512) resend = resend[..512];
-                    if (resend.Count > 0) _pacer?.EnqueueRetransmission(viewer, resend);
+                    if (resend.Count > 0) ThrottleRetransmission(viewer, resend);
                     break;
                 case KeyframeRequestMessage request:
                     if (request.Track == VideoTrack.Camera) _cameraKeyframeRequested = true;
@@ -805,7 +821,9 @@ public sealed partial class HostSession : IAsyncDisposable
                     break;
                 case ControlRequestMessage ask when viewer.RemoteInput && !viewer.IsServer && !viewer.IsSelf && viewer.State == ViewerState.Streaming:
                     if (RemoteInput is not { } remote || !viewer.Limiter.TryTake(Environment.TickCount64)) break;
-                    if (remote.MayRequest(viewer.Member)) ControlRequested?.Invoke(viewer.Id, viewer.Name, ask.WantsGamepad);
+                    if (remote.MayRequest(viewer.Member))
+                        ControlRequested?.Invoke(new RemoteControlRequest(viewer.Id, viewer.Name, (RemoteControlScope)ask.RequestedScope, DateTimeOffset.Now,
+                            viewer.Address, viewer.Member is not null));
                     // (1.6.3) Antes o pedido sumia em silêncio e quem pediu ficava esperando para sempre.
                     else SendQuietly(viewer, new ControlGrantMessage(0, ControlGrantMessage.NoteNotAllowed));
                     break;
@@ -820,6 +838,31 @@ public sealed partial class HostSession : IAsyncDisposable
                     return;
             }
         }
+    }
+
+    /// <summary>
+    /// Passa a retransmissão pelo orçamento do viewer (25% do bitrate do stream): o que estoura é descartado, então quem
+    /// manda NACK sem parar não tira a banda dos outros nem do vídeo novo.
+    /// </summary>
+    private void ThrottleRetransmission(RemoteViewer viewer, List<MediaChunk> resend)
+    {
+        var streamKbps = (HasVideo ? _target.BitrateKbps : 0) + (HasCameraOverlay ? Volatile.Read(ref _cameraKbps) : 0);
+        var now = MediaClock.Now;
+        // Cada pacote paga o seu tamanho; o que não cabe no saldo é descartado (e contado no orçamento).
+        List<MediaChunk>? allowed = null;
+        for (var i = 0; i < resend.Count; i++)
+        {
+            var chunk = resend[i];
+            if (viewer.Retransmit.TryTake(chunk.Payload.Length + MediaHeader.Size + PacketCipher.TagSize, now, streamKbps)) allowed?.Add(chunk);
+            else allowed ??= resend.GetRange(0, i);
+        }
+        if (allowed is not null && Environment.TickCount64 - viewer.LastRetransmitLogMs > 5000)
+        {
+            viewer.LastRetransmitLogMs = Environment.TickCount64;
+            Log.Warn($"{viewer.Name} pediu mais retransmissão que o orçamento ({viewer.Retransmit.DroppedPackets} pacotes descartados até agora).");
+        }
+        var toSend = allowed ?? resend;
+        if (toSend.Count > 0) _pacer?.EnqueueRetransmission(viewer, toSend);
     }
 
     public int RecheckMembers()
@@ -854,6 +897,9 @@ public sealed partial class HostSession : IAsyncDisposable
     public async Task RunBandwidthTestAsync(Guid id, int seconds = 3, int targetMbps = 400)
     {
         if (!_viewers.TryGetValue(id, out var viewer) || _sender is null) return;
+        // (Revisão 1.8.0) O teste satura o link de propósito: enquanto ele roda (e um pouco depois, para as estatísticas
+        // voltarem ao normal) o controle adaptativo não decide nada, senão um teste derrubaria a qualidade de todos.
+        Interlocked.Exchange(ref _adaptivePausedUntilMs, Environment.TickCount64 + (seconds + 3) * 1000L);
         await viewer.SendAsync(new BandwidthTestRequestMessage(seconds, targetMbps), CancellationToken.None);
         await Task.Run(() =>
         {
@@ -879,7 +925,7 @@ public sealed partial class HostSession : IAsyncDisposable
     {
         // Lê os "keepalive" dos viewers (abrem o firewall deles para o nosso tráfego) e descarta.
         var buffer = new byte[2048];
-        EndPoint any = new IPEndPoint(IPAddress.Any, 0);
+        EndPoint any = MediaEndpoints.AnyEndPoint(_udp!);
         while (!_cancellation.IsCancellationRequested)
         {
             try { await _udp!.ReceiveFromAsync(buffer, SocketFlags.None, any, _cancellation.Token); }
@@ -889,14 +935,9 @@ public sealed partial class HostSession : IAsyncDisposable
         }
     }
 
-    private bool IsThrottled(string ip)
-        => _failures.TryGetValue(ip, out var f) && f.Count >= 5 && DateTimeOffset.UtcNow - f.Start < TimeSpan.FromMinutes(1);
+    private bool IsThrottled(string ip) => _failures.IsThrottled(ip, DateTimeOffset.UtcNow);
 
-    private void RegisterFailure(string ip)
-    {
-        var now = DateTimeOffset.UtcNow;
-        _failures.AddOrUpdate(ip, _ => (now, 1), (_, f) => now - f.Start > TimeSpan.FromMinutes(1) ? (now, 1) : (f.Start, f.Count + 1));
-    }
+    private void RegisterFailure(string ip) => _failures.RegisterFailure(ip, DateTimeOffset.UtcNow);
 
     // ───────────────────────── Negociação e configuração ─────────────────────────
 
@@ -1010,6 +1051,9 @@ public sealed partial class HostSession : IAsyncDisposable
             VideoEnabled: true, Mode: _options.Mode, CameraOverlay: HasCameraOverlay);
     }
 
+    /// <summary>Até quando (Environment.TickCount64) o controle adaptativo fica parado por causa de um teste de banda.</summary>
+    private long _adaptivePausedUntilMs;
+
     private async Task StatsLoopAsync()
     {
         var token = _cancellation.Token;
@@ -1019,21 +1063,8 @@ public sealed partial class HostSession : IAsyncDisposable
             var streaming = _viewers.Values.Where(IsWatching).ToList();
             var now = MediaClock.NowUs;
 
-            // Controle adaptativo pela pior rede entre os viewers. O FPS que o viewer decodifica é comparado com o que
-            // saiu daqui: com a tela parada ou um vídeo de 30 FPS saem menos frames, e isso não é o viewer lento.
-            if (_adaptive is not null && streaming.Count > 0)
-            {
-                var samples = streaming.Where(v => v.LastStats is not null).Select(v => v.LastStats!).ToList();
-                if (samples.Count > 0)
-                {
-                    var worst = new NetworkSample(samples.Max(s => s.LossRate), samples.Max(s => s.RoundTripMs), samples.Min(s => s.ReceivedKbps), samples.Min(s => s.DecodeFps),
-                        _encodedFrames.PerSecond(now));
-                    if (_adaptive.Update(worst) is { } next) SetTarget(ApplyUploadBudget(next), _adaptive.LastReason);
-                    else if (ApplyUploadBudget(_adaptive.Current) is var budget && budget != _target) SetTarget(budget, $"upload dividido entre {streaming.Count} viewers");
-                }
-            }
-            if (_pacer is { } pacer) pacer.BytesPerSecond = PacingRate();
-
+            // O que saiu pelo socket no último segundo (o do servidor, se houver, soma): repartido entre quem recebe, é o que
+            // cada viewer devia ter recebido, e o controle adaptativo compara com o que o viewer diz que recebeu.
             var sentMbps = 0.0;
             if (_sender is not null)
             {
@@ -1041,6 +1072,21 @@ public sealed partial class HostSession : IAsyncDisposable
                 if (_serverSender is { } serverSender) total += Interlocked.Exchange(ref serverSender.BytesSent, 0);
                 sentMbps = total * 8 / 1_000_000.0;
             }
+
+            // Controle adaptativo pela pior rede entre os viewers. O FPS que o viewer decodifica é comparado com o que
+            // saiu daqui: com a tela parada ou um vídeo de 30 FPS saem menos frames, e isso não é o viewer lento.
+            // Amostras com mais de 3 s ficam de fora e quem vê a própria tela não entra (ver LinkAggregator).
+            if (_adaptive is not null && streaming.Count > 0 && Environment.TickCount64 >= Interlocked.Read(ref _adaptivePausedUntilMs))
+            {
+                var sentKbpsPerViewer = sentMbps * 1000 / streaming.Count;
+                if (_links.Worst(MediaClock.Now, streaming.Where(v => !v.IsSelf).Select(v => v.Id), _encodedFrames.PerSecond(now), sentKbpsPerViewer) is { } worst)
+                {
+                    if (_adaptive.Update(worst) is { } next) SetTarget(ApplyUploadBudget(next), _adaptive.LastReason);
+                    else if (ApplyUploadBudget(_adaptive.Current) is var budget && budget != _target) SetTarget(budget, $"upload dividido entre {streaming.Count} viewers");
+                }
+            }
+            if (_pacer is { } pacer) pacer.BytesPerSecond = PacingRate();
+
             var encoder = !HasVideo ? $"Opus {_audioProfile.BitrateKbps} kbps" : string.IsNullOrEmpty(_encoderName) ? "—" : $"{Quality.CodecLabel(_codec)} · {_encoderName}";
             StatisticsUpdated?.Invoke(new HostStatistics(streaming.Sum(v => v.IsServer ? v.Audience : 1), _encodedFrames.PerSecond(now), _encodedBytes.PerSecond(now) * 8 / 1_000_000.0, sentMbps,
                 encoder, HasVideo ? _captureBackend : "WASAPI loopback", _target, HasVideo ? _reason : "festa de música", _options.Mode, _audioBytes.PerSecond(now) * 8 / 1000.0,
@@ -1065,14 +1111,41 @@ public sealed partial class HostSession : IAsyncDisposable
         var packets = new List<EncodedPacket>(4);
         long lastEncodeUs = 0;
         CaptureArea? captureArea = null;
+        CaptureRecoveryPolicy? recovery = null;
+        var gaveUp = false;
 
-        void TearDown()
+        // Solta tudo menos o device da GPU: quando só a origem da captura sumiu (janela fechada), o device continua bom
+        // e não precisa ser criado de novo a cada tentativa.
+        void TearDownKeepingGpu()
         {
             encoder?.Dispose(); encoder = null;
             converter?.Dispose(); converter = null;
             capture?.Dispose(); capture = null;
-            gpu?.Dispose(); gpu = null;
             active = null;
+        }
+
+        void TearDown()
+        {
+            TearDownKeepingGpu();
+            gpu?.Dispose(); gpu = null;
+        }
+
+        // Uma falha da captura. Devolve true se desistiu (viewers avisados, captura parada); senão já esperou o backoff.
+        bool CaptureFailed(string reason, bool keepGpu)
+        {
+            var step = (recovery ??= CaptureRecoveryPolicy.For(_options.Target.Kind == CaptureKind.Window)).Failed(Environment.TickCount64);
+            if (keepGpu) TearDownKeepingGpu(); else TearDown();
+            if (step.GiveUp)
+            {
+                TearDown();
+                recovery = null;
+                gaveUp = true;
+                GiveUpCapture(reason);
+                return true;
+            }
+            StatusChanged?.Invoke($"{reason} Tentando de novo ({step.Failures} de {recovery.MaxFailures - 1})…");
+            _cancellation.Token.WaitHandle.WaitOne(step.Wait);
+            return false;
         }
 
         try
@@ -1083,27 +1156,44 @@ public sealed partial class HostSession : IAsyncDisposable
                 if (audience.Length == 0)
                 {
                     if (gpu is not null) { TearDown(); Log.Info("Ninguém assistindo: captura e encoder pausados."); }
+                    // Quem estava aqui foi embora (avisado da captura perdida): quem entrar agora começa do zero.
+                    gaveUp = false;
+                    recovery = null;
                     _wake.WaitOne(250);
+                    continue;
+                }
+                if (gaveUp)
+                {
+                    // Desistiu e os viewers ainda estão saindo: não recria a captura para eles.
+                    _wake.WaitOne(100);
                     continue;
                 }
 
                 try
                 {
                     var target = _target;
-                    if (gpu is null)
+                    if (capture is null)
                     {
                         captureTarget = _options.Target;
                         captureFps = target.Fps;
-                        gpu = GpuDevice.Create(_options.Monitor?.DeviceName);
+                        gpu ??= GpuDevice.Create(_options.Monitor?.DeviceName);
                         captureArea = _captureArea;
                         capture = CaptureFactory.Create(gpu, captureTarget, _options.Monitor, captureFps, captureArea);
                         _captureBackend = capture.Backend;
                         _sourceSize = (capture.Width, capture.Height);
+                        (recovery ??= CaptureRecoveryPolicy.For(captureTarget.Kind == CaptureKind.Window)).Started(Environment.TickCount64);
                     }
-                    if (capture!.SizeChanged)
+                    if (capture.Lost)
+                    {
+                        // Janela fechada ou monitor desligado (Item.Closed): recriar de imediato só repete a falha.
+                        Log.Warn("A origem da captura foi fechada (Item.Closed).");
+                        CaptureFailed(captureTarget?.Kind == CaptureKind.Window ? "A janela capturada foi fechada." : "A tela capturada ficou indisponível.", keepGpu: true);
+                        continue;
+                    }
+                    if (capture.SizeChanged)
                     {
                         Log.Info("Tamanho da origem mudou: recriando captura.");
-                        TearDown();
+                        TearDownKeepingGpu();
                         continue;
                     }
                     // Qualidade trocada ao vivo: a câmera muda de formato, e a captura da tela foi aberta com um limite
@@ -1111,7 +1201,8 @@ public sealed partial class HostSession : IAsyncDisposable
                     if (_options.Target != captureTarget || target.Fps > captureFps || !ReferenceEquals(_captureArea, captureArea))
                     {
                         Log.Info("Qualidade nova pede outra captura: recriando.");
-                        TearDown();
+                        if (_options.Target != captureTarget) recovery = null;
+                        TearDownKeepingGpu();
                         continue;
                     }
 
@@ -1125,8 +1216,8 @@ public sealed partial class HostSession : IAsyncDisposable
                             encoder?.Dispose();
                             converter?.Dispose();
                             var (w, h) = target.Resolution.FitTo(capture.Width, capture.Height);
-                            converter = new GpuColorConverter(gpu, capture.Texture, capture.Width, capture.Height, w, h, target.Fps);
-                            encoder = OpenEncoder(gpu, w, h, target);
+                            converter = new GpuColorConverter(gpu!, capture.Texture, capture.Width, capture.Height, w, h, target.Fps);
+                            encoder = OpenEncoder(gpu!, w, h, target);
                             _keyframeRequested = true;
                         }
                         active = target;
@@ -1164,9 +1255,9 @@ public sealed partial class HostSession : IAsyncDisposable
                 catch (Exception exception) when (!_cancellation.IsCancellationRequested)
                 {
                     Log.Error("Falha no pipeline de vídeo", exception);
-                    StatusChanged?.Invoke($"Erro na captura ou no encoder: {exception.Message}. Tentando de novo…");
-                    TearDown();
-                    Thread.Sleep(1000);
+                    // Falhou ao criar a captura (janela que não existe mais, por exemplo): o device da GPU está bom e é reaproveitado.
+                    // Falhou com a captura rodando (encoder, device perdido): recria tudo.
+                    CaptureFailed($"Erro na captura ou no encoder: {exception.Message}.", keepGpu: capture is null && gpu is not null);
                 }
             }
         }
@@ -1174,6 +1265,25 @@ public sealed partial class HostSession : IAsyncDisposable
         {
             TearDown();
         }
+    }
+
+    /// <summary>
+    /// A captura da tela falhou vezes demais seguidas (janela fechada, monitor desligado). Em vez de recriar para sempre
+    /// com a imagem congelada nos viewers, avisa todos (despedida sem volta), avisa a interface e deixa o pipeline parado.
+    /// </summary>
+    private void GiveUpCapture(string reason)
+    {
+        var message = _options.Target.Kind == CaptureKind.Window
+            ? $"{reason} A transmissão da janela foi encerrada."
+            : $"{reason} A transmissão foi encerrada porque a captura não voltou.";
+        Log.Warn($"Captura perdida, encerrando para os viewers: {message}");
+        var farewell = new ByeMessage(message, ByeMessage.Ended);
+        var sends = new List<Task>();
+        foreach (var viewer in _viewers.Values) sends.Add(viewer.SendAsync(farewell, CancellationToken.None));
+        try { Task.WaitAll([.. sends], TimeSpan.FromMilliseconds(500)); } catch { }
+        foreach (var viewer in _viewers.Values) viewer.Kicked.Cancel();
+        StatusChanged?.Invoke(message);
+        CaptureLost?.Invoke(message);
     }
 
     // ───────────────────────── Câmera junto com a tela ─────────────────────────
@@ -1488,7 +1598,7 @@ public sealed partial class HostSession : IAsyncDisposable
             Client = client;
             Stream = stream;
             MediaEndpoint = mediaEndpoint;
-            MediaAddress = mediaEndpoint.Serialize();
+            MediaAddress = MediaEndpoints.Serialize(mediaEndpoint); // na família do socket de mídia (IPv6 dual-mode quando há)
             Address = address;
             Cipher = new PacketCipher(key, salt);
             _hello = hello;
@@ -1560,6 +1670,10 @@ public sealed partial class HostSession : IAsyncDisposable
         }
 
         public RequestLimiter Limiter { get; } = new();
+
+        /// <summary>Quanto este viewer pode gastar do upload em retransmissão (NACK).</summary>
+        public RetransmitBudget Retransmit { get; } = new();
+        public long LastRetransmitLogMs;
         public RequestDeduper Requests { get; } = new();
         public ulong PacketCounter;
         public volatile ViewerState State = ViewerState.Authenticating;

@@ -96,7 +96,13 @@ public sealed record AudienceMessage(int Viewers, string[] Names, VideoCodec[] D
 /// (1.6.0) A transmissão é só para quem está no servidor de quem transmite: a prova do <see cref="AuthMessage"/> leva o
 /// acesso do servidor (<see cref="ScreenFlow.Core.Room.StreamAccess"/>) e a assinatura de quem assiste. Hosts antigos não mandam.
 /// </param>
-public sealed record ChallengeMessage(string HostName, string PublicKey, string Nonce, bool PinRequired, bool MembersOnly = false) : ControlMessage;
+/// <param name="HostKey">
+/// (Segurança, "host-auth-v1") A chave de assinatura persistente do host (base64), só quando quem assiste anunciou o recurso
+/// no Hello. Hosts antigos não mandam.
+/// </param>
+/// <param name="HostSignature">(Segurança) A assinatura do host sobre esta conexão (<see cref="ScreenFlow.Core.Security.HostAuth.Statement"/>).</param>
+public sealed record ChallengeMessage(string HostName, string PublicKey, string Nonce, bool PinRequired, bool MembersOnly = false,
+    string? HostKey = null, string? HostSignature = null) : ControlMessage;
 
 /// <param name="Member">(1.6.0) Só nas transmissões só para membros: o id de quem assiste na sala ("N").</param>
 /// <param name="MemberKey">(1.6.0) A chave de assinatura dos servidores de quem assiste (base64).</param>
@@ -143,12 +149,15 @@ public sealed record PingMessage(long ViewerTimeUs) : ControlMessage;
 
 public sealed record PongMessage(long ViewerTimeUs, long HostTimeUs) : ControlMessage;
 
+/// <param name="JitterMs">Jitter de chegada dos pacotes de mídia (RFC 3550), medido por quem assiste. Fica no fim e
+/// com padrão 0: versões antigas ignoram o campo novo e uma mensagem antiga sem ele chega como 0 (desconhecido).</param>
 public sealed record StatsMessage(
     double LossRate,
     double RoundTripMs,
     double ReceivedKbps,
     double DecodeFps,
-    double LatencyMs) : ControlMessage;
+    double LatencyMs,
+    double JitterMs = 0) : ControlMessage;
 
 /// <param name="Track">Faixa de vídeo (<see cref="VideoTrack"/>): 0 é a tela, 1 é a câmera junto com a tela (1.1.0).</param>
 public sealed record NackMessage(uint FrameId, ushort[] Missing, int Track = VideoTrack.Main) : ControlMessage;
@@ -313,10 +322,24 @@ public sealed record ControlGrantMessage(int Scope, string? Note = null) : Contr
 
     /// <summary>(1.6.3) O cargo da pessoa no servidor não deixa pedir controle remoto (resposta ao pedido).</summary>
     public const string NoteNotAllowed = "not-allowed";
+
+    /// <summary>
+    /// (Segurança) Quem transmite recusou o pedido (ou ele chegou durante a espera depois de uma recusa). Apps antigos ignoram a
+    /// nota e só veem o escopo, que não muda.
+    /// </summary>
+    public const string NoteDenied = "denied";
 }
 
-/// <summary>De quem assiste para o host: pede para controlar. É só um pedido; o host escolhe se libera e o que libera.</summary>
-public sealed record ControlRequestMessage(bool WantsGamepad = false) : ControlMessage;
+/// <summary>
+/// De quem assiste para o host: pede para controlar. É só um pedido; o host escolhe se libera e o que libera.
+/// <paramref name="Scope"/> (segurança): o que a pessoa quer (um <c>RemoteControlScope</c>). Apps antigos não mandam: vale
+/// mouse e teclado, e o controle de jogo se <paramref name="WantsGamepad"/>.
+/// </summary>
+public sealed record ControlRequestMessage(bool WantsGamepad = false, int? Scope = null) : ControlMessage
+{
+    /// <summary>O que foi pedido, já dentro do que existe (mouse, teclado e controle de jogo).</summary>
+    public int RequestedScope => Scope is { } scope ? scope & 7 : 1 | 2 | (WantsGamepad ? 4 : 0);
+}
 
 /// <summary>De quem assiste para o host: eventos de entrada selados com a chave da sessão (<c>InputSealer</c>).</summary>
 public sealed record ControlInputMessage(long Sequence, string Data) : ControlMessage;
@@ -324,6 +347,15 @@ public sealed record ControlInputMessage(long Sequence, string Data) : ControlMe
 public static class ControlFraming
 {
     public const int MaximumMessageBytes = 256 * 1024;
+
+    /// <summary>
+    /// (Segurança) Teto das mensagens antes da autenticação (Hello, Challenge, Auth, Publish, Welcome): todas cabem com folga
+    /// em poucos KB, e quem ainda não provou nada não faz o outro lado reservar 256 KB por conexão.
+    /// </summary>
+    public const int HandshakeMaximumMessageBytes = 16 * 1024;
+
+    /// <summary>A memória do corpo cresce aos pedaços, conforme os bytes chegam (não pelo tamanho anunciado no cabeçalho).</summary>
+    private const int ReadChunkBytes = 16 * 1024;
 
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -391,14 +423,29 @@ public static class ControlFraming
         await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public static async Task<ControlMessage> ReadAsync(Stream stream, CancellationToken cancellationToken)
+    public static Task<ControlMessage> ReadAsync(Stream stream, CancellationToken cancellationToken)
+        => ReadAsync(stream, MaximumMessageBytes, cancellationToken);
+
+    /// <summary>
+    /// Lê uma mensagem de no máximo <paramref name="maximumBytes"/> (<see cref="HandshakeMaximumMessageBytes"/> antes de
+    /// autenticar). Tamanho fora do teto: <see cref="InvalidDataException"/>, sem ler nem reservar o corpo.
+    /// </summary>
+    public static async Task<ControlMessage> ReadAsync(Stream stream, int maximumBytes, CancellationToken cancellationToken)
     {
+        maximumBytes = Math.Clamp(maximumBytes, 1, MaximumMessageBytes);
         var header = new byte[4];
         await stream.ReadExactlyAsync(header, cancellationToken).ConfigureAwait(false);
         var length = BinaryPrimitives.ReadInt32BigEndian(header);
-        if (length is <= 0 or > MaximumMessageBytes) throw new InvalidDataException($"Tamanho de mensagem inválido: {length}.");
-        var body = new byte[length];
-        await stream.ReadExactlyAsync(body, cancellationToken).ConfigureAwait(false);
+        if (length <= 0 || length > maximumBytes) throw new InvalidDataException($"Tamanho de mensagem inválido: {length}.");
+        var body = new byte[Math.Min(length, ReadChunkBytes)];
+        var read = 0;
+        while (read < length)
+        {
+            if (read == body.Length) Array.Resize(ref body, (int)Math.Min(length, (long)body.Length * 2));
+            var count = await stream.ReadAsync(body.AsMemory(read, body.Length - read), cancellationToken).ConfigureAwait(false);
+            if (count == 0) throw new EndOfStreamException();
+            read += count;
+        }
         return Deserialize(body);
     }
 }

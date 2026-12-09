@@ -108,6 +108,94 @@ public sealed class ViewerSession : IAsyncDisposable
     /// <summary>Chamado quando o host exige PIN e nenhum foi informado (ou o informado estava errado).</summary>
     public Func<bool, Task<string?>>? PinProvider { get; set; }
 
+    // ───────────────────────── Identidade do host (segurança, "host-auth-v1") ─────────────────────────
+
+    /// <summary>
+    /// (Segurança) Chamado pela mesma via do PIN quando a identidade do host precisa de quem assiste: chave nova
+    /// (<see cref="HostTrustDecision.New"/>, só informa; a resposta é ignorada), chave trocada
+    /// (<see cref="HostTrustDecision.Changed"/>: true aceita a chave nova) ou host antigo sem assinatura
+    /// (<see cref="HostTrustDecision.Legacy"/>: true segue mesmo assim). Sem ele, chave trocada e host antigo são recusados.
+    /// </summary>
+    public Func<HostIdentityCheck, Task<bool>>? HostIdentityProvider { get; set; }
+
+    /// <summary>(Segurança) As chaves de host fixadas na primeira conexão (TOFU). Sem ele, nada é lembrado.</summary>
+    public IHostKeyStore? HostKeys { get; set; }
+
+    /// <summary>
+    /// (Segurança) A chave que o host deve mostrar: a de assinatura que a presença da pessoa anuncia, quando a conexão veio
+    /// de uma pessoa conhecida. Null: vale a fixada para o endereço.
+    /// </summary>
+    public byte[]? ExpectedHostKey { get; set; }
+
+    /// <summary>A impressão digital da chave do host conferida nesta conexão (null: host antigo, sem assinatura).</summary>
+    public string? HostFingerprint { get; private set; }
+
+    /// <summary>O host não provou quem é (versão antiga) e quem assiste aceitou seguir assim nesta sessão.</summary>
+    private bool _legacyAccepted;
+
+    /// <summary>Recusa de identidade do host: a conexão para antes do PIN e não tenta de novo sozinha.</summary>
+    public const string HostIdentityRejected = "host-identity";
+
+    /// <summary>
+    /// Confere quem é o host antes de pedir o PIN ou mandar a prova (<see cref="HostAuth"/>, <see cref="HostTrust"/>). Pelo
+    /// servidor ScreenFlow não vale (quem responde é o servidor, que ainda não assina: docs/SEGURANCA.md), nem vendo a própria tela.
+    /// </summary>
+    private async Task VerifyHostAsync(ChallengeMessage challenge, string viewerPublicKey, string host, int port)
+    {
+        if (_options.ViaServer || IsSelfView) return;
+        var where = port == AppInfo.DefaultControlPort ? host : $"{host}:{port}";
+        var transcript = SessionCrypto.Transcript(viewerPublicKey, challenge.PublicKey, challenge.Nonce);
+        byte[]? presented = null;
+        if (challenge.HostKey is not null || challenge.HostSignature is not null)
+        {
+            if (!HostAuth.Verify(challenge.HostKey, challenge.HostSignature, transcript, challenge.PinRequired, challenge.MembersOnly, challenge.HostName, out var key))
+                throw new ConnectionRejectedException(HostIdentityRejected,
+                    $"A assinatura de {where} não confere com esta conexão. Paramos antes do PIN: alguém pode estar no meio do caminho.");
+            presented = key;
+        }
+        var pinKey = HostKeyPins.Key(host, port);
+        var pinned = HostKeys?.Find(pinKey);
+        var decision = HostTrust.Evaluate(ExpectedHostKey, pinned, presented);
+        var fingerprint = presented is null ? null : Core.Room.SpaceSigner.Fingerprint(presented);
+        // A chave conhecida que não bate com a mostrada (a fixada tem prioridade: é a que este PC viu de verdade).
+        var known = pinned is { Length: > 0 } && (presented is null || !pinned.AsSpan().SequenceEqual(presented)) ? pinned : ExpectedHostKey ?? pinned;
+        var previous = known is { Length: > 0 } old ? Core.Room.SpaceSigner.Fingerprint(old) : null;
+        var check = new HostIdentityCheck(decision, challenge.HostName, where, fingerprint, previous, challenge.PinRequired);
+        switch (decision)
+        {
+            case HostTrustDecision.Match:
+                HostKeys?.Pin(pinKey, presented!);
+                break;
+            case HostTrustDecision.New:
+                HostKeys?.Pin(pinKey, presented!);
+                Log.Info($"Viewer: primeira conexão com {challenge.HostName} ({where}); chave do host {fingerprint} fixada.");
+                if (HostIdentityProvider is { } notify) await notify(check);
+                break;
+            case HostTrustDecision.Changed:
+                Log.Warn($"Viewer: a chave de {challenge.HostName} ({where}) mudou: era {previous}, agora {fingerprint}.");
+                if (HostIdentityProvider is not { } askChanged || !await askChanged(check))
+                    throw new ConnectionRejectedException(HostIdentityRejected,
+                        $"A chave de {challenge.HostName} ({where}) mudou (era {previous}, agora {fingerprint}). Paramos antes do PIN: confirme com a pessoa antes de aceitar a chave nova.");
+                HostKeys?.Pin(pinKey, presented!);
+                // Aceita nesta sessão: as reconexões seguem com a chave nova (a da presença pode demorar a mudar).
+                ExpectedHostKey = presented;
+                break;
+            case HostTrustDecision.Downgrade:
+                Log.Warn($"Viewer: {challenge.HostName} ({where}) não assinou, mas este PC já tem a chave dele ({previous}).");
+                throw new ConnectionRejectedException(HostIdentityRejected,
+                    $"{challenge.HostName} ({where}) não provou quem é, mas da outra vez provou (chave {previous}). Paramos antes do PIN: alguém pode estar no meio do caminho, ou a pessoa voltou para uma versão antiga do ScreenFlow.");
+            case HostTrustDecision.Legacy:
+                if (_legacyAccepted) break;
+                Log.Warn($"Viewer: {challenge.HostName} ({where}) usa uma versão sem a assinatura do host.");
+                if (HostIdentityProvider is not { } askLegacy || !await askLegacy(check))
+                    throw new ConnectionRejectedException(HostIdentityRejected,
+                        $"{challenge.HostName} ({where}) usa uma versão antiga do ScreenFlow, que não prova quem é. Peça para atualizar.");
+                _legacyAccepted = true;
+                break;
+        }
+        HostFingerprint = fingerprint;
+    }
+
     // ───────────────────────── Controles de quem assiste (1.2.0) ─────────────────────────
 
     /// <summary>Conectado a um host que aceita os pedidos de quem assiste (1.2.0 ou mais nova). Hosts antigos não têm os controles.</summary>
@@ -384,12 +472,15 @@ public sealed class ViewerSession : IAsyncDisposable
         using var exchange = new KeyExchange();
         await ControlFraming.WriteAsync(stream, new HelloMessage(AppInfo.ProtocolVersion, AppInfo.DisplayVersion, _options.DeviceName,
             _options.Decoders, _options.MaxWidth, _options.MaxHeight, _options.MaxFps, udpPort, exchange.PublicKey,
-            _options.SelfViewToken is { } self ? [.. StreamModes.ViewerFeatures, StreamModes.SelfViewPrefix + self] : [.. StreamModes.ViewerFeatures], _options.StreamId), token);
+            _options.SelfViewToken is { } self ? [.. StreamModes.ViewerFeatures, HostAuth.Feature, StreamModes.SelfViewPrefix + self] : [.. StreamModes.ViewerFeatures, HostAuth.Feature],
+            _options.StreamId), token);
 
-        if (await ControlFraming.ReadAsync(stream, token) is var first && first is RejectedMessage early)
+        if (await ControlFraming.ReadAsync(stream, ControlFraming.HandshakeMaximumMessageBytes, token) is var first && first is RejectedMessage early)
             throw new ConnectionRejectedException(early.Code, early.Message);
         if (first is not ChallengeMessage challenge) throw new InvalidDataException("Resposta inesperada do host.");
         HostName = challenge.HostName;
+        // (Segurança) Quem é o host, conferido antes de pedir o PIN ou mandar qualquer prova.
+        await VerifyHostAsync(challenge, exchange.PublicKey, hostText, controlPort);
 
         // (1.6.0) Só para membros: o acesso do servidor vai na prova sozinho; o PIN só é pedido se o host recusar.
         var serverAccess = challenge.MembersOnly ? _options.ServerAccess : null;
@@ -415,7 +506,7 @@ public sealed class ViewerSession : IAsyncDisposable
         WelcomeMessage welcome;
         while (true)
         {
-            var message = await ControlFraming.ReadAsync(stream, token);
+            var message = await ControlFraming.ReadAsync(stream, ControlFraming.HandshakeMaximumMessageBytes, token);
             if (message is PendingApprovalMessage pending) { SetState(ConnectionState.WaitingApproval, $"{challenge.HostName}: {pending.Message}"); continue; }
             if (message is RejectedMessage rejected) throw new ConnectionRejectedException(rejected.Code, rejected.Message);
             if (message is WelcomeMessage w) { welcome = w; break; }
@@ -470,9 +561,18 @@ public sealed class ViewerSession : IAsyncDisposable
         if (changed || grant.Note is not null) ControlChanged?.Invoke(scope, grant.Note is { Length: <= 64 } note ? note : null);
     }
 
-    /// <summary>Pede ao host para controlar o PC dele. É só um pedido: o host escolhe se libera.</summary>
+    /// <summary>Pede ao host para controlar o PC dele: mouse e teclado, e o controle de jogo se <paramref name="wantsGamepad"/>.</summary>
     public Task<bool> RequestControlAsync(bool wantsGamepad)
-        => ControlAvailable && _connection is { } connection ? connection.TrySendAsync(new ControlRequestMessage(wantsGamepad)) : Task.FromResult(false);
+        => RequestControlAsync(RemoteControlScope.Mouse | RemoteControlScope.Keyboard | (wantsGamepad ? RemoteControlScope.Gamepad : RemoteControlScope.None));
+
+    /// <summary>
+    /// Pede ao host para controlar o PC dele (o que vai em <paramref name="scope"/>). É só um pedido: o host escolhe se libera
+    /// e o quê. Hosts antigos só leem se o controle de jogo foi pedido.
+    /// </summary>
+    public Task<bool> RequestControlAsync(RemoteControlScope scope)
+        => ControlAvailable && _connection is { } connection
+            ? connection.TrySendAsync(new ControlRequestMessage(scope.HasFlag(RemoteControlScope.Gamepad), (int)(scope & RemoteControlScope.All)))
+            : Task.FromResult(false);
 
     /// <summary>
     /// Manda entrada (mouse, teclado, controle) para o host. Sem liberação do host não manda nada (e o host também não
@@ -511,12 +611,13 @@ public sealed class ViewerSession : IAsyncDisposable
         private readonly ViewerSession _owner;
         private readonly NetworkStream _stream;
         private readonly Socket _udp;
-        private readonly IPEndPoint _hostMedia;
+        private readonly SocketAddress _hostMedia;
         private readonly PacketCipher _cipher;
-        private readonly FrameReassembler _reassembler = new();
+        // (1.8.0) Frames em buffers alugados: devolvidos depois do decode (ou quando a fila descarta), sem um array no LOH por frame.
+        private readonly FrameReassembler _reassembler = new() { PooledFrames = true };
         private readonly object _reassemblyGate = new();
         private readonly BlockingCollection<AssembledFrame> _decodeQueue = new(8);
-        private readonly FrameReassembler _cameraReassembler = new(dataType: MediaPacketType.CameraVideo);
+        private readonly FrameReassembler _cameraReassembler = new(dataType: MediaPacketType.CameraVideo) { PooledFrames = true };
         private readonly object _cameraGate = new();
         private readonly BlockingCollection<AssembledFrame> _cameraQueue = new(4);
         private readonly RateMeter _cameraDecoded = new();
@@ -539,6 +640,8 @@ public sealed class ViewerSession : IAsyncDisposable
         private ulong _highestPacket;
         private ulong _windowStartPacket;
         private long _windowReceived;
+        private readonly JitterEstimator _jitter = new();
+        private long _lastAudioJitterUs;
         private ulong _firstPacket;
         private long _totalReceived;
         private long _decoderLate;
@@ -555,7 +658,7 @@ public sealed class ViewerSession : IAsyncDisposable
             _owner = owner;
             _stream = stream;
             _udp = udp;
-            _hostMedia = hostMedia;
+            _hostMedia = MediaEndpoints.Serialize(hostMedia);
             _cipher = cipher;
             _config = config;
             // Hosts 1.1.1 reenviam um frame que sumiu inteiro: ele é pedido de novo em vez de pulado.
@@ -608,7 +711,13 @@ public sealed class ViewerSession : IAsyncDisposable
                     current.Dispose();
                 }
                 if (_owner._audio is { } reused) reused.NewStream();
-                else _owner._audio = new AudioPlayer(_owner._volume, profile, _owner._options.AudioOutput);
+                else
+                {
+                    var player = new AudioPlayer(_owner._volume, profile, _owner._options.AudioOutput);
+                    // Sem som depois de trocar de dispositivo de saída: o aviso aparece na linha de estado (o vídeo segue).
+                    player.Notice += message => { if (_owner.State == ConnectionState.Connected) _owner.SetState(ConnectionState.Connected, message); };
+                    _owner._audio = player;
+                }
             }
             catch (Exception exception) { Log.Warn($"Saída de áudio indisponível: {exception.Message}"); }
         }
@@ -677,7 +786,8 @@ public sealed class ViewerSession : IAsyncDisposable
         {
             var buffer = new byte[16 * 1024];
             var plain = new byte[16 * 1024];
-            var from = new SocketAddress(AddressFamily.InterNetwork); // reaproveitado: nenhuma alocação por pacote
+            var from = MediaEndpoints.ReceiveBuffer(_udp); // reaproveitado: nenhuma alocação por pacote
+            var readyFrames = new List<AssembledFrame>(4);  // idem: o remontador acrescenta aqui os frames prontos
             _udp.ReceiveTimeout = 250;
             while (!token.IsCancellationRequested)
             {
@@ -694,20 +804,21 @@ public sealed class ViewerSession : IAsyncDisposable
                 _bytes.Add(length, now);
                 CountPacket(header.PacketNumber);
                 var payload = plain.AsSpan(0, header.PayloadLength);
+                MeasureJitter(header, now);
                 switch (header.Type)
                 {
                     case MediaPacketType.Video:
                     case MediaPacketType.VideoFec:
-                        List<AssembledFrame> ready;
-                        lock (_reassemblyGate) ready = _reassembler.Add(header, payload, MediaClock.Now);
-                        Enqueue(ready);
+                        readyFrames.Clear();
+                        lock (_reassemblyGate) _reassembler.Add(header, payload, MediaClock.Now, readyFrames);
+                        Enqueue(readyFrames);
                         break;
                     case MediaPacketType.CameraVideo:
                     case MediaPacketType.CameraFec:
-                        List<AssembledFrame> cameraReady;
-                        lock (_cameraGate) cameraReady = _cameraReassembler.Add(header, payload, MediaClock.Now);
+                        readyFrames.Clear();
+                        lock (_cameraGate) _cameraReassembler.Add(header, payload, MediaClock.Now, readyFrames);
                         _cameraSeen = true;
-                        EnqueueCamera(cameraReady);
+                        EnqueueCamera(readyFrames);
                         break;
                     case MediaPacketType.Audio:
                         var audio = _owner._receiveAudio ? _owner._audio : null;
@@ -729,6 +840,25 @@ public sealed class ViewerSession : IAsyncDisposable
             }
         }
 
+        /// <summary>
+        /// Jitter de chegada (RFC 3550). O áudio sai do host sem ritmo próprio, então é a medida limpa; sem áudio (festa
+        /// sem som, vídeo mudo) usa o primeiro pacote de cada frame, que sai logo que o frame é codificado. Retransmissão
+        /// chega atrasada por definição e fica de fora.
+        /// </summary>
+        private void MeasureJitter(in MediaHeader header, long nowUs)
+        {
+            if ((header.Flags & MediaPacketFlags.Retransmit) != 0) return;
+            if (header.Type is MediaPacketType.Audio or MediaPacketType.AudioPair)
+            {
+                _lastAudioJitterUs = nowUs;
+                _jitter.Add(nowUs, header.TimestampUs);
+            }
+            else if (header.Type == MediaPacketType.Video && header.Index == 0 && nowUs - _lastAudioJitterUs > 1_000_000)
+            {
+                _jitter.Add(nowUs, header.TimestampUs);
+            }
+        }
+
         private void CountPacket(ulong number)
         {
             Interlocked.Increment(ref _windowReceived);
@@ -746,8 +876,8 @@ public sealed class ViewerSession : IAsyncDisposable
                 if (!_decodeQueue.TryAdd(frame))
                 {
                     // Decoder atrasado: descarta o mais antigo para não acumular latência.
-                    _decodeQueue.TryTake(out _);
-                    _decodeQueue.TryAdd(frame);
+                    if (_decodeQueue.TryTake(out var oldest)) oldest.Return();
+                    if (!_decodeQueue.TryAdd(frame)) frame.Return();
                     Interlocked.Increment(ref _decoderLate);
                     RequestKeyframe("decoder atrasado");
                 }
@@ -762,8 +892,8 @@ public sealed class ViewerSession : IAsyncDisposable
                 if (frame.AfterGap && !frame.Keyframe) RequestKeyframe("perda de frame da câmera", VideoTrack.Camera);
                 if (!_cameraQueue.TryAdd(frame))
                 {
-                    _cameraQueue.TryTake(out _);
-                    _cameraQueue.TryAdd(frame);
+                    if (_cameraQueue.TryTake(out var oldest)) oldest.Return();
+                    if (!_cameraQueue.TryAdd(frame)) frame.Return();
                     RequestKeyframe("decoder da câmera atrasado", VideoTrack.Camera);
                 }
             }
@@ -797,7 +927,10 @@ public sealed class ViewerSession : IAsyncDisposable
                         _codecChanged = false;
                         if (!frame.Keyframe) RequestKeyframe("decoder novo");
                     }
-                    var outcome = _decoder.Decode(frame.Data, frame.TimestampUs, _gpuHandler, out var image);
+                    DecodeOutcome outcome;
+                    DecodedFrame? image;
+                    try { outcome = _decoder.Decode(frame.Data, frame.Length, frame.TimestampUs, _gpuHandler, out image); }
+                    finally { frame.Return(); } // o FFmpeg já copiou o pacote
                     if (outcome == DecodeOutcome.None) continue;
                     var now = MediaClock.NowUs;
                     _decoded.Add(1, now);
@@ -835,7 +968,7 @@ public sealed class ViewerSession : IAsyncDisposable
             {
                 foreach (var frame in _cameraQueue.GetConsumingEnumerable(token))
                 {
-                    if (MediaClock.NowUs < retryAfterUs) continue;
+                    if (MediaClock.NowUs < retryAfterUs) { frame.Return(); continue; }
                     try
                     {
                         var codec = _config.Codec;
@@ -846,7 +979,9 @@ public sealed class ViewerSession : IAsyncDisposable
                             decoder = new VideoDecoder(codec);
                             if (!frame.Keyframe) RequestKeyframe("decoder da câmera novo", VideoTrack.Camera);
                         }
-                        var image = decoder.Decode(frame.Data, frame.TimestampUs);
+                        DecodedFrame? image;
+                        try { image = decoder.Decode(frame.Data, frame.Length, frame.TimestampUs); }
+                        finally { frame.Return(); }
                         if (image is null) continue;
                         _cameraDecoded.Add(1, MediaClock.NowUs);
                         _cameraWidth = image.Width;
@@ -933,6 +1068,9 @@ public sealed class ViewerSession : IAsyncDisposable
         {
             var punch = new byte[MediaHeader.Size];
             new MediaHeader { Type = MediaPacketType.Probe }.Write(punch);
+            // (Segurança) O primeiro pacote sai logo depois do Welcome, não 1 s depois: é ele que abre o firewall/NAT deste PC
+            // para a mídia do host, sem precisar de regra de entrada numa porta efêmera (docs/SEGURANCA.md).
+            try { _udp.SendTo(punch, SocketFlags.None, _hostMedia); } catch (Exception exception) when (exception is SocketException or ObjectDisposedException) { }
             var ticks = 0;
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
             while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
@@ -942,7 +1080,7 @@ public sealed class ViewerSession : IAsyncDisposable
                 if (ticks % 4 != 0) continue;
 
                 // Mantém o firewall/NAT aberto para o tráfego UDP do host.
-                try { _udp.SendTo(punch, _hostMedia); } catch { }
+                try { _udp.SendTo(punch, SocketFlags.None, _hostMedia); } catch { }
 
                 var now = MediaClock.NowUs;
                 var received = Interlocked.Exchange(ref _windowReceived, 0);
@@ -954,7 +1092,7 @@ public sealed class ViewerSession : IAsyncDisposable
                 var kbps = _bytes.PerSecond(now) * 8 / 1000.0;
                 var fps = _decoded.PerSecond(now);
                 TuneReassembly(_clock.RoundTripMs);
-                await SendAsync(new StatsMessage(_lossRate, _clock.RoundTripMs, kbps, fps, _latencyMs), token);
+                await SendAsync(new StatsMessage(_lossRate, _clock.RoundTripMs, kbps, fps, _latencyMs, _jitter.JitterMs), token);
 
                 var audio = _owner._audio;
                 long expired, missing, superseded, fec, nack;

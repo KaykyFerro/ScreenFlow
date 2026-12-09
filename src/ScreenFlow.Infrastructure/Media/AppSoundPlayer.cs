@@ -17,6 +17,10 @@ public enum AppSound
     Alert,
     /// <summary>Um envio de arquivo terminou.</summary>
     Done,
+    /// <summary>(1.8.0) Uma chamada tocando (uma frase curta; quem usa repete até atenderem).</summary>
+    Ringing,
+    /// <summary>(1.8.0) A chamada acabou, foi recusada ou ninguém atendeu.</summary>
+    CallEnded,
 }
 
 /// <summary>
@@ -155,6 +159,8 @@ public sealed class AppSoundPlayer : IDisposable
                 AppSound.Message => [(783.99, 55), (1174.66, 110)],
                 AppSound.DirectMessage => [(659.25, 70), (987.77, 70), (1318.51, 130)],
                 AppSound.Alert => [(523.25, 110), (659.25, 110), (783.99, 180)],
+                AppSound.Ringing => [(880.00, 180), (0, 90), (880.00, 180), (0, 90), (659.25, 260)],
+                AppSound.CallEnded => [(783.99, 110), (587.33, 110), (392.00, 220)],
                 _ => [(1046.50, 70), (1567.98, 140)],
             };
             const double amplitude = 0.14;

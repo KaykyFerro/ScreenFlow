@@ -99,6 +99,9 @@ public sealed class PacedQueue<T>
         set => _budget.BytesPerSecond = value;
     }
 
+    /// <summary>Bytes de retransmissão esperando.</summary>
+    public long UrgentBytes => _urgentBytes;
+
     public long QueuedBytes => _urgentBytes + _mediaEnqueued - _mediaSent;
 
     public int Count => _urgent.Count + _media.Count;
@@ -122,6 +125,21 @@ public sealed class PacedQueue<T>
         _urgentBytes += bytes;
     }
 
+    /// <summary>
+    /// Descarta as retransmissões mais antigas até as urgentes caberem em <paramref name="maxBytes"/>. Retransmissão velha
+    /// já não serve (o viewer pediu de novo ou o frame passou) e a fila urgente passa na frente de tudo.
+    /// </summary>
+    public int TrimUrgentTo(long maxBytes)
+    {
+        var dropped = 0;
+        while (_urgentBytes > maxBytes && _urgent.TryDequeue(out var old))
+        {
+            _urgentBytes -= old.Bytes;
+            dropped++;
+        }
+        return dropped;
+    }
+
     /// <summary>Descarta os frames mais antigos até a fila caber em <paramref name="maxBytes"/> (o envio travou).</summary>
     public int TrimTo(long maxBytes)
     {
@@ -138,12 +156,23 @@ public sealed class PacedQueue<T>
     /// <summary>
     /// O ritmo de agora: o normal, ou mais rápido se algum frame da fila (ou a retransmissão) não cumpriria o prazo.
     /// </summary>
+    /// <summary>Quantas vezes o ritmo normal as retransmissões podem usar para cumprir o prazo delas.</summary>
+    public const double UrgentBoost = 3;
+
     public double RequiredRate(TimeSpan now)
     {
         var rate = _budget.BytesPerSecond;
-        if (_urgentBytes > 0) rate = Math.Max(rate, _urgentBytes / Remaining(_urgentDeadline, now));
+        // (Revisão 1.8.0) As retransmissões não podem sair numa rajada sem ritmo (500 pacotes saíam em ~13 ms, ~370 Mbps
+        // num ritmo de 20 Mbps): num link que já perdeu pacotes isso só causa mais perda. Elas aceleram até
+        // UrgentBoost vezes o ritmo normal; o que não couber no prazo sai logo depois, ainda antes do vídeo novo.
+        var boost = UrgentBoost * _budget.BytesPerSecond;
+        if (_urgentBytes > 0) rate = Math.Max(rate, Math.Min(_urgentBytes / Remaining(_urgentDeadline, now), boost));
         foreach (var (end, deadline) in _bursts)
-            rate = Math.Max(rate, (_urgentBytes + end - _mediaSent) / Remaining(deadline, now));
+        {
+            var left = Remaining(deadline, now);
+            var urgentAhead = Math.Min(_urgentBytes, boost * left);
+            rate = Math.Max(rate, (urgentAhead + end - _mediaSent) / left);
+        }
         return rate;
     }
 

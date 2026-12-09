@@ -137,6 +137,14 @@ public static class Packetizer
     public const int DefaultPayloadSize = 1150;
     public const int MaximumPacketsPerFrame = ushort.MaxValue;
 
+    /// <summary>
+    /// Quantos pacotes de dados um frame pode ter para o viewer aceitar. Pelo VBV do encoder (2 frames) um keyframe real
+    /// fica bem abaixo disso (200 Mbps a 30 FPS: ~1,7 MB, ~1.450 pacotes de <see cref="DefaultPayloadSize"/> bytes), mas um
+    /// encoder que estoura o VBV (OpenH264/SVT-AV1 ignoram o buffer às vezes) não pode ter o keyframe recusado para sempre:
+    /// (revisão 1.8.0) 8.192 pacotes (~9,4 MB, acima do teto de 8 MiB por frame) ainda recusa o Count forjado (até 65.535).
+    /// </summary>
+    public const int MaximumReceivedPacketsPerFrame = 8192;
+
     /// <summary>Pacotes de dados e paridade, já na ordem de envio.</summary>
     public static List<MediaChunk> Packetize(MediaPacketType type, uint frameId, ReadOnlyMemory<byte> frame, long timestampUs,
         bool keyframe, int payloadSize = DefaultPayloadSize, int fecGroupSize = 10, bool spreadFec = false)

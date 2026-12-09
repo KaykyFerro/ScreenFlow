@@ -1,6 +1,6 @@
 ﻿#define MyAppName "ScreenFlow"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.7.8"
+  #define MyAppVersion "1.8.0"
 #endif
 #define MyAppPublisher "KaykyFerro"
 #define MyAppExeName "ScreenFlow.exe"
@@ -9,6 +9,10 @@
 #define ControlPort "47801"
 #define DiscoveryPort "47802"
 #define FilePort "47803"
+; Portas do servidor ScreenFlow embutido (AppInfo.cs): só liberadas no PC que é o servidor.
+#define ServerControlPort "47810"
+#define ServerMediaPort "47811"
+#define ServerRoomPort "47812"
 ; O que o instalador pede ao ScreenFlow (StartupOptions.cs): o app lê na próxima vez que abrir e apaga o arquivo.
 #define RequestsFile "{localappdata}\ScreenFlow\instalador.txt"
 
@@ -19,8 +23,8 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-AppPublisherURL=https://github.com/KaykyFerro/ScreenFlow
-AppUpdatesURL=https://github.com/KaykyFerro/ScreenFlow/releases
+AppPublisherURL=https://github.com/Morfy3D/ScreenFlow
+AppUpdatesURL=https://github.com/Morfy3D/ScreenFlow/releases
 VersionInfoVersion={#MyAppVersion}
 DefaultDirName={localappdata}\Programs\ScreenFlow
 DefaultGroupName={#MyAppName}
@@ -67,7 +71,7 @@ Type: files; Name: "{app}\ffmpeg\avdevice-*.dll"
 Source: "..\artifacts\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserModelID: "Morfy3D.ScreenFlow"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
@@ -89,7 +93,12 @@ const
   RuleControl = 'ScreenFlow controle (TCP {#ControlPort})';
   RuleDiscovery = 'ScreenFlow descoberta (UDP {#DiscoveryPort})';
   RuleFiles = 'ScreenFlow arquivos (TCP {#FilePort})';
-  RuleApp = 'ScreenFlow (aplicativo)';
+  RuleServer = 'ScreenFlow servidor (TCP {#ServerControlPort})';
+  RuleServerMedia = 'ScreenFlow servidor mídia (UDP {#ServerMediaPort})';
+  RuleServerRoom = 'ScreenFlow servidor sala (UDP {#ServerRoomPort})';
+  { (Segurança) A regra geral das versões até a 1.7.8 liberava a entrada em qualquer porta para o ScreenFlow.exe. Ela não é
+    mais criada: a instalação, a atualização e a desinstalação a apagam. }
+  LegacyRuleApp = 'ScreenFlow (aplicativo)';
 
 { Instalação interativa: vale o que a pessoa marcou. Instalação silenciosa: só numa instalação nova (nas atualizações o app
   preserva o que a pessoa escolheu no Perfil). }
@@ -111,13 +120,25 @@ begin
   Result := Netsh('advfirewall firewall show rule name="' + Name + '"');
 end;
 
-{ As regras de porta bastam. A 1.5.0 traz a porta dos arquivos do chat (TCP 47803): quem atualiza recebe um pedido de
-  permissão, uma vez, para criar essa regra. O PC servidor precisa também da regra do aplicativo: o servidor dentro do
-  ScreenFlow usa outras portas (47810 a 47812). }
+{ Este PC vai ser o servidor ScreenFlow (escolha da página do servidor). }
+function HostsServer: Boolean;
+begin
+  Result := (ServerPage <> nil) and (ServerPage.SelectedValueIndex = 2);
+end;
+
+{ As regras de porta bastam: cada uma libera uma porta e só para o ScreenFlow.exe. A 1.5.0 traz a porta dos arquivos do
+  chat (TCP 47803). O PC servidor recebe também as três portas do servidor (47810 a 47812). A regra geral antiga não pode
+  continuar: enquanto ela existir, as regras são recriadas (um pedido de permissão, uma vez). }
 function FirewallReady: Boolean;
 begin
   Result := RuleExists(RuleMedia) and RuleExists(RuleControl) and RuleExists(RuleDiscovery) and RuleExists(RuleFiles)
-            and ((ServerPage = nil) or (ServerPage.SelectedValueIndex <> 2) or RuleExists(RuleApp));
+            and ((not HostsServer) or (RuleExists(RuleServer) and RuleExists(RuleServerMedia) and RuleExists(RuleServerRoom)))
+            and not RuleExists(LegacyRuleApp);
+end;
+
+function DeleteRule(const Name: String): String;
+begin
+  Result := 'netsh advfirewall firewall delete rule name="' + Name + '" >nul 2>&1 & ';
 end;
 
 function ReplaceRule(const Name, Details: String): String;
@@ -142,8 +163,14 @@ begin
             ReplaceRule(RuleControl, 'protocol=TCP localport={#ControlPort} program="' + Exe + '"') +
             ReplaceRule(RuleDiscovery, 'protocol=UDP localport={#DiscoveryPort} program="' + Exe + '"') +
             ReplaceRule(RuleFiles, 'protocol=TCP localport={#FilePort} program="' + Exe + '"') +
-            ReplaceRule(RuleApp, 'program="' + Exe + '"') +
-            'exit /b 0';
+            DeleteRule(LegacyRuleApp);
+  { As do servidor só no PC servidor. Nos outros, ficam como estão (o app cuida delas quando o servidor liga ou desliga). }
+  if HostsServer then
+    Script := Script +
+              ReplaceRule(RuleServer, 'protocol=TCP localport={#ServerControlPort} program="' + Exe + '"') +
+              ReplaceRule(RuleServerMedia, 'protocol=UDP localport={#ServerMediaPort} program="' + Exe + '"') +
+              ReplaceRule(RuleServerRoom, 'protocol=UDP localport={#ServerRoomPort} program="' + Exe + '"');
+  Script := Script + 'exit /b 0';
   WizardForm.StatusLabel.Caption := 'Liberando as portas do ScreenFlow no Firewall do Windows...';
   if not ShellExec('runas', ExpandConstant('{cmd}'), '/c ' + Script, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
     Log('Permissão para criar as regras do firewall recusada: ' + SysErrorMessage(ResultCode))
@@ -153,17 +180,33 @@ begin
     Log('As regras do firewall não foram confirmadas.');
 end;
 
-procedure RemoveFirewall;
+{ Tira todas as regras do ScreenFlow: as de porta, as do servidor, a geral antiga e, pelo caminho do programa, as que o app
+  criou com portas mudadas nas Configurações (só regras deste ScreenFlow.exe; nenhuma de outro programa). }
+{ Alguma regra de entrada aponta para este ScreenFlow.exe (ler as regras não pede permissão). }
+function ProgramRulesExist(const Exe: String): Boolean;
 var
-  Script: String;
+  Path: String;
   ResultCode: Integer;
 begin
-  if not (RuleExists(RuleMedia) or RuleExists(RuleControl) or RuleExists(RuleDiscovery) or RuleExists(RuleFiles) or RuleExists(RuleApp)) then exit;
-  Script := 'netsh advfirewall firewall delete rule name="' + RuleMedia + '" >nul 2>&1 & ' +
-            'netsh advfirewall firewall delete rule name="' + RuleControl + '" >nul 2>&1 & ' +
-            'netsh advfirewall firewall delete rule name="' + RuleDiscovery + '" >nul 2>&1 & ' +
-            'netsh advfirewall firewall delete rule name="' + RuleFiles + '" >nul 2>&1 & ' +
-            'netsh advfirewall firewall delete rule name="' + RuleApp + '" >nul 2>&1 & exit /b 0';
+  Path := Exe;
+  StringChangeEx(Path, '''', '''''', True);
+  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -NonInteractive -Command "if (Get-NetFirewallApplicationFilter -Program ''' + Path + ''' -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+end;
+
+procedure RemoveFirewall;
+var
+  Exe, Script: String;
+  ResultCode: Integer;
+begin
+  Exe := ExpandConstant('{app}\{#MyAppExeName}');
+  { Sem nenhuma regra do ScreenFlow, não pede permissão à toa. }
+  if not (RuleExists(RuleMedia) or RuleExists(RuleControl) or RuleExists(RuleDiscovery) or RuleExists(RuleFiles)
+          or RuleExists(RuleServer) or RuleExists(LegacyRuleApp) or ProgramRulesExist(Exe)) then exit;
+  Script := DeleteRule(RuleMedia) + DeleteRule(RuleControl) + DeleteRule(RuleDiscovery) + DeleteRule(RuleFiles) +
+            DeleteRule(RuleServer) + DeleteRule(RuleServerMedia) + DeleteRule(RuleServerRoom) + DeleteRule(LegacyRuleApp) +
+            'netsh advfirewall firewall delete rule name=all program="' + Exe + '" >nul 2>&1 & exit /b 0';
   ShellExec('runas', ExpandConstant('{cmd}'), '/c ' + Script, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 

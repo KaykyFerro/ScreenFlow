@@ -3,6 +3,7 @@ using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Media;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
+using Windows.Foundation;
 using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX;
 using Windows.Graphics.DirectX.Direct3D11;
@@ -19,47 +20,69 @@ public sealed class WgcCapture : ICaptureSource
     private static readonly Guid GraphicsCaptureItemIid = new("79C3F95B-31F7-4EC2-A464-632EF5D30760");
     private static readonly Guid Texture2DIid = typeof(ID3D11Texture2D).GUID;
 
+    // Os callbacks do WGC chegam numa thread do pool. O _sync garante que o Dispose espera um callback em andamento
+    // (que ainda usa a textura e o crop) e que nenhum callback novo mexe em recursos já descartados.
+    private readonly object _sync = new();
     private readonly GpuDevice _gpu;
-    private readonly GraphicsCaptureItem _item;
-    private readonly IDirect3DDevice _winrtDevice;
-    private readonly Direct3D11CaptureFramePool _pool;
-    private readonly GraphicsCaptureSession _session;
     private readonly AutoResetEvent _frameReady = new(false);
-    private readonly CaptureCrop _crop;
+    private GraphicsCaptureItem? _item;
+    private IDirect3DDevice? _winrtDevice;
+    private Direct3D11CaptureFramePool? _pool;
+    private GraphicsCaptureSession? _session;
+    private CaptureCrop? _crop;
+    private ID3D11Texture2D? _texture;
+    private TypedEventHandler<Direct3D11CaptureFramePool, object>? _frameHandler;
+    private TypedEventHandler<GraphicsCaptureItem, object>? _closedHandler;
     private long _lastTimestampUs;
-    private bool _disposed;
+    private volatile bool _disposed;
+    private volatile bool _sizeChanged;
+    private volatile bool _lost;
 
     public WgcCapture(GpuDevice gpu, nint monitorHandle, nint windowHandle, int fps, CaptureArea? area = null)
     {
         area ??= CaptureArea.Default;
         _gpu = gpu;
-        _item = windowHandle != 0 ? CreateItemForWindow(windowHandle) : CreateItemForMonitor(monitorHandle);
-        _item.Closed += (_, _) => { SizeChanged = true; _frameReady.Set(); };
+        try
+        {
+            _item = windowHandle != 0 ? CreateItemForWindow(windowHandle) : CreateItemForMonitor(monitorHandle);
+            _closedHandler = OnItemClosed;
+            _item.Closed += _closedHandler;
 
-        _winrtDevice = CreateWinRtDevice(gpu.Device);
-        var size = _item.Size;
-        _crop = new CaptureCrop(gpu, area, Math.Max(2, size.Width & ~1), Math.Max(2, size.Height & ~1));
-        Width = _crop.Width;
-        Height = _crop.Height;
-        Texture = gpu.CreateTexture(Width, Height, Format.B8G8R8A8_UNorm, BindFlags.RenderTarget | BindFlags.ShaderResource);
+            _winrtDevice = CreateWinRtDevice(gpu.Device);
+            var size = _item.Size;
+            _crop = new CaptureCrop(gpu, area, Math.Max(2, size.Width & ~1), Math.Max(2, size.Height & ~1));
+            Width = _crop.Width;
+            Height = _crop.Height;
+            _texture = gpu.CreateTexture(Width, Height, Format.B8G8R8A8_UNorm, BindFlags.RenderTarget | BindFlags.ShaderResource);
 
-        _pool = Direct3D11CaptureFramePool.CreateFreeThreaded(_winrtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, size);
-        _pool.FrameArrived += OnFrameArrived;
-        _session = _pool.CreateCaptureSession(_item);
-        TrySet(() => _session.IsCursorCaptureEnabled = area.ShowCursor);
-        TrySet(() => _session.IsBorderRequired = false);              // Windows 11
-        TrySet(() => _session.MinUpdateInterval = TimeSpan.FromSeconds(1.0 / Math.Max(30, fps))); // Windows 11 24H2
-        _session.StartCapture();
-        Log.Info($"WGC iniciado: {_item.DisplayName} {_crop.SourceWidth}x{_crop.SourceHeight}"
-                 + (_crop.IsWhole ? string.Empty : $", saída {Width}x{Height} com {_crop.MaskCount} área(s) tapada(s)")
-                 + (area.ShowCursor ? string.Empty : ", sem cursor"));
+            _pool = Direct3D11CaptureFramePool.CreateFreeThreaded(_winrtDevice, DirectXPixelFormat.B8G8R8A8UIntNormalized, 2, size);
+            _frameHandler = OnFrameArrived;
+            _pool.FrameArrived += _frameHandler;
+            _session = _pool.CreateCaptureSession(_item);
+            TrySet(() => _session.IsCursorCaptureEnabled = area.ShowCursor);
+            TrySet(() => _session.IsBorderRequired = false);              // Windows 11
+            TrySet(() => _session.MinUpdateInterval = TimeSpan.FromSeconds(1.0 / Math.Max(30, fps))); // Windows 11 24H2
+            _session.StartCapture();
+            Log.Info($"WGC iniciado: {_item.DisplayName} {_crop.SourceWidth}x{_crop.SourceHeight}"
+                     + (_crop.IsWhole ? string.Empty : $", saída {Width}x{Height} com {_crop.MaskCount} área(s) tapada(s)")
+                     + (area.ShowCursor ? string.Empty : ", sem cursor"));
+        }
+        catch
+        {
+            // Falhou no meio (janela sumiu, device sem suporte): solta o que já foi criado em vez de vazar GPU e handlers.
+            Dispose();
+            throw;
+        }
     }
 
     public string Backend => "Windows.Graphics.Capture";
     public int Width { get; }
     public int Height { get; }
-    public ID3D11Texture2D Texture { get; }
-    public bool SizeChanged { get; private set; }
+    public ID3D11Texture2D Texture => _texture ?? throw new ObjectDisposedException(nameof(WgcCapture));
+    public bool SizeChanged => _sizeChanged;
+
+    /// <summary>A janela foi fechada ou o monitor sumiu (<c>GraphicsCaptureItem.Closed</c>): recriar não adianta.</summary>
+    public bool Lost => _lost;
 
     public static bool IsSupported
     {
@@ -70,27 +93,47 @@ public sealed class WgcCapture : ICaptureSource
         }
     }
 
+    private void OnItemClosed(GraphicsCaptureItem sender, object args)
+    {
+        lock (_sync)
+        {
+            if (_disposed) return;
+            _lost = true;
+            _frameReady.Set();
+        }
+    }
+
     private void OnFrameArrived(Direct3D11CaptureFramePool sender, object args)
     {
-        if (_disposed) return;
-        using var frame = sender.TryGetNextFrame();
-        if (frame is null) return;
-        if ((frame.ContentSize.Width & ~1) != _crop.SourceWidth || (frame.ContentSize.Height & ~1) != _crop.SourceHeight)
+        lock (_sync)
         {
-            SizeChanged = true;
-            _frameReady.Set();
-            return;
-        }
+            if (_disposed) return;
+            using var frame = sender.TryGetNextFrame();
+            if (frame is null) return;
+            if ((frame.ContentSize.Width & ~1) != _crop!.SourceWidth || (frame.ContentSize.Height & ~1) != _crop.SourceHeight)
+            {
+                _sizeChanged = true;
+                _frameReady.Set();
+                return;
+            }
 
-        var access = frame.Surface.As<IDirect3DDxgiInterfaceAccess>();
-        var iid = Texture2DIid;
-        var pointer = access.GetInterface(ref iid);
-        using (var texture = new ID3D11Texture2D(pointer))
-        {
-            _crop.Copy(texture, Texture);
+            // A superfície WinRT e a interface COM de acesso ao DXGI são objetos nativos: soltos aqui, não pelo coletor.
+            using var surface = frame.Surface;
+            var access = surface.As<IDirect3DDxgiInterfaceAccess>();
+            try
+            {
+                var iid = Texture2DIid;
+                var pointer = access.GetInterface(ref iid);
+                using var texture = new ID3D11Texture2D(pointer);
+                _crop.Copy(texture, _texture!);
+            }
+            finally
+            {
+                Marshal.ReleaseComObject(access);
+            }
+            Interlocked.Exchange(ref _lastTimestampUs, MediaClock.NowUs);
+            _frameReady.Set();
         }
-        Interlocked.Exchange(ref _lastTimestampUs, MediaClock.NowUs);
-        _frameReady.Set();
     }
 
     public bool WaitForFrame(TimeSpan timeout, out long timestampUs)
@@ -98,7 +141,7 @@ public sealed class WgcCapture : ICaptureSource
         var got = _frameReady.WaitOne(timeout);
         timestampUs = Interlocked.Read(ref _lastTimestampUs);
         if (timestampUs == 0) timestampUs = MediaClock.NowUs;
-        return got && !SizeChanged;
+        return got && !_sizeChanged && !_lost;
     }
 
     private static void TrySet(Action action)
@@ -134,14 +177,20 @@ public sealed class WgcCapture : ICaptureSource
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        _pool.FrameArrived -= OnFrameArrived;
-        try { _session.Dispose(); } catch { }
-        try { _pool.Dispose(); } catch { }
-        _winrtDevice.Dispose();
-        Texture.Dispose();
-        _crop.Dispose();
+        lock (_sync)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            // Dentro do lock: um callback em andamento já terminou e os próximos saem logo ao ver _disposed.
+            if (_pool is not null && _frameHandler is not null) _pool.FrameArrived -= _frameHandler;
+            if (_item is not null && _closedHandler is not null) _item.Closed -= _closedHandler;
+        }
+        // Fora do lock: descartar o pool pode esperar um callback, que tenta pegar o lock e sai.
+        try { _session?.Dispose(); } catch { }
+        try { _pool?.Dispose(); } catch { }
+        try { _winrtDevice?.Dispose(); } catch { }
+        _texture?.Dispose();
+        _crop?.Dispose();
         _frameReady.Dispose();
     }
 

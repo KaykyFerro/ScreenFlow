@@ -3,7 +3,7 @@ using Xunit;
 
 namespace ScreenFlow.Tests;
 
-/// <summary>(1.7.5) Uma seta por pessoa, o controle de jogo sempre ligado e o ponteiro real que só vai até a seta durante um clique.</summary>
+/// <summary>(1.7.5) Uma seta por pessoa, o controle de jogo só com o "sim" do host e o ponteiro real que só vai até a seta durante um clique.</summary>
 public sealed class RemotePointerTests
 {
     private static readonly Guid Alice = Guid.NewGuid(), Bob = Guid.NewGuid();
@@ -143,14 +143,21 @@ public sealed class RemotePointerTests
     }
 
     [Fact]
-    public void GamepadIsAlwaysOnButMouseAndKeyboardAreNot()
+    public void NothingIsOnUntilTheHostChoosesNotEvenTheGamepad()
     {
         var injector = new Injector();
         var pads = new Pads();
         using var host = NewHost(injector, pads);
-        Assert.True(host.EnsureGamepad(Alice, "Alice"));
+        // (Segurança) Sem liberação, nem o controle de jogo passa (de 1.7.5 a 1.7.8 ele valia sem pedir).
+        Assert.Equal(RemoteControlScope.None, host.ScopeOf(Alice));
+        Assert.Equal(0, host.Apply(Alice, [RemoteInputEvent.PadEvent(new GamepadState(0x1000, 0, 0, 0, 0, 0, 0)), RemoteInputEvent.Move(1, 1)], 0));
+        Assert.Empty(pads.Created);
+        Assert.Empty(injector.Events);
+
+        Assert.Equal(GrantOutcome.Granted, host.Grant(Alice, "Alice", RemoteControlScope.Gamepad));
         Assert.Equal(RemoteControlScope.Gamepad, host.ScopeOf(Alice));
         Assert.Empty(host.Grants);
+        Assert.Equal(RemoteControlScope.Gamepad, Assert.Single(host.AllGrants).Scope);
         // Mouse e teclado continuam barrados; o controle de jogo passa, e o controle virtual só nasce quando a pessoa mexe no dela.
         host.Apply(Alice, [RemoteInputEvent.Move(1, 1), RemoteInputEvent.KeyEvent(0x41, 0, true, false), RemoteInputEvent.MouseButtonEvent(0, true)], 0);
         Assert.Empty(injector.Events);
@@ -162,13 +169,56 @@ public sealed class RemotePointerTests
         Assert.Single(pads.Created[0].States);
     }
 
+    [Theory]
+    [InlineData(RemoteControlScope.Mouse)]
+    [InlineData(RemoteControlScope.Keyboard)]
+    [InlineData(RemoteControlScope.Gamepad)]
+    [InlineData(RemoteControlScope.Mouse | RemoteControlScope.Keyboard)]
+    [InlineData(RemoteControlScope.Keyboard | RemoteControlScope.Gamepad)]
+    [InlineData(RemoteControlScope.All)]
+    public void GrantGivesExactlyTheChosenScopes(RemoteControlScope scope)
+    {
+        using var host = NewHost(new Injector());
+        host.Grant(Alice, "Alice", scope);
+        Assert.Equal(scope, host.ScopeOf(Alice));
+        // Mudar a escolha tira o que foi desmarcado (inclusive o controle de jogo).
+        host.Grant(Alice, "Alice", RemoteControlScope.Keyboard);
+        Assert.Equal(RemoteControlScope.Keyboard, host.ScopeOf(Alice));
+    }
+
     [Fact]
-    public void RevokeKeepsTheGamepadBaselineButCutsMouseAndKeyboard()
+    public void AGrantWithADeadlineEndsOnTheTick()
+    {
+        var injector = new Injector();
+        var pads = new Pads();
+        using var host = NewHost(injector, pads);
+        host.Grant(Alice, "Alice", RemoteControlScope.All, expiresAtMs: 60_000);
+        host.Grant(Bob, "Bob", RemoteControlScope.Mouse);
+        Assert.Equal(60_000, host.ExpiresAt(Alice));
+        Assert.Null(host.ExpiresAt(Bob));
+        host.Apply(Alice, [RemoteInputEvent.KeyEvent(0x41, 0, true, false), RemoteInputEvent.PadEvent(SomePad)], 10);
+        Assert.Empty(host.Tick(59_999));
+        Assert.Equal(RemoteControlScope.All, host.ScopeOf(Alice));
+        var expired = Assert.Single(host.Tick(60_000));
+        Assert.Equal((Alice, "Alice", RemoteControlScope.All), (expired.ViewerId, expired.Name, expired.Scope));
+        // Cortado por inteiro: a tecla foi solta, o controle virtual parou e saiu, e quem não tinha prazo continua.
+        Assert.Equal(RemoteControlScope.None, host.ScopeOf(Alice));
+        Assert.Contains(injector.Events, e => e is { Kind: RemoteInputKind.Key, VirtualKey: 0x41, Down: false });
+        Assert.Equal(RemoteControlScope.Mouse, host.ScopeOf(Bob));
+        Assert.Empty(host.Tick(120_000));
+        // Liberar de novo sem prazo tira o prazo.
+        host.Grant(Bob, "Bob", RemoteControlScope.Mouse, expiresAtMs: 200_000);
+        host.Grant(Bob, "Bob", RemoteControlScope.Mouse);
+        Assert.Empty(host.Tick(300_000));
+    }
+
+    [Fact]
+    public void RevokeKeepsAGamepadTurnedOnSeparatelyButCutsMouseAndKeyboard()
     {
         var injector = new Injector();
         using var host = NewHost(injector);
-        host.EnsureGamepad(Alice, "Alice");
         host.Grant(Alice, "Alice", Pc);
+        host.SetGamepad(Alice, "Alice", true);
         Assert.Equal(RemoteControlScope.All, host.ScopeOf(Alice));
         Assert.Single(host.Grants);
         var changed = 0;
@@ -177,80 +227,80 @@ public sealed class RemotePointerTests
         Assert.Equal(RemoteControlScope.Gamepad, host.ScopeOf(Alice));
         Assert.Empty(host.Grants);
         Assert.Equal(1, changed);
+        // O que veio só do "Liberar" (mesmo com o controle de jogo marcado) sai inteiro.
+        host.Grant(Bob, "Bob", RemoteControlScope.All);
+        host.Revoke(Bob);
+        Assert.Equal(RemoteControlScope.None, host.ScopeOf(Bob));
     }
 
     [Fact]
-    public void PanicCutsEvenTheUnsolicitedGamepadUntilTheHostTurnsItBackOn()
+    public void PanicCutsEverythingAndNothingComesBackByItself()
     {
         var pads = new Pads();
         using var host = NewHost(new Injector(), pads);
-        host.EnsureGamepad(Alice, "Alice");
-        host.EnsureGamepad(Bob, "Bob");
-        host.Grant(Bob, "Bob", Pc);
+        host.Grant(Alice, "Alice", RemoteControlScope.Gamepad);
+        host.Grant(Bob, "Bob", RemoteControlScope.All);
         var changed = 0;
         host.Changed += () => changed++;
         host.RevokeAll();
         Assert.Equal(RemoteControlScope.None, host.ScopeOf(Alice));
         Assert.Equal(RemoteControlScope.None, host.ScopeOf(Bob));
-        Assert.True(host.GamepadsPaused);
+        Assert.Empty(host.AllGrants);
         Assert.Equal(1, changed);
-        // Quem entra ou reconecta depois do pânico não ganha o controle de jogo sozinho.
-        Assert.False(host.EnsureGamepad(Alice, "Alice"));
         Assert.Equal(0, host.Apply(Alice, [RemoteInputEvent.PadEvent(new GamepadState(0x1000, 0, 0, 0, 0, 0, 0))], 0));
         Assert.Empty(pads.Created);
+        host.Tick(1_000);
+        Assert.Equal(RemoteControlScope.None, host.ScopeOf(Alice));
         // Sem nada para cortar, não avisa de novo.
         changed = 0;
         host.RevokeAll();
         Assert.Equal(0, changed);
-        host.ResumeGamepads();
-        Assert.False(host.GamepadsPaused);
-        Assert.True(host.EnsureGamepad(Alice, "Alice"));
+        // Só uma nova liberação de quem transmite devolve (e só o que foi escolhido).
+        host.Grant(Alice, "Alice", RemoteControlScope.Gamepad);
         Assert.Equal(RemoteControlScope.Gamepad, host.ScopeOf(Alice));
+        Assert.Equal(RemoteControlScope.None, host.ScopeOf(Bob));
     }
 
     [Fact]
-    public void HostCutOfOnePersonIncludesTheGamepadAndGrantGivesItBack()
+    public void HostCutOfOnePersonIncludesTheGamepadAndGrantGivesBackOnlyWhatWasChosen()
     {
         using var host = NewHost(new Injector());
-        host.EnsureGamepad(Alice, "Alice");
-        host.EnsureGamepad(Bob, "Bob");
+        host.Grant(Alice, "Alice", RemoteControlScope.Gamepad);
+        host.Grant(Bob, "Bob", RemoteControlScope.Gamepad);
         host.Revoke(Alice, includeGamepad: true);
         Assert.Equal(RemoteControlScope.None, host.ScopeOf(Alice));
         Assert.Equal(RemoteControlScope.Gamepad, host.ScopeOf(Bob));
-        // Religar depois do pânico não devolve a quem o host cortou uma a uma.
-        host.ResumeGamepads();
-        Assert.False(host.EnsureGamepad(Alice, "Alice"));
         host.Grant(Alice, "Alice", RemoteControlScope.Mouse);
-        Assert.Equal(RemoteControlScope.Mouse | RemoteControlScope.Gamepad, host.ScopeOf(Alice));
+        Assert.Equal(RemoteControlScope.Mouse, host.ScopeOf(Alice));
     }
 
     [Fact]
-    public void UnsolicitedGamepadCannotPressTheXboxButton()
+    public void GamepadOnlyCannotPressTheXboxButton()
     {
         var pads = new Pads();
         using var host = NewHost(new Injector(), pads);
-        host.EnsureGamepad(Alice, "Alice");
+        host.Grant(Alice, "Alice", RemoteControlScope.Gamepad);
         // Guide (0x0400) abre a Game Bar e o Steam; 0x0800 não existe. A (0x1000) passa.
         host.Apply(Alice, [RemoteInputEvent.PadEvent(new GamepadState(0x1000 | 0x0400 | 0x0800, 0, 0, 0, 0, 0, 0))], 0);
         Assert.Equal((ushort)0x1000, pads.Created.Single().States.Single().Buttons);
         // Só o Guide: vira um controle parado, que nem cria o controle virtual de quem ainda não tem.
-        host.EnsureGamepad(Bob, "Bob");
+        host.Grant(Bob, "Bob", RemoteControlScope.Gamepad);
         host.Apply(Bob, [RemoteInputEvent.PadEvent(new GamepadState(0x0400, 0, 0, 0, 0, 0, 0))], 0);
         Assert.Single(pads.Created);
-        // Com o "sim" do host (mouse ou teclado), o botão Xbox vale.
-        host.Grant(Alice, "Alice", RemoteControlScope.Keyboard);
+        // Com mouse ou teclado também liberados, o botão Xbox vale.
+        host.Grant(Alice, "Alice", RemoteControlScope.Keyboard | RemoteControlScope.Gamepad);
         host.Apply(Alice, [RemoteInputEvent.PadEvent(new GamepadState(0x0400, 0, 0, 0, 0, 0, 0))], 1);
         Assert.Equal((ushort)0x0400, pads.Created[0].States[^1].Buttons);
     }
 
     [Fact]
-    public void UnsolicitedVirtualPadsAreCappedAndSpacedOut()
+    public void GamepadOnlyVirtualPadsAreCappedAndSpacedOut()
     {
         var pads = new Pads();
         using var host = NewHost(new Injector(), pads);
         var press = new GamepadState(0x1000, 0, 0, 0, 0, 0, 0);
         var people = Enumerable.Range(0, RemoteControlHost.MaxVirtualPads + 2).Select(_ => Guid.NewGuid()).ToList();
-        foreach (var id in people) host.EnsureGamepad(id, "x");
+        foreach (var id in people) host.Grant(id, "x", RemoteControlScope.Gamepad);
         // Todos apertam ao mesmo tempo: só um controle virtual nasce agora (um por segundo).
         foreach (var id in people) host.Apply(id, [RemoteInputEvent.PadEvent(press)], 0);
         Assert.Single(pads.Created);
@@ -308,10 +358,10 @@ public sealed class RemotePointerTests
     }
 
     [Fact]
-    public void ForgetRemovesEverythingIncludingTheGamepadBaseline()
+    public void ForgetRemovesEverythingIncludingTheGamepad()
     {
         using var host = NewHost(new Injector());
-        host.EnsureGamepad(Alice, "Alice");
+        host.Grant(Alice, "Alice", RemoteControlScope.Gamepad);
         host.Forget(Alice);
         Assert.Equal(RemoteControlScope.None, host.ScopeOf(Alice));
         host.Forget(Alice);
@@ -326,7 +376,8 @@ public sealed class RemotePointerTests
     public void RoleThatCannotControlGetsNoGamepadEither()
     {
         using var host = NewHost(new Injector(), authority: new Denied());
-        Assert.False(host.EnsureGamepad(Alice, "Alice"));
+        Assert.Equal(GrantOutcome.NotAllowed, host.Grant(Alice, "Alice", RemoteControlScope.Gamepad));
+        Assert.Equal(GrantOutcome.NotAllowed, host.SetGamepad(Alice, "Alice", true));
         Assert.Equal(RemoteControlScope.None, host.ScopeOf(Alice));
     }
 
@@ -401,10 +452,9 @@ public sealed class RemotePointerTests
     {
         var pads = new Pads();
         using var host = NewHost(new Injector(), pads);
-        host.EnsureGamepad(Alice, "Alice");
-        host.EnsureGamepad(Bob, "Bob");
+        host.Grant(Alice, "Alice", RemoteControlScope.Gamepad);
+        host.Grant(Bob, "Bob", RemoteControlScope.Gamepad);
         host.RevokeAll();
-        Assert.True(host.GamepadsPaused);
         Assert.Equal(0, host.Apply(Alice, [RemoteInputEvent.PadEvent(SomePad)], 0));
 
         Assert.Equal(GrantOutcome.Granted, host.SetGamepad(Alice, "Alice", true));
@@ -412,10 +462,8 @@ public sealed class RemotePointerTests
         Assert.Equal(1, host.Apply(Alice, [RemoteInputEvent.PadEvent(SomePad)], 10));
         Assert.Single(pads.Created);
         Assert.Single(pads.Created[0].States);
-        // Bob continua cortado: o pânico ainda vale para ele.
-        Assert.False(host.EnsureGamepad(Bob, "Bob"));
+        // Bob continua cortado.
         Assert.Equal(RemoteControlScope.None, host.ScopeOf(Bob));
-        Assert.True(host.GamepadsPaused);
     }
 
     [Fact]
@@ -423,13 +471,13 @@ public sealed class RemotePointerTests
     {
         var injector = new Injector();
         using var host = NewHost(injector);
-        host.EnsureGamepad(Alice, "Alice");
+        host.Grant(Alice, "Alice", RemoteControlScope.Gamepad);
         host.Revoke(Alice, includeGamepad: true);
-        Assert.False(host.EnsureGamepad(Alice, "Alice"));
+        Assert.Equal(0, host.Apply(Alice, [RemoteInputEvent.PadEvent(SomePad)], 0));
         host.SetGamepad(Alice, "Alice", true);
         Assert.Equal(RemoteControlScope.Gamepad, host.ScopeOf(Alice));
         // Cortar só o mouse e o teclado depois não leva o controle de jogo que o host escolheu.
-        host.Grant(Alice, "Alice", RemoteControlScope.Mouse);
+        host.Grant(Alice, "Alice", RemoteControlScope.Mouse | RemoteControlScope.Gamepad);
         host.Revoke(Alice);
         Assert.Equal(RemoteControlScope.Gamepad, host.ScopeOf(Alice));
     }
@@ -439,7 +487,7 @@ public sealed class RemotePointerTests
     {
         var pads = new Pads();
         using var host = NewHost(new Injector(), pads);
-        host.Grant(Alice, "Alice", Pc);
+        host.Grant(Alice, "Alice", Pc | RemoteControlScope.Gamepad);
         host.Apply(Alice, [RemoteInputEvent.PadEvent(SomePad)], 0);
         Assert.Single(pads.Created);
         host.SetGamepad(Alice, "Alice", false);
@@ -449,7 +497,7 @@ public sealed class RemotePointerTests
         // O pacote de controle de jogo não passa mais, e ele não volta sozinho.
         Assert.Equal(0, host.Apply(Alice, [RemoteInputEvent.PadEvent(SomePad)], 5));
         Assert.Equal(before, pads.Created[0].States.Count);
-        Assert.False(host.EnsureGamepad(Alice, "Alice"));
+        host.Tick(1_000);
         Assert.Equal(Pc, host.ScopeOf(Alice));
         // Mouse e teclado seguem valendo.
         Assert.Equal(1, host.Apply(Alice, [RemoteInputEvent.Move(10, 10)], 6));
@@ -459,7 +507,7 @@ public sealed class RemotePointerTests
     public void TurningTheGamepadOffForSomeoneWithOnlyTheGamepadCutsThemAndTheCargoStillDecidesOnTurningItOn()
     {
         using var host = NewHost(new Injector());
-        host.EnsureGamepad(Alice, "Alice");
+        host.Grant(Alice, "Alice", RemoteControlScope.Gamepad);
         host.SetGamepad(Alice, "Alice", false);
         Assert.Equal(RemoteControlScope.None, host.ScopeOf(Alice));
         using var strict = NewHost(new Injector(), authority: new Nobody());

@@ -1,8 +1,9 @@
-# Plano de melhorias (estado na 1.4.1)
+# Plano de melhorias (estado na 1.8.0, em revisão)
 
-Este arquivo registra o estado real de cada item do plano consolidado depois da 1.3.0. "Feito" quer dizer implementado,
-com testes automatizados e passando no CI do Windows. Nada aqui foi testado entre PCs reais ainda: o que depende disso
-está em [ROADMAP.md](ROADMAP.md), na parte "Ainda não testado".
+Este arquivo registra o estado real de cada item do plano consolidado depois da 1.3.0, revisto contra o código da
+1.8.0 (branch de revisão; a versão estável é a 1.7.8). "Feito" quer dizer implementado, com testes automatizados e
+passando no CI do Windows. Nada aqui foi testado entre PCs reais ainda: o que depende disso está em
+[ROADMAP.md](ROADMAP.md), na parte "Ainda não testado", e, para a 1.8.0, em [NOTAS-1.8.0.md](NOTAS-1.8.0.md).
 
 Legenda: **Feito** · **Parcial** (uma parte entrou, o resto está descrito) · **Avaliado** (estudado e documentado, sem
 código) · **Pendente**.
@@ -15,6 +16,29 @@ código) · **Pendente**.
   chave é lido normalmente, e ela some no próximo salvamento.
 - O servidor ScreenFlow (1.4.1) é um PC seu, alcançado pelo Tailscale, pelo Radmin VPN ou pela rede local. O guia está
   em [SERVIDOR.md](SERVIDOR.md). O servidor público na internet, com contas, continua só no plano (no fim do guia).
+
+## Feito na 1.8.0 (em revisão)
+
+- **Central de notificações — Feito** ([NOTIFICACOES.md](NOTIFICACOES.md)): histórico cifrado, não lidas, agrupamento,
+  destinos, notificação nativa do Windows e Não perturbar (pelo status). Toast e balão só validados no CI de compilação,
+  não em Windows real com o app instalado.
+- **Chamadas privadas e salas privadas de voz — Feito, só com sala ou servidor em comum** ([CHAMADAS.md](CHAMADAS.md)).
+- **Segurança — Feito** ([SEGURANCA.md](SEGURANCA.md)): `host-auth-v1` com TOFU, limites antes da autenticação, firewall
+  com uma regra por porta, controle remoto aprovado um a um e com prazo, atualizador pelo repositório `Morfy3D/ScreenFlow`.
+- **Mídia e rede — Feito**: controle adaptativo com jitter, RTT por viewer e histerese; orçamento de retransmissão por
+  viewer; limites do remontador; recuperação de captura e de áudio; mídia UDP em IPv6 dual-mode (a medição e os números
+  estão em [OPTIMIZATION-REPORT.md](OPTIMIZATION-REPORT.md); o que depende de Windows ou rede real está lá marcado).
+- **Pendências reais que ficaram** (nenhuma é promessa de versão):
+  - **Cifrar o canal de controle TCP (`control-seal-v1`)**: chat, nomes e pedidos do canal de controle ainda vão em claro
+    depois do handshake. O desenho está em [SEGURANCA.md](SEGURANCA.md); precisa de teste de ponta a ponta com a 1.7.x.
+  - **Servidor embutido assinar o handshake**: o `StreamRelay` não assina o Challenge nem o `PublishAccepted`, e quem
+    assiste por ele depende só da senha do servidor.
+  - **IPv6 no resto do app**: a sala UDP 47802, a descoberta (broadcast) e os listeners TCP continuam só em IPv4.
+  - **Chamadas pela internet**: exigem sinalização, STUN/ICE e TURN externos, que o projeto não tem
+    ([CHAMADAS.md](CHAMADAS.md)).
+  - **Virtualizar a lista do chat**: as mensagens são desenhadas por um `ItemsControl` comum, sem virtualização.
+  - Do [OPTIMIZATION-REPORT.md](OPTIMIZATION-REPORT.md): entregar o frame remontado com buffer do pool, alocações do
+    `Packetizer` e do pacer no host, contagem de bytes enviados por viewer e `CameraLoop` recriando o `GpuDevice`.
 
 ## O que já estava pronto e foi preservado
 
@@ -62,7 +86,7 @@ código) · **Pendente**.
 
 ## Backlog em ordem
 
-1. **Validação em PCs reais — Pendente.** Precisa do Kayky e de outros PCs. A lista do que testar está no ROADMAP.
+1. **Validação em PCs reais — Pendente.** Precisa do Kayky e de outros PCs. A lista do que testar está no ROADMAP e, para a 1.8.0, em [NOTAS-1.8.0.md](NOTAS-1.8.0.md).
 2. **Sala privada — Feito.**
    - Convite com código `SF1-…`, independente do PIN e da aprovação da transmissão.
    - "Só quem eu aprovar", lista de permitidos, remover da sala e bloquear alguém só para você.
@@ -105,15 +129,22 @@ código) · **Pendente**.
    - Quando o Windows recusa abrir o instalador, o erro é claro.
    - Testes cobrem as URLs aceitas, o checksum e o tamanho. O download real é exercitado só na atualização de verdade.
    - Assinar o instalador exige um certificado de assinatura de código, que é uma compra do Kayky.
-7. **Chat: busca, respostas, editar e remover, fixados, galeria — Pendente.**
+7. **Chat: busca, respostas, editar e remover, fixados, galeria — Parcial.** Existem respostas, fixar mensagem, reações,
+   excluir e "digitando" (1.6.0 e 1.7.0). Continuam pendentes a busca no histórico, editar a mensagem e a galeria de
+   imagens e arquivos. A lista do chat ainda não é virtualizada.
 8. **Perfis de transmissão e favoritos de hosts — Pendente.**
-9. **Câmera sobreposta arrastável e redimensionável — Pendente.**
+9. **Câmera sobreposta arrastável e redimensionável — Feito na 1.7.5** (`CameraPipLayout`: posição e tamanho em fração
+   do player, guardados por quem assiste).
 10. **Notificações por categoria, não perturbe, iniciar com o Windows, idioma, busca nas Configurações, atalhos —
-    Pendente.**
+    Parcial.** Notificações por categoria, Não perturbar (status) e a central saíram na 1.8.0; iniciar com o Windows e
+    os atalhos globais já existem (`StartWithWindows`, `GlobalHotkeys`). Continuam pendentes o idioma e a busca nas
+    Configurações.
 11. **Acessibilidade — Pendente.** Na 1.4.0, a barra de minutagem também funciona pelo teclado (← → J L) e o seletor de
     área tem nome para o leitor de tela. Uma revisão geral (leitor de tela, contraste, ordem do Tab) fica para depois.
-12. **Pacote de diagnóstico sem dados pessoais — Pendente.**
-13. **Dividir HostSession, RoomService e code-behind — Pendente.** Os pedaços novos da 1.4.0 já entraram separados:
+12. **Pacote de diagnóstico sem dados pessoais — Pendente.** Existe o `--diagnostico` (relatório em
+    `%LOCALAPPDATA%\ScreenFlow\logs`), mas não há um pacote que tire IPs, nomes e caminhos antes de compartilhar.
+13. **Dividir HostSession, RoomService e code-behind — Parcial.** `HostSession` já é uma classe parcial em arquivos
+    separados (`Pacing`, `Security`, `Server`) e o `NetworkRoom` também, mas a lógica continua nelas. Os pedaços novos da 1.4.0 já entraram separados:
     `MediaSeek`, `MediaBindingRules`, `PrivateRoom`, `PushToTalk`, `CaptureArea`, `CaptureCrop` e `UpdateIntegrity`.
     Uma divisão maior pede testes entre PCs reais antes, para não quebrar nada.
 14. **Gravação e replay — Pendente (sem avaliação ainda).**

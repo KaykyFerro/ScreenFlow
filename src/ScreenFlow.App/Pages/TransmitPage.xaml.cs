@@ -76,7 +76,6 @@ public partial class TransmitPage : UserControl, IShellPage
         ViewerList.ItemsSource = _viewerRows;
         AppsList.ItemsSource = _apps;
         AppServices.RemoteControl.Changed += UpdateRemoteControlButton;
-        AppServices.RemoteControl.RequestArrived += OnRemoteControlRequested;
         QualityCombo.Fill(Resolution.All.Select(r => new Choice<Resolution>(r, $"{r.Label} · {r.Width} × {r.Height}")));
         FpsCombo.Fill(Quality.FrameRates.Select(f => new Choice<int>(f, $"{f} FPS")));
         CameraQualityCombo.Fill(OverviewPage.CameraQualities);
@@ -1044,8 +1043,17 @@ public partial class TransmitPage : UserControl, IShellPage
                 ServerAccess: scope?.StreamAccessFor(scope.SelfId),
                 MemberGate: scope is null ? null : scope.CheckViewer);
 
-            var session = new HostSession(options) { ApprovalHandler = RequestApprovalAsync, SelfViewToken = SelfViewToken };
+            // (Segurança) Identity: o Challenge vai assinado com a chave deste PC (a mesma da presença) para quem assiste conferir.
+            var session = new HostSession(options) { ApprovalHandler = RequestApprovalAsync, SelfViewToken = SelfViewToken, Identity = AppServices.Signer };
             session.StatusChanged += message => Dispatcher.BeginInvoke(() => StateText.Text = message);
+            // (1.8.0) A janela/monitor transmitido sumiu e a captura não voltou: quem assiste já recebeu o aviso de fim; aqui a
+            // transmissão é encerrada de verdade (sem ficar "ao vivo" com o pipeline parado) e quem transmite é avisado.
+            session.CaptureLost += message => Dispatcher.BeginInvoke(async () =>
+            {
+                if (_session != session) return;
+                _shell.Toast(message, ToastKind.Warning);
+                await StopAsync(StopKind.Ended);
+            });
             session.ViewersChanged += () => Dispatcher.BeginInvoke(RefreshViewers);
             session.StatisticsUpdated += stats => Dispatcher.BeginInvoke(() => ShowStatistics(stats));
             session.BandwidthMeasured += (name, mbps) => Dispatcher.BeginInvoke(() => OnBandwidthMeasured(name, mbps));
@@ -1582,20 +1590,13 @@ public partial class TransmitPage : UserControl, IShellPage
     {
         var service = AppServices.RemoteControl;
         RemoteControlButton.Visibility = service.ScreenLive ? Visibility.Visible : Visibility.Collapsed;
-        var asked = service.Requests.Count;
-        var controlling = service.Grants.Count;
+        var asked = service.Pending.Count;
+        var controlling = service.AllGrants.Count;
         RemoteControlButton.Content = asked > 0 ? $"Controle remoto · {asked} {(asked == 1 ? "pedido" : "pedidos")}"
             : controlling > 0 ? "Controle remoto · em uso"
             : "Controle remoto";
         if (asked > 0 || controlling > 0) RemoteControlButton.SetResourceReference(Control.ForegroundProperty, asked > 0 ? "Amber" : "AccentText");
         else RemoteControlButton.ClearValue(Control.ForegroundProperty);
-    }
-
-    private void OnRemoteControlRequested(string name)
-    {
-        if (Windows.RemoteControlDialog.IsOpen) return;
-        _shell.Toast($"{name} pediu para controlar o seu PC. Só você libera.", ToastKind.Info, "Ver pedido",
-            () => Windows.RemoteControlDialog.Show(Window.GetWindow(this)));
     }
 
     private void Kick_Click(object sender, RoutedEventArgs e)

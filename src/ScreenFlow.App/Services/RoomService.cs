@@ -689,6 +689,8 @@ public sealed class RoomService
         _talkKey?.Dispose();
         _talkKey = null;
         if (_saveTimer.IsEnabled) SaveSpacesNow();
+        // (1.8.0) Uma chamada em andamento é encerrada (e a outra pessoa avisada) antes de os servidores fecharem.
+        AppServices.Call.Stop();
         foreach (var server in AllServers) await server.StopAsync();
         AppServices.Direct.Stop();
         AppServices.Files.Stop();

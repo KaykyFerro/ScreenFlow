@@ -61,6 +61,11 @@ public static class AppServices
     /// <summary>(1.5.0) As mensagens diretas (chat privado, cifrado só para a outra pessoa). Criadas na thread da interface.</summary>
     public static DirectService Direct => _direct ??= new DirectService(System.Windows.Threading.Dispatcher.CurrentDispatcher);
 
+    private static CallService? _call;
+
+    /// <summary>(1.8.0) As chamadas privadas 1:1 e as salas privadas de voz com convite. Criadas na thread da interface.</summary>
+    public static CallService Call => _call ??= new CallService(System.Windows.Threading.Dispatcher.CurrentDispatcher);
+
     private static FileService? _files;
 
     /// <summary>(1.5.0) Os arquivos do chat (mandar e baixar direto de um PC para o outro). Criados na thread da interface.</summary>
@@ -99,6 +104,9 @@ public static class AppServices
         }
         return settings.FilesKey;
     }
+
+    /// <summary>(Segurança) As chaves de quem transmite fixadas na primeira conexão (TOFU), nas configurações.</summary>
+    public static HostKeyStore HostKeys { get; } = new();
 
     private static Core.Room.SpaceSigner? _signer;
     private static readonly object SignerGate = new();

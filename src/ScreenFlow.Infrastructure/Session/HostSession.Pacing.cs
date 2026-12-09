@@ -47,12 +47,16 @@ public sealed partial class HostSession
         private const int PacketOverhead = MediaHeader.Size + PacketCipher.TagSize + 28; // + IP/UDP
         private const long MaxQueuedBytes = 48L * 1024 * 1024;
 
+        /// <summary>Teto da fila urgente (retransmissões): 4 MB, uns 3 frames 4K inteiros. Passou, apaga as mais antigas.</summary>
+        private const long MaxUrgentBytes = 4L * 1024 * 1024;
+
         private readonly MediaSender _sender;
         private readonly object _gate = new();
         private readonly AutoResetEvent _work = new(false);
         private readonly PacedQueue<Item> _queue;
         private readonly Thread _thread;
         private volatile bool _stopped;
+        private long _lastUrgentLogMs;
 
         public Pacer(MediaSender sender, double bytesPerSecond)
         {
@@ -89,10 +93,17 @@ public sealed partial class HostSession
 
         public void EnqueueRetransmission(RemoteViewer viewer, IEnumerable<MediaChunk> chunks)
         {
+            int dropped;
             lock (_gate)
             {
                 var now = MediaClock.Now;
                 foreach (var chunk in chunks) _queue.EnqueueUrgent(new Item(viewer, chunk, true), chunk.Payload.Length + PacketOverhead, now);
+                dropped = _queue.TrimUrgentTo(MaxUrgentBytes);
+            }
+            if (dropped > 0 && Environment.TickCount64 - _lastUrgentLogMs > 5000)
+            {
+                _lastUrgentLogMs = Environment.TickCount64;
+                Log.Warn($"Ritmo de envio: {dropped} retransmissões antigas descartadas (fila urgente acima de {MaxUrgentBytes / 1024 / 1024} MB).");
             }
             _work.Set();
         }
@@ -100,28 +111,51 @@ public sealed partial class HostSession
         private void Run()
         {
             var batch = new List<Item>(64);
+            var failures = 0;
             while (!_stopped)
             {
-                TimeSpan wait;
-                batch.Clear();
-                lock (_gate)
+                try
                 {
-                    var now = MediaClock.Now;
-                    _queue.Take(now, batch);
-                    wait = _queue.Wait(now);
-                }
+                    TimeSpan wait;
+                    batch.Clear();
+                    lock (_gate)
+                    {
+                        var now = MediaClock.Now;
+                        _queue.Take(now, batch);
+                        wait = _queue.Wait(now);
+                    }
 
-                foreach (var item in batch)
+                    foreach (var item in batch)
+                    {
+                        // Um pacote ruim (viewer que saiu e teve o cifrador descartado, socket fechado) não derruba o
+                        // processo nem o envio dos outros: uma exceção aqui numa thread própria encerraria o app.
+                        try
+                        {
+                            var viewer = item.Viewer;
+                            if (viewer.State != ViewerState.Streaming) continue;
+                            // O servidor (1.4.1) tem um socket próprio, que sai pela rede que chega nele.
+                            (viewer.Sender ?? _sender).Send(viewer.Cipher, ref viewer.PacketCounter, item.Chunk, viewer.MediaAddress, item.Retransmit);
+                        }
+                        catch (Exception exception) when (!_stopped)
+                        {
+                            if (++failures <= 5 || failures % 1000 == 0) Log.Warn($"Ritmo de envio: pacote descartado ({failures}): {exception.Message}");
+                        }
+                    }
+
+                    if (wait == Timeout.InfiniteTimeSpan) _work.WaitOne(250);
+                    else if (wait.TotalMilliseconds >= 1) _work.WaitOne(wait);
+                    else if (wait > TimeSpan.Zero) Thread.Yield();
+                }
+                catch (ObjectDisposedException) when (_stopped)
                 {
-                    var viewer = item.Viewer;
-                    if (viewer.State != ViewerState.Streaming) continue;
-                    // O servidor (1.4.1) tem um socket próprio, que sai pela rede que chega nele.
-                    (viewer.Sender ?? _sender).Send(viewer.Cipher, ref viewer.PacketCounter, item.Chunk, viewer.MediaAddress, item.Retransmit);
+                    return;
                 }
-
-                if (wait == Timeout.InfiniteTimeSpan) _work.WaitOne(250);
-                else if (wait.TotalMilliseconds >= 1) _work.WaitOne(wait);
-                else if (wait > TimeSpan.Zero) Thread.Yield();
+                catch (Exception exception)
+                {
+                    // Falha na própria fila: registra, espera um pouco (sem laço apertado) e segue.
+                    Log.Error("Falha no ritmo de envio", exception);
+                    Thread.Sleep(50);
+                }
             }
         }
 
@@ -129,8 +163,9 @@ public sealed partial class HostSession
         {
             _stopped = true;
             _work.Set();
-            _thread.Join(1000);
-            _work.Dispose();
+            // Só descarta o evento depois que a thread terminou: ela ainda espera nele.
+            if (_thread.Join(TimeSpan.FromSeconds(3))) _work.Dispose();
+            else Log.Warn("Ritmo de envio não terminou em 3 s; o evento fica para o coletor.");
         }
 
         private readonly record struct Item(RemoteViewer Viewer, MediaChunk Chunk, bool Retransmit);

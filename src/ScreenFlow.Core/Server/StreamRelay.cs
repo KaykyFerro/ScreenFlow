@@ -30,7 +30,8 @@ public sealed class StreamRelay : IAsyncDisposable
     private readonly ServerOptions _options;
     private readonly ConcurrentDictionary<Guid, RelayedStream> _streams = new();
     private readonly ConcurrentDictionary<SocketAddress, RelayedStream> _sources = new();
-    private readonly ConcurrentDictionary<string, (DateTimeOffset Start, int Count)> _failures = new();
+    private readonly FailureThrottle _failures = new();
+    private readonly ConnectionGate _handshakes = new();
     private readonly CancellationTokenSource _cancellation = new();
     private readonly object _gate = new();
     private TcpListener? _listener;
@@ -41,6 +42,18 @@ public sealed class StreamRelay : IAsyncDisposable
     private Task? _timerLoop;
 
     public StreamRelay(ServerOptions options) => _options = options;
+
+    /// <summary>
+    /// (Segurança) Prazo de quem conecta até o servidor mandar o Challenge (o Publish ou o Hello, e as respostas): quem fica
+    /// parado é derrubado. Interno para os testes usarem um prazo curto.
+    /// </summary>
+    internal TimeSpan HandshakeTimeout { get; init; } = TimeSpan.FromSeconds(20);
+
+    /// <summary>Depois do Challenge, quanto tempo a pessoa tem para mandar a prova (dá tempo de digitar a senha).</summary>
+    internal TimeSpan PasswordTimeout { get; init; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>Quantos handshakes estão em andamento (para os testes e o console).</summary>
+    internal int PendingHandshakes => _handshakes.Active;
 
     /// <summary>A porta TCP de verdade (com a porta 0 nas opções, a que o sistema escolheu).</summary>
     public int ControlPort => (_listener?.LocalEndpoint as IPEndPoint)?.Port ?? _options.ControlPort;
@@ -99,27 +112,38 @@ public sealed class StreamRelay : IAsyncDisposable
             catch (OperationCanceledException) { break; }
             catch (ObjectDisposedException) { break; }
             catch (SocketException exception) { Log.Warn($"Servidor: accept: {exception.Message}"); continue; }
-            _ = Task.Run(() => HandleConnectionAsync(client, token));
+            // (Segurança) Handshakes demais ao mesmo tempo (no total ou do mesmo IP): fecha na hora.
+            var address = (client.Client.RemoteEndPoint as IPEndPoint)?.Address ?? IPAddress.None;
+            if (_handshakes.TryEnter(address) is not { } lease)
+            {
+                Log.Debug($"Servidor: conexão de {address} recusada: handshakes demais ao mesmo tempo.");
+                client.Dispose();
+                continue;
+            }
+            _ = Task.Run(() => HandleConnectionAsync(client, lease, token));
         }
     }
 
-    private async Task HandleConnectionAsync(TcpClient client, CancellationToken token)
+    private async Task HandleConnectionAsync(TcpClient client, ConnectionGate.Lease lease, CancellationToken token)
     {
         client.NoDelay = true;
         var remote = (IPEndPoint)client.Client.RemoteEndPoint!;
+        // (Segurança) Um prazo para o handshake inteiro, leituras e escritas, contado desde a conexão (estendido uma vez, no
+        // Challenge, para dar tempo de digitar a senha).
+        using var handshake = CancellationTokenSource.CreateLinkedTokenSource(token);
+        handshake.CancelAfter(HandshakeTimeout);
+        var pending = new Handshake(handshake, lease);
         try
         {
             var stream = client.GetStream();
-            using var handshake = CancellationTokenSource.CreateLinkedTokenSource(token);
-            handshake.CancelAfter(TimeSpan.FromSeconds(15));
-            var first = await ControlFraming.ReadAsync(stream, handshake.Token).ConfigureAwait(false);
+            var first = await ControlFraming.ReadAsync(stream, ControlFraming.HandshakeMaximumMessageBytes, handshake.Token).ConfigureAwait(false);
             switch (first)
             {
                 case PublishMessage publish:
-                    await HandlePublisherAsync(client, stream, remote, publish, token).ConfigureAwait(false);
+                    await HandlePublisherAsync(client, stream, remote, publish, pending, token).ConfigureAwait(false);
                     break;
                 case HelloMessage hello:
-                    await HandleSubscriberAsync(client, stream, remote, hello, token).ConfigureAwait(false);
+                    await HandleSubscriberAsync(client, stream, remote, hello, pending, token).ConfigureAwait(false);
                     break;
             }
         }
@@ -134,24 +158,30 @@ public sealed class StreamRelay : IAsyncDisposable
         }
         finally
         {
+            lease.Dispose();
             client.Dispose();
         }
     }
 
+    /// <summary>O prazo e a vaga do handshake de uma conexão (a vaga é devolvida quando a prova confere).</summary>
+    private sealed record Handshake(CancellationTokenSource Timeout, ConnectionGate.Lease Lease)
+    {
+        public CancellationToken Token => Timeout.Token;
+    }
+
     /// <summary>Confere a senha do servidor (Challenge/Auth) e devolve o segredo ECDH, ou null se recusou.</summary>
-    private async Task<(byte[] Secret, byte[] Transcript)?> AuthenticateAsync(NetworkStream stream, string ip, string peerPublicKey, string hostName, CancellationToken token)
+    private async Task<(byte[] Secret, byte[] Transcript)?> AuthenticateAsync(NetworkStream stream, string ip, string peerPublicKey, string hostName, Handshake handshake)
     {
         if (IsThrottled(ip))
         {
-            await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.Throttled, "Muitas tentativas com a senha errada. Aguarde um minuto."), token).ConfigureAwait(false);
+            await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.Throttled, "Muitas tentativas com a senha errada. Aguarde um minuto."), handshake.Token).ConfigureAwait(false);
             return null;
         }
         using var exchange = new KeyExchange();
         var nonce = SessionCrypto.CreateNonce();
-        await ControlFraming.WriteAsync(stream, new ChallengeMessage(hostName, exchange.PublicKey, nonce, _options.HasPassword), token).ConfigureAwait(false);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(60)); // dá tempo de digitar a senha
-        if (await ControlFraming.ReadAsync(stream, timeout.Token).ConfigureAwait(false) is not AuthMessage auth) return null;
+        await ControlFraming.WriteAsync(stream, new ChallengeMessage(hostName, exchange.PublicKey, nonce, _options.HasPassword), handshake.Token).ConfigureAwait(false);
+        handshake.Timeout.CancelAfter(PasswordTimeout); // dá tempo de digitar a senha
+        if (await ControlFraming.ReadAsync(stream, ControlFraming.HandshakeMaximumMessageBytes, handshake.Token).ConfigureAwait(false) is not AuthMessage auth) return null;
         byte[] secret;
         try { secret = exchange.DeriveSharedSecret(peerPublicKey); }
         catch (Exception exception) when (exception is FormatException or CryptographicException) { return null; }
@@ -161,38 +191,40 @@ public sealed class StreamRelay : IAsyncDisposable
             CryptographicOperations.ZeroMemory(secret);
             RegisterFailure(ip);
             Log.Warn($"Servidor: senha errada de {ip}.");
-            await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.WrongPin, "Senha do servidor incorreta."), token).ConfigureAwait(false);
+            await ControlFraming.WriteAsync(stream, new RejectedMessage(RejectedMessage.WrongPin, "Senha do servidor incorreta."), handshake.Token).ConfigureAwait(false);
             return null;
         }
-        _failures.TryRemove(ip, out _);
+        _failures.Reset(ip);
+        // A senha conferiu: a vaga do limite de handshakes fica livre.
+        handshake.Lease.Dispose();
         return (secret, transcript);
     }
 
     // ───────────────────────── Quem transmite ─────────────────────────
 
-    private async Task HandlePublisherAsync(TcpClient client, NetworkStream net, IPEndPoint remote, PublishMessage publish, CancellationToken token)
+    private async Task HandlePublisherAsync(TcpClient client, NetworkStream net, IPEndPoint remote, PublishMessage publish, Handshake pending, CancellationToken token)
     {
         var ip = remote.Address.ToString();
         if (publish.Protocol != AppInfo.ProtocolVersion)
         {
             await ControlFraming.WriteAsync(net, new RejectedMessage(RejectedMessage.VersionMismatch,
-                $"Versões diferentes do ScreenFlow (servidor {AppInfo.DisplayVersion}, você {publish.AppVersion}). Atualize os dois."), token).ConfigureAwait(false);
+                $"Versões diferentes do ScreenFlow (servidor {AppInfo.DisplayVersion}, você {publish.AppVersion}). Atualize os dois."), pending.Token).ConfigureAwait(false);
             return;
         }
         if (!Guid.TryParse(publish.StreamId, out var id) || id == Guid.Empty) return;
         if (!_streams.ContainsKey(id) && _streams.Count >= _options.MaxStreams)
         {
-            await ControlFraming.WriteAsync(net, new RejectedMessage(RejectedMessage.Busy, $"O servidor já tem {_options.MaxStreams} transmissões."), token).ConfigureAwait(false);
+            await ControlFraming.WriteAsync(net, new RejectedMessage(RejectedMessage.Busy, $"O servidor já tem {_options.MaxStreams} transmissões."), pending.Token).ConfigureAwait(false);
             return;
         }
         // Enquanto a transmissão existe (no ar ou esperando voltar), só o mesmo PC pode transmitir com o mesmo id.
         if (_streams.TryGetValue(id, out var current) && current.LastAddress is { } last && !last.Equals(remote.Address))
         {
-            await ControlFraming.WriteAsync(net, new RejectedMessage(RejectedMessage.Busy, "Outro PC já está transmitindo com este id no servidor."), token).ConfigureAwait(false);
+            await ControlFraming.WriteAsync(net, new RejectedMessage(RejectedMessage.Busy, "Outro PC já está transmitindo com este id no servidor."), pending.Token).ConfigureAwait(false);
             return;
         }
         var hostName = CleanName(publish.HostName, ip);
-        if (await AuthenticateAsync(net, ip, publish.PublicKey, _options.Name, token).ConfigureAwait(false) is not { } auth) return;
+        if (await AuthenticateAsync(net, ip, publish.PublicKey, _options.Name, pending).ConfigureAwait(false) is not { } auth) return;
         CryptographicOperations.ZeroMemory(auth.Secret);
         await ControlFraming.WriteAsync(net, new PublishAcceptedMessage(_options.Name, AppInfo.DisplayVersion), token).ConfigureAwait(false);
 
@@ -204,7 +236,7 @@ public sealed class StreamRelay : IAsyncDisposable
             audience.MaxWidth, audience.MaxHeight, audience.MaxFps, MediaPort, exchange.PublicKey, [.. StreamModes.ViewerFeatures]), token).ConfigureAwait(false);
         using var handshake = CancellationTokenSource.CreateLinkedTokenSource(token);
         handshake.CancelAfter(TimeSpan.FromSeconds(15));
-        var reply = await ControlFraming.ReadAsync(net, handshake.Token).ConfigureAwait(false);
+        var reply = await ControlFraming.ReadAsync(net, ControlFraming.HandshakeMaximumMessageBytes, handshake.Token).ConfigureAwait(false);
         if (reply is RejectedMessage refused)
         {
             Log.Warn($"Servidor: {hostName} recusou o servidor: {refused.Message}");
@@ -218,7 +250,7 @@ public sealed class StreamRelay : IAsyncDisposable
         WelcomeMessage welcome;
         while (true)
         {
-            var message = await ControlFraming.ReadAsync(net, handshake.Token).ConfigureAwait(false);
+            var message = await ControlFraming.ReadAsync(net, ControlFraming.HandshakeMaximumMessageBytes, handshake.Token).ConfigureAwait(false);
             if (message is RejectedMessage rejected)
             {
                 Log.Warn($"Servidor: {hostName} recusou o servidor: {rejected.Message}");
@@ -356,13 +388,13 @@ public sealed class StreamRelay : IAsyncDisposable
 
     // ───────────────────────── Quem assiste ─────────────────────────
 
-    private async Task HandleSubscriberAsync(TcpClient client, NetworkStream net, IPEndPoint remote, HelloMessage hello, CancellationToken token)
+    private async Task HandleSubscriberAsync(TcpClient client, NetworkStream net, IPEndPoint remote, HelloMessage hello, Handshake pending, CancellationToken token)
     {
         var ip = remote.Address.ToString();
         if (hello.Protocol != AppInfo.ProtocolVersion)
         {
             await ControlFraming.WriteAsync(net, new RejectedMessage(RejectedMessage.VersionMismatch,
-                $"Versões diferentes do ScreenFlow (servidor {AppInfo.DisplayVersion}, você {hello.AppVersion}). Atualize os dois."), token).ConfigureAwait(false);
+                $"Versões diferentes do ScreenFlow (servidor {AppInfo.DisplayVersion}, você {hello.AppVersion}). Atualize os dois."), pending.Token).ConfigureAwait(false);
             return;
         }
         RelayedStream? relayed = null;
@@ -375,20 +407,20 @@ public sealed class StreamRelay : IAsyncDisposable
                 ? "Este servidor tem mais de uma transmissão: escolha uma na tela Assistir (precisa do ScreenFlow 1.4.1 ou mais novo)."
                 : "Essa transmissão não está mais no servidor.";
             // (1.5.0) "Não está aqui" tem código próprio: quem espera o host voltar continua esperando.
-            await ControlFraming.WriteAsync(net, new RejectedMessage(several ? RejectedMessage.Denied : RejectedMessage.NotFound, message), token).ConfigureAwait(false);
+            await ControlFraming.WriteAsync(net, new RejectedMessage(several ? RejectedMessage.Denied : RejectedMessage.NotFound, message), pending.Token).ConfigureAwait(false);
             return;
         }
         if (relayed.Mode == StreamMode.AudioOnly && !hello.Supports(StreamModes.FeatureAudioOnly))
         {
-            await ControlFraming.WriteAsync(net, new RejectedMessage(RejectedMessage.VersionMismatch, $"{relayed.HostName} está numa festa de música. Atualize o ScreenFlow para ouvir."), token).ConfigureAwait(false);
+            await ControlFraming.WriteAsync(net, new RejectedMessage(RejectedMessage.VersionMismatch, $"{relayed.HostName} está numa festa de música. Atualize o ScreenFlow para ouvir."), pending.Token).ConfigureAwait(false);
             return;
         }
         if (relayed.Subscribers.Count >= _options.MaxViewersPerStream)
         {
-            await ControlFraming.WriteAsync(net, new RejectedMessage(RejectedMessage.Busy, $"Já tem {_options.MaxViewersPerStream} pessoas assistindo {relayed.HostName} pelo servidor."), token).ConfigureAwait(false);
+            await ControlFraming.WriteAsync(net, new RejectedMessage(RejectedMessage.Busy, $"Já tem {_options.MaxViewersPerStream} pessoas assistindo {relayed.HostName} pelo servidor."), pending.Token).ConfigureAwait(false);
             return;
         }
-        if (await AuthenticateAsync(net, ip, hello.PublicKey, relayed.HostName, token).ConfigureAwait(false) is not { } auth) return;
+        if (await AuthenticateAsync(net, ip, hello.PublicKey, relayed.HostName, pending).ConfigureAwait(false) is not { } auth) return;
         var key = SessionCrypto.DeriveMediaKey(auth.Secret, auth.Transcript);
         CryptographicOperations.ZeroMemory(auth.Secret);
         var salt = RandomNumberGenerator.GetBytes(4);
@@ -533,7 +565,7 @@ public sealed class StreamRelay : IAsyncDisposable
         var socket = _media!;
         var buffer = new byte[16 * 1024];
         var plain = new byte[16 * 1024];
-        var from = new SocketAddress(AddressFamily.InterNetwork);
+        var from = MediaEndpoints.ReceiveBuffer(socket);
         socket.ReceiveTimeout = 250;
         while (!_cancellation.IsCancellationRequested)
         {
@@ -559,7 +591,7 @@ public sealed class StreamRelay : IAsyncDisposable
     private RelayedStream? Relearn(SocketAddress from, ReadOnlySpan<byte> packet, MediaHeader header)
     {
         IPEndPoint endpoint;
-        try { endpoint = (IPEndPoint)new IPEndPoint(IPAddress.Any, 0).Create(from); }
+        try { endpoint = MediaEndpoints.Normalize(from); } // o IPv4 mapeado do socket dual volta a IPv4 para comparar com upstream.Address
         catch { return null; }
         foreach (var relayed in _streams.Values)
         {
@@ -662,16 +694,9 @@ public sealed class StreamRelay : IAsyncDisposable
         return clean.Length > 0 ? clean : fallback;
     }
 
-    private bool IsThrottled(string ip)
-        => _failures.TryGetValue(ip, out var f) && f.Count >= 5 && DateTimeOffset.UtcNow - f.Start < TimeSpan.FromMinutes(1);
+    private bool IsThrottled(string ip) => _failures.IsThrottled(ip, DateTimeOffset.UtcNow);
 
-    private void RegisterFailure(string ip)
-    {
-        var now = DateTimeOffset.UtcNow;
-        _failures.AddOrUpdate(ip, _ => (now, 1), (_, f) => now - f.Start > TimeSpan.FromMinutes(1) ? (now, 1) : (f.Start, f.Count + 1));
-        if (_failures.Count > 1024)
-            foreach (var stale in _failures.Where(f => now - f.Value.Start > TimeSpan.FromMinutes(1)).Select(f => f.Key).ToList()) _failures.TryRemove(stale, out _);
-    }
+    private void RegisterFailure(string ip) => _failures.RegisterFailure(ip, DateTimeOffset.UtcNow);
 
     // ───────────────────────── Estado de cada transmissão ─────────────────────────
 
@@ -722,7 +747,7 @@ public sealed class StreamRelay : IAsyncDisposable
         public void Rebind(IPEndPoint media)
         {
             MediaEndPoint = media;
-            Source = media.Serialize();
+            Source = MediaEndpoints.Serialize(media);
         }
 
         public void Count(ulong packetNumber, int length)
@@ -775,7 +800,7 @@ public sealed class StreamRelay : IAsyncDisposable
             Name = name;
             Client = client;
             Stream = stream;
-            MediaAddress = media.Serialize();
+            MediaAddress = MediaEndpoints.Serialize(media);
             Cipher = cipher;
             Hello = hello;
             Address = address;
@@ -1120,7 +1145,8 @@ public sealed class StreamRelay : IAsyncDisposable
                 upstream.Clock.RoundTripMs + samples.Max(s => s.RoundTripMs),
                 Math.Min(upstream.InKbps, samples.Min(s => s.ReceivedKbps)),
                 samples.Min(s => s.DecodeFps),
-                samples.Max(s => s.LatencyMs));
+                samples.Max(s => s.LatencyMs),
+                samples.Max(s => s.JitterMs));
         }
 
         public ServerStreamInfo Info()

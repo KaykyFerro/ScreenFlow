@@ -7,6 +7,7 @@ using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Network;
 using ScreenFlow.Core.Server;
 using ScreenFlow.Core.Settings;
+using ScreenFlow.Infrastructure.Network;
 
 namespace ScreenFlow.App.Services;
 
@@ -187,6 +188,7 @@ public sealed class ServerService
                 server.Changed += OnHostedChanged;
                 _hosted = server;
                 _hostedWith = (name, password);
+                _ = EnsureServerFirewallAsync();
             }
             catch (SocketException exception) when (exception.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied)
             {
@@ -205,6 +207,22 @@ public sealed class ServerService
         if (version != _version) return;
         SetTarget(new ServerTarget("127.0.0.1", IPAddress.Loopback, AppInfo.DefaultServerControlPort, password, ThisPc: true), problem);
         HostedChanged?.Invoke();
+    }
+
+    private bool _firewallAsked;
+
+    /// <summary>
+    /// (Segurança) As portas do servidor (47810 TCP, 47811 e 47812 UDP) só são liberadas no firewall quando o servidor deste
+    /// PC liga. Se faltarem, o Windows pede permissão uma vez por vez que o app abre (a pessoa pode recusar).
+    /// </summary>
+    private async Task EnsureServerFirewallAsync()
+    {
+        if (_firewallAsked || !OperatingSystem.IsWindows()) return;
+        _firewallAsked = true;
+        var s = AppServices.Settings.Current;
+        if (await Task.Run(FirewallManager.ServerRulesExist) && !await Task.Run(FirewallManager.LegacyRuleExists)) return;
+        Log.Info("Servidor deste PC: liberando as portas do servidor no firewall.");
+        await Task.Run(() => FirewallManager.CreateRules(s.MediaPort, s.ControlPort, s.DiscoveryPort, s.FilePort, server: true));
     }
 
     private void OnHostedChanged()

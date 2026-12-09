@@ -83,6 +83,8 @@ public sealed partial class NetworkRoom : IAsyncDisposable
     private uint _presenceSequence;
     private volatile bool _inVoice;
     private volatile string _voiceChannel = RoomChannels.DefaultVoiceName;
+    /// <summary>(1.8.0) A cifra do áudio de cada chamada (pelo canal efêmero). Sem chave registrada, o canal de chamada fica mudo.</summary>
+    private readonly ConcurrentDictionary<string, CallMediaCipher> _callCiphers = new(StringComparer.OrdinalIgnoreCase);
     private volatile ValueList<RoomChannel> _createdChannels = ValueList<RoomChannel>.Empty;
     private readonly ConcurrentDictionary<Guid, float> _peerVolumes = new();
     // Sala privada e moderação (1.4.0).
@@ -633,6 +635,15 @@ public sealed partial class NetworkRoom : IAsyncDisposable
         PeersChanged?.Invoke();
     }
 
+    /// <summary>
+    /// (1.8.0) Registra (ou troca) o segredo do áudio da chamada <paramref name="callId"/>. Enquanto a voz está no canal da
+    /// chamada, cada quadro vai cifrado com ele, e quadros que não abrem com ele não tocam.
+    /// </summary>
+    public void SetCallKey(Guid callId, byte[] secret) => _callCiphers[CallChannels.For(callId)] = new CallMediaCipher(secret, callId, SelfId);
+
+    /// <summary>(1.8.0) Esquece o segredo da chamada (ela acabou).</summary>
+    public void ClearCallKey(Guid callId) => _callCiphers.TryRemove(CallChannels.For(callId), out _);
+
     /// <summary>Troca de canal de voz sem desligar o microfone (como clicar em outro canal no Discord).</summary>
     public void MoveVoice(string? channel)
     {
@@ -718,6 +729,13 @@ public sealed partial class NetworkRoom : IAsyncDisposable
     {
         if (!_inVoice || _deafened) return;
         var channel = _voiceChannel;
+        // (1.8.0) Canal de chamada: o quadro vai cifrado com o segredo dela (sem o segredo, nada sai).
+        if (CallChannels.IsCall(channel))
+        {
+            if (!_callCiphers.TryGetValue(channel, out var cipher)) return;
+            current = cipher.Seal(sequence, current, previous);
+            previous = [];
+        }
         Span<byte> packet = stackalloc byte[RoomPacket.HeaderSize + 7 + current.Length + previous.Length];
         var length = RoomPacket.WriteVoice(packet, SelfId, sequence, level, current, previous);
         var listeners = _peers.All().Where(peer => peer.Presence.InVoiceChannel(channel) && !peer.Presence.Deafened).ToList();
@@ -1176,6 +1194,13 @@ public sealed partial class NetworkRoom : IAsyncDisposable
         var peer = _peers.Touch(sender, from, now);
         // Só toca a voz de quem está no mesmo canal (uma versão antiga na "Geral" manda para todo mundo na voz dela).
         if (peer is null || !peer.Presence.InVoiceChannel(VoiceChannel)) return;
+        // (1.8.0) Canal de chamada: só toca o que abre com o segredo da chamada (quadros mexidos, repetidos ou de quem não tem a chave caem aqui).
+        if (VoiceChannel is { } mine && CallChannels.IsCall(mine))
+        {
+            if (!_callCiphers.TryGetValue(mine, out var cipher) || !cipher.TryOpen(sender, sequence, current, out var opened, out var reinforcement)) return;
+            current = opened;
+            previous = reinforcement;
+        }
         // (1.7.0) No Palco de um servidor, a voz de quem não pode falar não toca (nem acende como "falando").
         if (VoiceSpeakerAllowed is { } allowed && !allowed(sender)) return;
         peer.RecordVoice(level, now);

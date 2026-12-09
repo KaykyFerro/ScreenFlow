@@ -99,7 +99,7 @@ public static partial class SelfTest
                     var state = governanceA.State;
                     if (state.IsExcluded(member, DateTimeOffset.UtcNow)) return "Você foi expulso deste servidor por um tempo.";
                     return state.KeyOf(member) is { } known && !known.AsSpan().SequenceEqual(key) ? "A chave deste PC não é a que o servidor conhece para você." : null;
-                }));
+                })) { Identity = HostIdentity };
             await Task.Run(host.Start);
             var watchOk = await WatchAsync("127.0.0.3", ["127.0.0.1"], access, signerB, selfB, expectConnected: true, line);
             if (!watchOk) line("FALHOU: B (do servidor) não conseguiu assistir à transmissão só para membros.");

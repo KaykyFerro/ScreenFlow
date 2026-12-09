@@ -17,4 +17,10 @@ public interface ICaptureSource : IDisposable
 
     /// <summary>Disparado quando o tamanho da origem mudou e a captura precisa ser recriada.</summary>
     bool SizeChanged { get; }
+
+    /// <summary>
+    /// A origem acabou (janela fechada, monitor desligado): recriar a captura de nada adianta, só tentar de novo mais
+    /// tarde ou desistir. Separado de <see cref="SizeChanged"/>, que pede só uma captura nova do mesmo lugar.
+    /// </summary>
+    bool Lost => false;
 }

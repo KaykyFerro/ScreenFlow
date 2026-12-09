@@ -393,6 +393,9 @@ public sealed partial class RoomServer
     public byte[]? SigningKeyOf(Guid member)
         => _members?.KeyOf(member) ?? SpaceSigner.DecodePublicKey(_room?.SigningKeyOf(member));
 
+    /// <summary>(1.8.0) Só a chave fixada no cadastro do servidor (null fora de um servidor ou para quem não é membro).</summary>
+    public byte[]? PinnedSigningKeyOf(Guid member) => _members?.KeyOf(member);
+
     private delegate GovernanceEntry? GovernanceChange(SpaceGovernance governance, out string? problem);
 
     private string? Publish(GovernanceChange change)

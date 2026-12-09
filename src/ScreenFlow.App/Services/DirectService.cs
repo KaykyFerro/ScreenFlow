@@ -12,7 +12,7 @@ using ScreenFlow.Infrastructure.Room;
 namespace ScreenFlow.App.Services;
 
 /// <summary>Uma mensagem privada chegou sem ninguém ver (para o aviso e o som).</summary>
-public sealed record DirectArrival(Guid Peer, string Name, string Preview);
+public sealed record DirectArrival(Guid Peer, string Name, string Preview, ulong MessageId = 0);
 
 /// <summary>
 /// (1.5.0) As mensagens diretas na tela: a lista de conversas, a conversa aberta e os avisos. Quem manda, recebe e guarda
@@ -55,6 +55,9 @@ public sealed partial class DirectService : IDirectTransport
     public string? Problem { get; private set; }
 
     public bool IsAvailable => _chat is not null || _demo;
+
+    /// <summary>(1.8.0) O chat privado aberto (as chamadas usam o mesmo caminho e a mesma cifra). Null antes de abrir.</summary>
+    internal DirectChat? Chat => _chat;
 
     /// <summary>Mensagens privadas não lidas, somando as conversas.</summary>
     public int Unread => _demo ? Conversations.Sum(c => c.Unread) : _chat?.Store.Unread ?? 0;
@@ -127,9 +130,11 @@ public sealed partial class DirectService : IDirectTransport
             _chat.MessageChanged += OnMessageChanged;
             _chat.ContactChanged += OnContactChanged;
             _chat.FriendRequestReceived += OnFriendRequest;
+            _chat.FriendChangedByPeer += OnFriendChangedByPeer;
             _chat.RestoreOutbox();
             Rebuild();
             _timer.Start();
+            AppServices.Call.Start();
             if (_chat.PendingCount > 0) Log.Info($"Chat privado: {_chat.PendingCount} mensagem(ns) esperando para ir.");
         }
         catch (Exception exception)
@@ -169,7 +174,7 @@ public sealed partial class DirectService : IDirectTransport
     /// A sala em que a pessoa está agora anunciando esta chave: primeiro o servidor aberto, depois os outros e a sala da
     /// rede. Nunca manda para quem aparece com outra chave (pode ser alguém se passando pela pessoa).
     /// </summary>
-    private static RoomServer? Route(Guid peer, string identityKey)
+    internal static RoomServer? Route(Guid peer, string identityKey)
     {
         var room = AppServices.Room;
         if (room.Active.IdentityKeyOf(peer) == identityKey) return room.Active;
@@ -291,6 +296,8 @@ public sealed partial class DirectService : IDirectTransport
     public void MarkRead()
     {
         if (_current is not { } row || !IsShowing(row.Id)) return;
+        // (1.8.0) Ver a conversa também lê as notificações dela.
+        Notifications.Center.MarkReadByTarget(Core.Notifications.NotificationTarget.Direct(row.Id));
         if (_demo)
         {
             if (row.Unread == 0) return;
@@ -464,7 +471,7 @@ public sealed partial class DirectService : IDirectTransport
             return;
         }
         var name = _chat?.Store.Find(peer)?.Name ?? "Alguém";
-        MessageArrived?.Invoke(new DirectArrival(peer, name, DirectChat.Preview(record)));
+        MessageArrived?.Invoke(new DirectArrival(peer, name, DirectChat.Preview(record), record.Id));
     }
 
     private void OnContactChanged(Guid peer)

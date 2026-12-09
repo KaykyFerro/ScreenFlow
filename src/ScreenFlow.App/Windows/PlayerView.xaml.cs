@@ -1100,7 +1100,7 @@ public partial class PlayerView : UserControl
         if (_demo || _shuttingDown) return;
         var available = Session.ControlAvailable && _mode == StreamMode.Screen && Session.State == ConnectionState.Connected;
         var all = available ? Session.ControlScope : RemoteControlScope.None;
-        // Só mouse e teclado dependem do "sim" do host; o controle de jogo vale sempre.
+        // Mouse, teclado e controle de jogo dependem, cada um, do "sim" do host.
         var scope = PcScope(all);
         if (scope == RemoteControlScope.None && _capture is { Running: true }) _capture.Stop();
         // Com mouse e teclado em uso, a captura completa já leva o controle de jogo; senão, o controle de jogo anda sozinho.
@@ -1110,6 +1110,7 @@ public partial class PlayerView : UserControl
         var text = running ? $"Controlando ({Describe(scope)}) · Ctrl+Alt+Home para sair"
             : scope != RemoteControlScope.None ? $"Liberado: {Describe(scope)}. Clique no botão para controlar"
             : _controlNote == ControlGrantMessage.NoteNotAllowed ? "Seu cargo neste servidor não deixa pedir controle remoto"
+            : _controlNote == ControlGrantMessage.NoteDenied ? "Quem transmite recusou o pedido. Espere um minuto para pedir de novo"
             : _controlAsked ? "Pedido enviado: quem transmite decide"
             : _controlCut ? "Quem transmite cortou o controle"
             : _padCapture is { Running: true } ? "Controle de jogo ligado (mouse e teclado: peça ao host)"
@@ -1139,7 +1140,7 @@ public partial class PlayerView : UserControl
         if (scope != RemoteControlScope.None) _controlAsked = false;
         // Só a resposta mais nova vale (um "não pode" antigo some quando o host libera).
         _controlNote = note ?? (scope == RemoteControlScope.None ? null : _controlNote);
-        if (note == ControlGrantMessage.NoteNotAllowed) _controlAsked = false;
+        if (note is ControlGrantMessage.NoteNotAllowed or ControlGrantMessage.NoteDenied) _controlAsked = false;
         RefreshControl();
     }
 

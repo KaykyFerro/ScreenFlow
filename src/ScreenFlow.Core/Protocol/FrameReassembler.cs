@@ -1,8 +1,29 @@
+using System.Buffers;
 using System.Buffers.Binary;
 
 namespace ScreenFlow.Core.Protocol;
 
-public sealed record AssembledFrame(uint FrameId, byte[] Data, bool Keyframe, long TimestampUs, bool AfterGap);
+public sealed record AssembledFrame(uint FrameId, byte[] Data, bool Keyframe, long TimestampUs, bool AfterGap)
+{
+    /// <summary>
+    /// Os bytes do frame em <see cref="Data"/> (que, com <see cref="Pooled"/>, é um buffer alugado e pode ser maior).
+    /// </summary>
+    public int Length { get; init; } = Data.Length;
+
+    /// <summary>(1.8.0) <see cref="Data"/> veio do <see cref="System.Buffers.ArrayPool{T}"/>: quem consome chama <see cref="Return"/>.</summary>
+    public bool Pooled { get; init; }
+
+    private int _returned;
+
+    /// <summary>
+    /// Devolve o buffer ao pool (só se ele veio de lá; seguro chamar mais de uma vez). Depois disso <see cref="Data"/> não
+    /// pode mais ser lido.
+    /// </summary>
+    public void Return()
+    {
+        if (Pooled && Interlocked.Exchange(ref _returned, 1) == 0) System.Buffers.ArrayPool<byte>.Shared.Return(Data);
+    }
+}
 
 /// <summary>Pedido de retransmissão. <see cref="Missing"/> vazio pede o frame inteiro (1.1.1: o frame sumiu todo).</summary>
 public sealed record NackRequest(uint FrameId, ushort[] Missing);
@@ -20,6 +41,13 @@ public sealed class FrameReassembler
 {
     private const int MaxMissingFramesPerTick = 8;
 
+    /// <summary>
+    /// Maior distância entre o FrameId que chegou e o esperado. Passou disso (para a frente ou para trás), o host reiniciou
+    /// ou a rede ficou muda por uns 6 s a 165 FPS: o estado é descartado e a remontagem recomeça no id novo, em vez de
+    /// percorrer id por id (um id de 2^31 de distância travaria a thread de recebimento).
+    /// </summary>
+    public const int MaxFrameJump = 1024;
+
     private readonly SortedDictionary<uint, Assembly> _frames = new();
     private readonly Dictionary<uint, (TimeSpan Last, int Count)> _wholeFrameNacks = new();
     private readonly TimeSpan _nackDelay;
@@ -32,6 +60,13 @@ public sealed class FrameReassembler
 
     /// <param name="dataType">Faixa remontada: <see cref="MediaPacketType.Video"/> (a tela) ou <see cref="MediaPacketType.CameraVideo"/>
     /// (a câmera que vai junto). Pacotes da outra faixa são ignorados.</param>
+    /// <summary>
+    /// (1.8.0) Os frames prontos vêm em buffers alugados do <see cref="System.Buffers.ArrayPool{T}"/> (ver
+    /// <see cref="AssembledFrame.Return"/>): quem consome devolve depois de decodificar. Desligado, cada frame tem um array
+    /// próprio do tamanho exato (o padrão, para quem guarda o frame).
+    /// </summary>
+    public bool PooledFrames { get; init; }
+
     public FrameReassembler(TimeSpan? nackDelay = null, TimeSpan? deadline = null, MediaPacketType dataType = MediaPacketType.Video)
     {
         _nackDelay = nackDelay ?? TimeSpan.FromMilliseconds(8);
@@ -79,22 +114,45 @@ public sealed class FrameReassembler
 
     public long NacksSent { get; private set; }
 
+    /// <summary>Vezes que o estado foi descartado por um salto de FrameId (host reiniciado ou rede muda por muito tempo).</summary>
+    public long Resyncs { get; private set; }
+
+    /// <summary>Pacotes recusados por cabeçalho impossível (Count acima do que o host produz, frame grande demais).</summary>
+    public long PacketsRejected { get; private set; }
+
     /// <summary>Adiciona um pacote de vídeo ou FEC da faixa. Retorna os frames que ficaram prontos, em ordem.</summary>
     public List<AssembledFrame> Add(in MediaHeader header, ReadOnlySpan<byte> payload, TimeSpan now)
     {
         var ready = new List<AssembledFrame>();
-        if (header.Type != _dataType && header.Type != _fecType) return ready;
+        Add(header, payload, now, ready);
+        return ready;
+    }
+
+    /// <summary>
+    /// O mesmo que <see cref="Add(in MediaHeader, ReadOnlySpan{byte}, TimeSpan)"/>, mas acrescenta os frames prontos em
+    /// <paramref name="ready"/> (a lista que quem chama reaproveita), sem alocar uma lista por pacote.
+    /// </summary>
+    public void Add(in MediaHeader header, ReadOnlySpan<byte> payload, TimeSpan now, List<AssembledFrame> ready)
+    {
+        if (header.Type != _dataType && header.Type != _fecType) return;
+        if (header.Count == 0) return;
+        if (header.Count > Packetizer.MaximumReceivedPacketsPerFrame)
+        {
+            PacketsRejected++; // o host nunca produz isso: pacote forjado ou corrompido
+            return;
+        }
         if (!_started)
         {
             _started = true;
             _nextFrame = header.FrameId;
         }
-        if (IsOlder(header.FrameId, _nextFrame)) return ready; // atrasado demais, já foi entregue ou descartado
-        if (header.Count == 0) return ready;
+        var distance = (int)(header.FrameId - _nextFrame);
+        if (distance is > MaxFrameJump or < -MaxFrameJump) Resync(header.FrameId);
+        else if (distance < 0) return; // atrasado demais, já foi entregue ou descartado
 
         if (!_frames.TryGetValue(header.FrameId, out var frame))
         {
-            if (_frames.Count > 512) return ready; // proteção de memória
+            if (_frames.Count > 512) return; // proteção de memória
             frame = new Assembly(header, now);
             _frames[header.FrameId] = frame;
             _wholeFrameNacks.Remove(header.FrameId);
@@ -103,7 +161,9 @@ public sealed class FrameReassembler
 
         if (header.Type == _dataType)
         {
-            if (frame.AddData(header.Index, payload) && header.Flags.HasFlag(MediaPacketFlags.Retransmit)) PacketsRecoveredByNack++;
+            var added = frame.AddData(header.Index, payload, out var rejected);
+            if (rejected) PacketsRejected++;
+            if (added && header.Flags.HasFlag(MediaPacketFlags.Retransmit)) PacketsRecoveredByNack++;
         }
         else frame.AddParity(header.Index, payload, header.Flags.HasFlag(MediaPacketFlags.SpreadFec));
 
@@ -114,7 +174,18 @@ public sealed class FrameReassembler
             SkipToKeyframe(header.FrameId);
             Drain(ready);
         }
-        return ready;
+    }
+
+    /// <summary>Descarta tudo o que estava sendo remontado e recomeça em <paramref name="frameId"/> (o próximo keyframe refaz a imagem).</summary>
+    private void Resync(uint frameId)
+    {
+        FramesSuperseded += _frames.Count;
+        foreach (var frame in _frames.Values) frame.Release();
+        _frames.Clear();
+        _wholeFrameNacks.Clear();
+        _nextFrame = frameId;
+        _gapPending = true;
+        Resyncs++;
     }
 
     /// <summary>
@@ -156,6 +227,7 @@ public sealed class FrameReassembler
         // Descarta o frame esperado se venceu.
         while (_frames.TryGetValue(_nextFrame, out var head) && !head.Complete && now - head.FirstSeen > deadline)
         {
+            head.Release();
             _frames.Remove(_nextFrame);
             _nextFrame++;
             FramesExpired++;
@@ -202,7 +274,11 @@ public sealed class FrameReassembler
         if (keyframeId == _nextFrame || IsOlder(keyframeId, _nextFrame)) return;
         while (_nextFrame != keyframeId)
         {
-            if (_frames.Remove(_nextFrame)) FramesSuperseded++;
+            if (_frames.Remove(_nextFrame, out var skipped))
+            {
+                skipped.Release();
+                FramesSuperseded++;
+            }
             else FramesMissing++;
             _wholeFrameNacks.Remove(_nextFrame);
             _nextFrame++;
@@ -215,7 +291,9 @@ public sealed class FrameReassembler
         while (_frames.TryGetValue(_nextFrame, out var frame) && frame.Complete)
         {
             _frames.Remove(_nextFrame);
-            ready.Add(new AssembledFrame(_nextFrame, frame.Build(), frame.Keyframe, frame.TimestampUs, _gapPending && !frame.Keyframe));
+            var (data, length) = frame.Build(PooledFrames);
+            ready.Add(new AssembledFrame(_nextFrame, data, frame.Keyframe, frame.TimestampUs, _gapPending && !frame.Keyframe) { Length = length, Pooled = PooledFrames });
+            frame.Release(); // os pedaços voltam ao pool: Build já copiou tudo para o frame entregue
             _gapPending = false;
             FramesCompleted++;
             _nextFrame++;
@@ -224,20 +302,34 @@ public sealed class FrameReassembler
 
     private static bool IsOlder(uint a, uint b) => (int)(a - b) < 0;
 
+    /// <summary>
+    /// Um frame em remontagem. Os pedaços ficam em arrays emprestados do <see cref="ArrayPool{T}"/> (o payload recebido
+    /// mora num buffer que o viewer reaproveita a cada pacote, então precisa ser copiado), com o tamanho real à parte; ao
+    /// entregar, descartar ou ressincronizar o frame, <see cref="Release"/> devolve tudo.
+    /// </summary>
     private sealed class Assembly
     {
+        /// <summary>Teto de bytes de um frame: 8 MiB, quase o dobro de um keyframe 4K de 150 Mbps (~4,7 MB).</summary>
+        private const int MaxFrameBytes = 8 * 1024 * 1024;
+
         private readonly byte[]?[] _data;
+        private readonly int[] _dataLength;
         private readonly byte[]?[] _parity;
+        private readonly int[] _parityLength;
         private readonly int _groupSize;
         private bool _spread;
         private int _received;
+        private long _bytes;
         private int _due = -1;
 
         public Assembly(in MediaHeader header, TimeSpan now)
         {
             _data = new byte[header.Count][];
+            _dataLength = new int[header.Count];
             _groupSize = Math.Max(1, (int)header.FecGroupSize);
-            _parity = new byte[Packetizer.FecGroups(header.Count, _groupSize)][];
+            var groups = Packetizer.FecGroups(header.Count, _groupSize);
+            _parity = new byte[groups][];
+            _parityLength = new int[groups];
             Keyframe = header.Flags.HasFlag(MediaPacketFlags.Keyframe);
             TimestampUs = header.TimestampUs;
             FirstSeen = now;
@@ -252,13 +344,29 @@ public sealed class FrameReassembler
         public int Nacks { get; set; }
         public bool Complete => _received == _data.Length;
 
-        /// <summary>Guarda um pacote de dados. Retorna true se ele preencheu um buraco (não era repetido).</summary>
-        public bool AddData(int index, ReadOnlySpan<byte> payload)
+        private static byte[] Borrow(ReadOnlySpan<byte> payload)
         {
+            var buffer = ArrayPool<byte>.Shared.Rent(payload.Length);
+            payload.CopyTo(buffer);
+            return buffer;
+        }
+
+        /// <summary>Guarda um pacote de dados. Retorna true se ele preencheu um buraco (não era repetido).</summary>
+        /// <param name="rejected">O frame passaria do teto de bytes: o pacote foi recusado.</param>
+        public bool AddData(int index, ReadOnlySpan<byte> payload, out bool rejected)
+        {
+            rejected = false;
             if ((uint)index >= _data.Length) return false;
             _due = Math.Max(_due, index - 1); // os dados saem em ordem: os anteriores já foram enviados
             if (_data[index] is not null) return false;
-            _data[index] = payload.ToArray();
+            if (_bytes + payload.Length > MaxFrameBytes)
+            {
+                rejected = true;
+                return false;
+            }
+            _data[index] = Borrow(payload);
+            _dataLength[index] = payload.Length;
+            _bytes += payload.Length;
             _received++;
             return true;
         }
@@ -269,7 +377,8 @@ public sealed class FrameReassembler
             // A paridade do grupo g sai logo depois do pacote de dados (g + 1)·N - 1.
             _due = Math.Max(_due, Math.Min((group + 1) * _groupSize, _data.Length) - 1);
             if (_parity[group] is not null) return;
-            _parity[group] = payload.ToArray();
+            _parity[group] = Borrow(payload);
+            _parityLength[group] = payload.Length;
             _spread = spread;
         }
 
@@ -293,16 +402,24 @@ public sealed class FrameReassembler
                 // "recuperar" um pacote que ainda está a caminho só gastaria CPU (e enganaria a estatística).
                 if (missingCount != 1 || missing > _due) continue;
 
-                var buffer = parity.AsSpan(2).ToArray();
+                var parityBody = _parityLength[g] - 2;
+                var buffer = ArrayPool<byte>.Shared.Rent(parityBody);
+                parity.AsSpan(2, parityBody).CopyTo(buffer);
                 var length = BinaryPrimitives.ReadUInt16BigEndian(parity);
                 for (var i = start; i < end; i += step)
                 {
                     if (i == missing) continue;
-                    Packetizer.Xor(buffer, _data[i]);
-                    length ^= (ushort)_data[i]!.Length;
+                    Packetizer.Xor(buffer.AsSpan(0, parityBody), _data[i].AsSpan(0, _dataLength[i]));
+                    length ^= (ushort)_dataLength[i];
                 }
-                if (length > buffer.Length) continue;
-                _data[missing] = buffer[..length];
+                if (length > parityBody)
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
+                    continue;
+                }
+                _data[missing] = buffer;
+                _dataLength[missing] = length;
+                _bytes += length;
                 _received++;
                 recovered++;
             }
@@ -316,18 +433,35 @@ public sealed class FrameReassembler
             return list.ToArray();
         }
 
-        public byte[] Build()
+        public (byte[] Data, int Length) Build(bool pooled)
         {
             var total = 0;
-            foreach (var part in _data) total += part!.Length;
-            var result = new byte[total];
+            foreach (var length in _dataLength) total += length;
+            // (1.8.0) Um frame 4K tem ~125 KB: um array novo por frame vai para o LOH e cada coleta vira gen2 (medido: 138
+            // coletas gen2 em 3.600 frames). Alugado do pool, o buffer volta depois que o decoder o consome.
+            var result = pooled ? System.Buffers.ArrayPool<byte>.Shared.Rent(Math.Max(1, total)) : new byte[total];
             var offset = 0;
-            foreach (var part in _data)
+            for (var i = 0; i < _data.Length; i++)
             {
-                part!.CopyTo(result, offset);
-                offset += part.Length;
+                _data[i].AsSpan(0, _dataLength[i]).CopyTo(result.AsSpan(offset));
+                offset += _dataLength[i];
             }
-            return result;
+            return (result, total);
+        }
+
+        /// <summary>Devolve os pedaços ao pool. Seguro chamar mais de uma vez; depois disso o frame não serve mais para montar.</summary>
+        public void Release()
+        {
+            for (var i = 0; i < _data.Length; i++)
+            {
+                if (_data[i] is { } part) ArrayPool<byte>.Shared.Return(part);
+                _data[i] = null;
+            }
+            for (var i = 0; i < _parity.Length; i++)
+            {
+                if (_parity[i] is { } part) ArrayPool<byte>.Shared.Return(part);
+                _parity[i] = null;
+            }
         }
     }
 }

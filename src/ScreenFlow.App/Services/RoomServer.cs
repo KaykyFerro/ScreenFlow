@@ -523,9 +523,19 @@ public sealed partial class RoomServer : IEmojiSource
     private async Task RejoinAsync()
     {
         var channel = VoiceChannel;
-        await LeaveVoiceAsync();
-        if (await JoinVoiceAsync(channel) is { } error) Log.Warn($"Troca de microfone: {error}");
+        // (1.8.0) Enquanto religa, a voz some por um instante: quem acompanha a voz (a chamada privada) não deve achar que
+        // a pessoa saiu e desligar.
+        Rejoining = true;
+        try
+        {
+            await LeaveVoiceAsync();
+            if (await JoinVoiceAsync(channel) is { } error) Log.Warn($"Troca de microfone: {error}");
+        }
+        finally { Rejoining = false; }
     }
+
+    /// <summary>(1.8.0) A voz está sendo religada (troca de microfone ou de alto-falante): sair e voltar não é desligar.</summary>
+    public bool Rejoining { get; private set; }
 
     /// <summary>O que este PC mostra para a sala (transmissão, assistindo). O nome e a foto vêm sempre das configurações.</summary>
     public void UpdateLocal(RoomLocalState state)
@@ -659,6 +669,8 @@ public sealed partial class RoomServer : IEmojiSource
     /// <summary>O último canal de voz fica salvo: o botão Entrar volta para ele quando ninguém está na voz.</summary>
     private void RememberVoice(string name)
     {
+        // (1.8.0) O canal de uma chamada privada não vira "o último canal de voz".
+        if (CallChannels.IsCall(name)) return;
         var value = RoomChannels.IsDefaultVoice(name) ? null : name;
         if (_demo) return;
         if (Space is { } space)
@@ -1445,6 +1457,9 @@ public sealed partial class RoomServer : IEmojiSource
     /// <summary>Quem está em cada canal de voz, o canal sugerido e o painel da voz do menu lateral.</summary>
     private void ShowVoice(List<(string Channel, VoiceMemberState State)> members)
     {
+        // (1.8.0) Os canais efêmeros das chamadas privadas só aparecem para quem está dentro deles.
+        var own = VoiceChannel;
+        members = members.Where(m => !CallChannels.IsCall(m.Channel) || (own is not null && RoomChannels.SameName(m.Channel, own))).ToList();
         _voiceInUse = members.Select(m => m.Channel).ToList();
         RebuildChannels();
         var byChannel = members
@@ -1589,6 +1604,12 @@ public sealed partial class RoomServer : IEmojiSource
     /// <summary>A chave do chat privado que a pessoa anuncia neste servidor (null: não está nele, ou está num ScreenFlow antigo).</summary>
     public string? IdentityKeyOf(Guid peer) => _room is { IsRunning: true } room ? room.IdentityKeyOf(peer) : null;
 
+    /// <summary>(1.8.0) Registra o segredo do áudio de uma chamada (a voz no canal dela só sai e só toca cifrada com ele).</summary>
+    public void SetCallKey(Guid callId, byte[] secret) => _room?.SetCallKey(callId, secret);
+
+    /// <summary>(1.8.0) Esquece o segredo do áudio da chamada.</summary>
+    public void ClearCallKey(Guid callId) => _room?.ClearCallKey(callId);
+
     /// <summary>Manda um pacote do chat privado para a pessoa por este servidor. false se ela não está nele.</summary>
     public bool SendDirect(Guid peer, byte[] packet) => _room is { IsRunning: true } room && room.SendDirect(peer, packet);
 
@@ -1685,6 +1706,9 @@ public sealed partial class RoomServer : IEmojiSource
     /// <summary>Marca como lido o canal aberto (o chat está na frente).</summary>
     public void MarkRead()
     {
+        // (1.8.0) Ver o canal também lê as notificações dele.
+        if (IsChatInFront?.Invoke() == true)
+            Notifications.Center.MarkReadByTarget(Core.Notifications.NotificationTarget.ChannelOf(Space?.Id, _currentText.Name));
         if (_currentText.Unread == 0) return;
         _currentText.Unread = 0;
         UnreadChanged?.Invoke();

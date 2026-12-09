@@ -45,6 +45,18 @@ public sealed class AppSettings
     public bool NotifyDirectMessages { get; set; } = true;
     public bool NotifyChannelMessages { get; set; } = true;
     public bool NotifyPersonLive { get; set; } = true;
+    /// <summary>(1.8.0) Aviso de pedido de amizade e de amizade aceita.</summary>
+    public bool NotifyFriends { get; set; } = true;
+    /// <summary>(1.8.0) Mostra o começo do texto da mensagem nos avisos (central, pop-up e Windows). Desligado: o aviso só diz quem mandou, e a prévia também não vai para o disco.</summary>
+    public bool NotifyShowPreview { get; set; } = true;
+    /// <summary>(1.8.0) Som para pedido de amizade e amizade aceita.</summary>
+    public bool SoundFriendRequests { get; set; } = true;
+    /// <summary>(1.8.0) Som para pedido de controle remoto e chamada recebida (não toca com Não perturbar).</summary>
+    public bool SoundCritical { get; set; } = true;
+    /// <summary>(1.8.0) A chave que cifra o histórico da central de notificações (32 bytes). Gravada cifrada.</summary>
+    [JsonIgnore] public byte[]? NotificationHistoryKey { get; set; }
+    [JsonInclude, JsonPropertyName("NotificationHistoryKeyProtected")]
+    private string? NotificationHistoryKeyProtected { get => ProtectBytes(NotificationHistoryKey); set => NotificationHistoryKey = UnprotectBytes(value) ?? NotificationHistoryKey; }
 
     // Rede
     public int MediaPort { get; set; } = AppInfo.DefaultMediaPort;
@@ -296,6 +308,11 @@ public sealed class AppSettings
     [JsonIgnore] public byte[]? SigningKey { get; set; }
     [JsonInclude, JsonPropertyName("SigningKeyProtected")]
     private string? SigningKeyProtected { get => ProtectBytes(SigningKey); set => SigningKey = UnprotectBytes(value) ?? SigningKey; }
+    /// <summary>
+    /// (Segurança) As chaves de quem transmite, fixadas na primeira conexão ("endereço:porta" → chave pública e a última vez
+    /// vista; <see cref="Security.HostKeyPins"/>, no máximo 256). Uma chave diferente depois bloqueia a conexão antes do PIN.
+    /// </summary>
+    public Dictionary<string, Security.TrustedHostKey> TrustedHostKeys { get; set; } = [];
     [JsonInclude, JsonPropertyName("DirectIdentityProtected")]
     private string? DirectIdentityProtected { get => ProtectBytes(DirectIdentityKey); set => DirectIdentityKey = UnprotectBytes(value) ?? DirectIdentityKey; }
     [JsonInclude, JsonPropertyName("DirectHistoryKeyProtected")]
@@ -502,6 +519,14 @@ public sealed class AppSettings
         => (ids ?? []).Where(id => Guid.TryParseExact(id, "N", out var guid) && guid != Guid.Empty).Distinct(StringComparer.OrdinalIgnoreCase).Take(max).ToList();
 
     private static int ValidPort(int port, int fallback) => port is >= 1024 and <= 65535 ? port : fallback;
+
+    // ───────── (1.8.0) Chamadas privadas ─────────
+
+    /// <summary>Receber chamadas de amigos (desligado: quem liga recebe "ocupado" e nada toca aqui).</summary>
+    public bool CallsAcceptIncoming { get; set; } = true;
+
+    /// <summary>Não tocar o som de chamada recebida (o aviso na tela continua).</summary>
+    public bool CallsRingtoneMuted { get; set; }
 }
 
 /// <summary>

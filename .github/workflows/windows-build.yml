@@ -2,9 +2,8 @@ name: Windows build and tests
 
 concurrency:
   group: screenflow-${{ github.ref }}
-  # No branch da 1.5.0 a execução em andamento termina (só a mais nova espera na fila); sem isso, pushes seguidos
-  # cancelavam o autoteste e as capturas antes de acabar. Nos outros branches, o push novo cancela o antigo.
-  cancel-in-progress: ${{ github.head_ref != 'claude/project-thread-2n92px' }}
+  # Um push novo no mesmo branch (ou na mesma pull request) cancela a execução anterior, que já ficou velha.
+  cancel-in-progress: true
 
 on:
   push:
@@ -30,6 +29,16 @@ jobs:
         run: ./scripts/fetch-ffmpeg.ps1
       - name: Restore
         run: dotnet restore ScreenFlow.sln
+      # Falha só se algum pacote (direto ou transitivo) tiver vulnerabilidade conhecida. Problema de rede ao consultar o
+      # NuGet não reprova: a saída só passa a ter a frase abaixo quando há pacote vulnerável.
+      - name: Check vulnerable packages
+        shell: pwsh
+        run: |
+          $report = dotnet list ScreenFlow.sln package --vulnerable --include-transitive | Out-String
+          Write-Host $report
+          if ($report -match "has the following vulnerable packages") {
+            throw "Há pacotes NuGet com vulnerabilidade conhecida (veja a lista acima). Atualize-os."
+          }
       - name: Build Release
         run: dotnet build ScreenFlow.sln --configuration Release --no-restore
       - name: Run automated tests
