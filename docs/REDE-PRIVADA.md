@@ -211,6 +211,11 @@ Em 11/12/2026, o CI do Windows (`windows-build.yml`, runner `windows-latest`, ad
    endereços; **reinstalar com um SID de outra conta** deixou o pedido da conta antiga recusado e fechou a rede e o adaptador; o
    processo foi morto à força, o Windows o reergueu (recuperação automática), o canal voltou e, num novo pedido, a rede abriu de novo
    com o adaptador presente; a remoção apagou serviço, pasta e regra de firewall e deixou as rotas padrão iguais.
+   *App sem administrador* (passo acrescentado depois de um relato de PC real, ver abaixo): o autoteste roda o próprio `ScreenFlow.exe
+   --autoteste-cliente-rede` com um token restrito do runner (grupo Administradores só para negar, sem privilégios, integridade
+   média; `UnelevatedProcess`) e esse processo fala com o serviço pelo mesmo pipe: `administrador=False, ping=OK, estado=OK`.
+   **Isso não é um usuário comum de verdade**: é uma emulação feita a partir de um token elevado, e não passa pelo UAC nem tem o token
+   filtrado de uma conta de administrador real.
 
 **O que o CI do Windows achou e o Linux não** (todos corrigidos, com teste ou etapa de CI que os guarda):
 
@@ -232,9 +237,25 @@ Em 11/12/2026, o CI do Windows (`windows-build.yml`, runner `windows-latest`, ad
    recusa em silêncio depois de descartada (`A_disposed_session_sends_and_opens_nothing_and_never_throws`); 0 falhas em 25 execuções
    seguintes.
 
+6. **Relato de um PC real** (11/12/2026, depois da 1.8.1): a tela mostrou "O serviço está rodando, mas o ScreenFlow não conseguiu falar
+   com ele", e o CI nunca tinha visto isso porque todo o autoteste do serviço rodava elevado, e o app de verdade não. **Reproduzido no
+   CI com um cliente sem administrador:** a conferência de que o outro lado do pipe é o serviço (abrir o processo do serviço com
+   `OpenProcess` e comparar o caminho do executável) é **negada** a esse cliente (erro 5, acesso negado) e passa quando elevado. Com a
+   conferência antiga, o app sem administrador nunca falava com o serviço, mesmo ele estando no ar e a conta autorizada. A conferência
+   agora compara o PID do outro lado do pipe com o PID que o Windows (SCM) informa para o serviço, que qualquer conta pode perguntar;
+   o mesmo cliente sem administrador passa a falar com o serviço (`ping=OK, estado=OK`). Também: a tela e o registro dizem o motivo
+   (conta fora da lista, quem responde não é o serviço, conexão fechada, tempo esgotado), e o serviço responde "conta não autorizada"
+   em vez de só fechar o pipe e registra o SID recusado. **Limite:** o cliente do CI é um token restrito emulado, não o PC do usuário
+   (sem UAC, sem token filtrado de uma conta de administrador real); que essa foi a causa **naquele** PC é a explicação que bate com o
+   sintoma e com a reprodução, não algo confirmado no próprio PC. "Reativar o serviço" não corrigiria este caso.
+
 ### O que **não** foi testado
 
-- Qualquer NAT, CGNAT, UPnP ou firewall **reais**. O container onde isto foi escrito e o runner do CI não têm como reproduzi-los.
+- **Conta de administrador com UAC** (token filtrado, mesma conta que aprova o UAC) e **conta comum de verdade**: o app sem administrador
+  do CI é um token restrito emulado, não uma sessão real.
+- Qualquer NAT, CGNAT, UPnP ou firewall **reais** (o único relato de PC real até agora: CGNAT da operadora com certeza alta, NAT que
+  mantém a mesma porta com certeza média e IPv6 global presente, **sem** prova de que o IPv6 é alcançável de fora; o caminho
+  possível ali é IPv6 com regra no modem, e o ScreenFlow ainda não faz hole punching nem relay). O container onde isto foi escrito e o runner do CI não têm como reproduzi-los.
 - **Dois PCs em redes diferentes**, IPv6 real, o modem Claro + ZTE ZXHN F6600P real. O túnel só foi exercitado em loopback e o
   adaptador/serviço num único PC.
 - **Entrar como convidado** passando pelo serviço e pelo adaptador (o autoteste do serviço só exercitou o lado do anfitrião; o convidado só foi

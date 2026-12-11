@@ -17,10 +17,13 @@ internal static class NetworkServiceCommands
     public const string InstallFlag = "--instalar-rede";
     public const string RemoveFlag = "--remover-rede";
 
+    /// <summary>Só do autoteste do CI: fala com o serviço como um app comum (sem administrador) e escreve o resultado num arquivo da pasta temporária.</summary>
+    public const string ClientProbeFlag = "--autoteste-cliente-rede";
+
     /// <summary>Os arquivos do serviço que acompanham o aplicativo (pasta "rede" ao lado do ScreenFlow.exe).</summary>
     public static string PayloadDirectory => Path.Combine(AppContext.BaseDirectory, "rede");
 
-    public static bool IsServiceCommand(IEnumerable<string> args) => args.Any(a => a is InstallFlag or RemoveFlag);
+    public static bool IsServiceCommand(IEnumerable<string> args) => args.Any(a => a is InstallFlag or RemoveFlag or ClientProbeFlag);
 
     /// <summary>Executa o comando de serviço se os argumentos pedirem um. Devolve false se não é um desses comandos.</summary>
     public static bool TryRun(string[] args, out int exitCode)
@@ -34,6 +37,11 @@ internal static class NetworkServiceCommands
             exitCode = result.Ok ? 0 : 1;
             return true;
         }
+        if (args.Contains(ClientProbeFlag))
+        {
+            exitCode = RunClientProbe(ValueAfter(args, ClientProbeFlag));
+            return true;
+        }
         if (args.Contains(RemoveFlag))
         {
             var result = ServiceSetup.Uninstall(args.Contains("--manter-dados"), message => Log.Info($"Rede privada (remoção): {message}"));
@@ -42,6 +50,42 @@ internal static class NetworkServiceCommands
             return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// O que o app faz toda vez que abre a tela da rede privada, só que de um processo SEM administrador e com o resultado num arquivo:
+    /// quem sou eu, o serviço responde ao ping e ao estado? Escreve só na pasta temporária; recusa qualquer outro caminho.
+    /// </summary>
+    private static int RunClientProbe(string? outputPath)
+    {
+        string text;
+        var code = 1;
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            var elevated = new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+            var client = new Core.PrivateNetwork.ControlClient(ControlPipe.Name, ControlPipe.VerifyServer);
+            var ping = client.CallAsync(new Core.PrivateNetwork.ControlRequest { Op = Core.PrivateNetwork.ControlOp.Ping }, TimeSpan.FromSeconds(10), CancellationToken.None).GetAwaiter().GetResult();
+            var snapshot = ping.Ok
+                ? client.CallAsync(new Core.PrivateNetwork.ControlRequest { Op = Core.PrivateNetwork.ControlOp.Snapshot }, TimeSpan.FromSeconds(10), CancellationToken.None).GetAwaiter().GetResult()
+                : ping;
+            code = ping.Ok && snapshot.Ok && snapshot.Snapshot is not null ? 0 : 1;
+            text = $"administrador={elevated}, ping={(ping.Ok ? "OK" : "FALHOU")}, estado={(snapshot.Ok ? "OK" : "FALHOU")}{(code == 0 ? "" : $", motivo: {snapshot.Message}")}, verificacao_antiga={ControlPipe.LegacyCheckDiagnostic()}";
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            text = $"exceção {e.GetType().Name}: {e.Message}";
+        }
+        // (o processo termina logo em seguida; o pipe é fechado com ele)
+        try
+        {
+            var temp = Path.GetFullPath(Path.GetTempPath());
+            var full = outputPath is null ? null : Path.GetFullPath(outputPath);
+            if (full is not null && full.StartsWith(temp, StringComparison.OrdinalIgnoreCase)) File.WriteAllText(full, text, System.Text.Encoding.UTF8);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
+        Log.Info($"Rede privada: sonda do cliente sem administrador -> {text}");
+        return code;
     }
 
     /// <summary>A conta de quem está usando o app agora (não a do administrador que aprova o UAC, se for outra).</summary>

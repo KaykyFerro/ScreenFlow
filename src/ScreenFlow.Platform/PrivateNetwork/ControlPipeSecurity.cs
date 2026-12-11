@@ -49,21 +49,58 @@ public static class ControlPipe
                 sid = identity?.User?.Value;
             });
             // O SYSTEM também pode (ferramentas de suporte do próprio serviço).
-            return sid is not null && (allowed.Contains(sid) || sid == new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null).Value);
+            var ok = sid is not null && (allowed.Contains(sid) || sid == new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null).Value);
+            // Um SID de conta não é segredo e é o que explica "o serviço roda mas o app não consegue falar com ele".
+            if (!ok) ScreenFlow.Core.Diagnostics.Log.Warn($"Canal de controle da rede privada: conta {sid ?? "(não lida)"} recusada; autorizadas: {string.Join(", ", allowed)}.");
+            return ok;
         };
     }
 
     /// <summary>
-    /// O app só fala com o processo que é o serviço instalado: o executável do processo do outro lado do pipe tem de ser o
-    /// ImagePath que o Windows guarda para o serviço (gravável só por administrador). Qualquer outra coisa não recebe o pedido.
+    /// O app só fala com o processo que o próprio Windows diz ser o serviço: o PID do outro lado do pipe tem de ser o PID que o
+    /// gerenciador de serviços (SCM) informa para o serviço instalado. O SCM só inicia o executável do ImagePath, que só administrador
+    /// grava, e qualquer conta pode perguntar o estado do serviço (o mesmo que a tela já faz). Antes isto abria o processo do
+    /// serviço para ler o caminho do executável, e isso pode ser negado a um app sem administrador.
     /// </summary>
     public static bool VerifyServer(NamedPipeClientStream pipe)
     {
-        if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var pid) || pid == 0) return false;
-        var expected = ServiceImagePath();
-        if (expected is null) return false;
-        var actual = ProcessImagePath(pid);
-        return actual is not null && string.Equals(Path.GetFullPath(actual), Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase);
+        if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var pid) || pid == 0)
+        {
+            ScreenFlow.Core.Diagnostics.Log.Warn($"Canal de controle da rede privada: não li o PID de quem atende o pipe (erro {Marshal.GetLastWin32Error()}).");
+            return false;
+        }
+        var service = ServiceProcessId();
+        if (service is null or 0)
+        {
+            ScreenFlow.Core.Diagnostics.Log.Warn("Canal de controle da rede privada: o Windows não informou um processo para o serviço (parado ou não instalado).");
+            return false;
+        }
+        if (service != pid)
+        {
+            ScreenFlow.Core.Diagnostics.Log.Warn($"Canal de controle da rede privada: quem atende o pipe (PID {pid}) não é o serviço (PID {service}).");
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>O PID que o SCM informa para o serviço, ou null se não deu para perguntar.</summary>
+    public static uint? ServiceProcessId()
+    {
+        var manager = OpenSCManagerW(null, null, ScManagerConnect);
+        if (manager == IntPtr.Zero) return null;
+        try
+        {
+            var service = OpenServiceW(manager, ServiceName, ServiceQueryStatus);
+            if (service == IntPtr.Zero) return null;
+            try
+            {
+                var buffer = new byte[36]; // SERVICE_STATUS_PROCESS: 9 campos de 4 bytes; o PID é o oitavo (deslocamento 28)
+                if (!QueryServiceStatusEx(service, 0, buffer, (uint)buffer.Length, out _)) return null;
+                return BitConverter.ToUInt32(buffer, 28);
+            }
+            finally { CloseServiceHandle(service); }
+        }
+        finally { CloseServiceHandle(manager); }
     }
 
     /// <summary>O executável registrado para o serviço (sem aspas nem argumentos), ou null se o serviço não está instalado.</summary>
@@ -78,20 +115,32 @@ public static class ControlPipe
         return space < 0 ? raw : raw[..space];
     }
 
-    private static string? ProcessImagePath(uint pid)
+    /// <summary>
+    /// Só diagnóstico (o produto não usa): refaz a conferência ANTIGA (abrir o processo do serviço e comparar o caminho do executável) e diz
+    /// o que aconteceu, para o autoteste saber se ela falhava num app sem administrador. Devolve "ok", "negado(código)", "caminho_diferente"
+    /// ou "sem_servico".
+    /// </summary>
+    public static string LegacyCheckDiagnostic()
     {
-        var process = OpenProcess(ProcessQueryLimitedInformation, false, pid);
-        if (process == IntPtr.Zero) return null;
+        var pid = ServiceProcessId();
+        var expected = ServiceImagePath();
+        if (pid is null or 0 || expected is null) return "sem_servico";
+        var process = OpenProcess(ProcessQueryLimitedInformation, false, pid.Value);
+        if (process == IntPtr.Zero) return $"negado(OpenProcess {Marshal.GetLastWin32Error()})";
         try
         {
             var buffer = new char[1024];
             var size = buffer.Length;
-            return QueryFullProcessImageName(process, 0, buffer, ref size) ? new string(buffer, 0, size) : null;
+            if (!QueryFullProcessImageName(process, 0, buffer, ref size)) return $"negado(QueryFullProcessImageName {Marshal.GetLastWin32Error()})";
+            var actual = new string(buffer, 0, size);
+            return string.Equals(Path.GetFullPath(actual), Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase) ? "ok" : $"caminho_diferente({actual} x {expected})";
         }
         finally { CloseHandle(process); }
     }
 
     private const uint ProcessQueryLimitedInformation = 0x1000;
+    private const uint ScManagerConnect = 0x0001;
+    private const uint ServiceQueryStatus = 0x0004;
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint serverProcessId);
@@ -104,4 +153,16 @@ public static class ControlPipe
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr OpenSCManagerW(string? machine, string? database, uint access);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr OpenServiceW(IntPtr manager, string name, uint access);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool QueryServiceStatusEx(IntPtr service, int infoLevel, byte[] buffer, uint size, out uint needed);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool CloseServiceHandle(IntPtr handle);
 }

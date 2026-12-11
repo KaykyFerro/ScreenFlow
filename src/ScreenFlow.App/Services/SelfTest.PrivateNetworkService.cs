@@ -55,6 +55,17 @@ public static partial class SelfTest
             var ping = await Call(new ControlRequest { Op = ControlOp.Ping });
             if (!ping.Ok || ping.ServiceProtocol != ControlCodec.Version) return Fail($"o serviço não respondeu ao ping ({ping.Message}).");
 
+            // 2b. O app de verdade roda SEM administrador (asInvoker, integridade média). O runner é elevado e o resto deste teste também, então
+            // sem este passo ninguém jamais testaria o caso comum: o mesmo contato com o serviço, de um processo sem o grupo Administradores.
+            var probeFile = Path.Combine(Path.GetTempPath(), $"sf-cliente-{Guid.NewGuid():N}.txt");
+            int? probeExit;
+            try { probeExit = ScreenFlow.Platform.PrivateNetwork.UnelevatedProcess.Run($"\"{exe}\" {NetworkServiceCommands.ClientProbeFlag} \"{probeFile}\"", TimeSpan.FromSeconds(90)); }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or PlatformNotSupportedException or InvalidOperationException) { return Fail($"não consegui rodar um processo sem administrador: {e.Message}"); }
+            var probeText = File.Exists(probeFile) ? File.ReadAllText(probeFile) : "sem resultado (o processo não escreveu o arquivo)";
+            try { File.Delete(probeFile); } catch (IOException) { }
+            line($"Serviço da rede privada: app SEM administrador (grupo Administradores desligado, integridade média), código {(probeExit?.ToString() ?? "sem fim")}: {probeText}. (mesma conferência antiga feita aqui, elevado: {ControlPipe.LegacyCheckDiagnostic()}).{ScreenFlow.Platform.PrivateNetwork.UnelevatedProcess.LastNotes}");
+            if (probeExit != 0 || !probeText.Contains("administrador=False", StringComparison.Ordinal)) return Fail($"um app sem administrador não conseguiu falar com o serviço: {probeText}. {LastLogLines()}");
+
             // 3. Abrir uma rede: o adaptador é criado pelo SERVIÇO (este processo não tem nada a ver com ele).
             var opened = await Call(new ControlRequest { Op = ControlOp.HostStart, Text = "Autoteste do serviço", Prefix = ServiceTestPrefix }, 60);
             if (!opened.Ok) return Fail($"o serviço não abriu a rede: {opened.Message}");

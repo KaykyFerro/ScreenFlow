@@ -87,6 +87,18 @@ public sealed class ControlServer : IAsyncDisposable
                     if (!authorized)
                     {
                         Interlocked.Increment(ref _rejected);
+                        // Quem chegou até aqui já passou pela ACL do pipe, então não é um desconhecido: diz o motivo em vez de só fechar.
+                        try
+                        {
+                            using var cutoff = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+                            cutoff.CancelAfter(TimeSpan.FromSeconds(2)); // o pipe do Windows não tem buffer: um cliente que não lê não pode prender a vaga
+                            await ControlCodec.WriteAsync(pipe, new ControlResponse
+                            {
+                                Id = request.Id, Ok = false, Error = ControllerError.Failed, ServiceProtocol = ControlCodec.Version,
+                                Message = "Esta conta do Windows não está autorizada a comandar o serviço. Use Reativar o serviço, logado com esta conta.",
+                            }, cutoff.Token).ConfigureAwait(false);
+                        }
+                        catch (Exception e) when (e is OperationCanceledException or IOException) { }
                         return;
                     }
                 }
@@ -129,6 +141,14 @@ public sealed class ControlClient : IAsyncDisposable
     private readonly SemaphoreSlim _gate = new(1, 1);
     private NamedPipeClientStream? _pipe;
     private int _nextId;
+    private string? _lastLogged;
+
+    /// <summary>Por que o serviço não atendeu (textos para a tela e o registro). Cada causa tem a sua: "rodando mas não fala" precisa dizer qual.</summary>
+    public const string NotRunningMessage = "O serviço da rede privada não está instalado ou não está rodando.";
+    public const string AccessDeniedMessage = "O Windows negou o acesso ao canal do serviço: esta conta não está na lista de contas autorizadas.";
+    public const string NotTheServiceMessage = "Não foi possível confirmar que quem responde no canal é o serviço instalado, então nada é enviado a ele.";
+    public const string DroppedMessage = "O serviço fechou a conexão sem responder (ele reiniciou ou recusou esta conta do Windows).";
+    public const string TimeoutMessage = "O serviço da rede privada não respondeu a tempo.";
 
     public ControlClient(string pipeName, Func<NamedPipeClientStream, bool>? verifyServer = null, Func<string, NamedPipeClientStream>? create = null)
     {
@@ -150,53 +170,68 @@ public sealed class ControlClient : IAsyncDisposable
             {
                 try
                 {
-                    var pipe = await EnsureConnectedAsync(limit.Token).ConfigureAwait(false);
-                    if (pipe is null) return Unavailable("O serviço da rede privada não está instalado ou não está rodando.");
+                    var (pipe, problem) = await EnsureConnectedAsync(limit.Token).ConfigureAwait(false);
+                    if (pipe is null) return Unavailable(problem ?? NotRunningMessage);
                     await ControlCodec.WriteAsync(pipe, request, limit.Token).ConfigureAwait(false);
                     var response = await ControlCodec.ReadAsync<ControlResponse>(pipe, limit.Token).ConfigureAwait(false);
                     if (response is null) { Reset(); continue; } // o serviço fechou a conexão parada: reconecta uma vez
                     if (response.Id != request.Id) { Reset(); return Unavailable("Resposta fora de ordem do serviço."); }
+                    _lastLogged = null;
                     return response;
                 }
                 catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
                 {
                     Reset();
-                    if (attempt == 1) return Unavailable("A conexão com o serviço da rede privada caiu.");
+                    if (attempt == 1) return Unavailable(DroppedMessage);
                 }
                 catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
                 {
                     Reset();
-                    return Unavailable("O serviço da rede privada não respondeu a tempo.");
+                    return Unavailable(TimeoutMessage);
                 }
             }
-            return Unavailable("A conexão com o serviço da rede privada caiu.");
+            return Unavailable(DroppedMessage);
         }
         finally { _gate.Release(); }
     }
 
-    private static ControlResponse Unavailable(string message) => new() { Ok = false, Error = ControllerError.Failed, Message = message, ServiceProtocol = 0 };
-
-    private async Task<NamedPipeClientStream?> EnsureConnectedAsync(CancellationToken cancellation)
+    private ControlResponse Unavailable(string message)
     {
-        if (_pipe is { IsConnected: true }) return _pipe;
+        // A tela consulta a cada segundo: o registro só ganha uma linha quando a causa muda.
+        if (!string.Equals(_lastLogged, message, StringComparison.Ordinal))
+        {
+            _lastLogged = message;
+            Log.Warn($"Rede privada: sem contato com o serviço: {message}");
+        }
+        return new() { Ok = false, Error = ControllerError.Failed, Message = message, ServiceProtocol = 0 };
+    }
+
+    private async Task<(NamedPipeClientStream? Pipe, string? Problem)> EnsureConnectedAsync(CancellationToken cancellation)
+    {
+        if (_pipe is { IsConnected: true }) return (_pipe, null);
         Reset();
         var pipe = _create(_name);
         try
         {
             await pipe.ConnectAsync(1500, cancellation).ConfigureAwait(false);
         }
+        catch (UnauthorizedAccessException)
+        {
+            pipe.Dispose();
+            return (null, AccessDeniedMessage); // o pipe existe, mas a ACL dele não admite esta conta
+        }
         catch (Exception e) when (e is TimeoutException or IOException)
         {
             pipe.Dispose();
-            return null;
+            return (null, NotRunningMessage);
         }
         if (!_verifyServer(pipe))
         {
             pipe.Dispose();
-            return null; // outro processo no lugar do serviço: não manda nada a ele
+            return (null, NotTheServiceMessage); // outro processo no lugar do serviço: não manda nada a ele
         }
         _pipe = pipe;
-        return pipe;
+        return (pipe, null);
     }
 
     private void Reset()

@@ -87,7 +87,9 @@ Eles **não** provam NAT, CGNAT, UPnP, firewall, desempenho nem o modem real de 
 
 - `tests/ScreenFlow.WindowsTests` (pipe de comando com ACL, conferência do Wintun, estruturas do IP Helper);
 - o passo **Self-test** (`ScreenFlow.exe --autoteste` com `SCREENFLOW_REQUIRE_WINTUN=1`, no runner como administrador): cria o
-  adaptador Wintun, confere endereço, MTU, rotas e tráfego, e instala, usa, mata e remove o **serviço** de verdade;
+  adaptador Wintun, confere endereço, MTU, rotas e tráfego, e instala, usa, mata e remove o **serviço** de verdade; também roda o app
+  como **processo sem administrador** (token restrito emulado, `--autoteste-cliente-rede`) falando com o serviço, porque o app real
+  não é elevado e o runner é;
 - o passo **Check the private network service payload**, que lista `artifacts/publish/rede` e falha se faltar `wintun\wintun.dll`;
 - o passo de testes usa `--blame-hang-timeout 5m`: se um teste de pipe ou de serviço travar, o CI diz qual, em vez de ficar parado.
 

@@ -214,6 +214,12 @@ A funcionalidade só poderá ser marcada como concluída depois de testes automa
 
 **Até a implementação e validação, os requisitos desta seção são planejamento e não alteram o funcionamento da versão estável.** Consulte a seção de instalação abaixo para o método que funciona hoje.
 
+## Novidades da 1.8.2
+
+<sub>Correção da rede privada. Detalhes em [NOTAS-1.8.2](./docs/NOTAS-1.8.2.md).</sub>
+
+- **Rede privada: o app comum agora fala com o serviço.** Na 1.8.1 o ScreenFlow, rodando como usuário normal (sem administrador), era barrado pela própria conferência de segurança do serviço e a tela dizia "o serviço está rodando, mas o ScreenFlow não conseguiu falar com ele". A conferência foi trocada por uma que qualquer conta pode fazer, a tela passou a dizer o motivo quando não consegue falar com o serviço e o teste automático do Windows passou a rodar o app sem administrador.
+
 ## Novidades da 1.8.1
 
 <sub>Detalhes, limites e o que não foi testado em [NOTAS-1.8.1](./docs/NOTAS-1.8.1.md) e [REDE-PRIVADA.md](./docs/REDE-PRIVADA.md).</sub>
@@ -232,7 +238,7 @@ A funcionalidade só poderá ser marcada como concluída depois de testes automa
 
 ## Downloads
 
-<sub>Versão estável atual: **v1.8.1**. Os links abaixo usam a release mais recente do GitHub.</sub>
+<sub>Versão estável atual: **v1.8.2**. Os links abaixo usam a release mais recente do GitHub.</sub>
 
 | Pacote | Plataforma | Download |
 |---|---|---|
@@ -422,6 +428,7 @@ Para publicar uma versão, crie uma tag no formato **vX.Y.Z** na branch principa
 - [Desenvolvimento e compilação](./docs/DEVELOPMENT.md)
 - [Decisões técnicas](./docs/TECHNICAL_DECISIONS.md)
 - [Solução de problemas](./docs/TROUBLESHOOTING.md)
+- [Notas da versão 1.8.2](./docs/NOTAS-1.8.2.md) (correção da rede privada)
 - [Notas da versão 1.8.1](./docs/NOTAS-1.8.1.md) (rede privada, experimental)
 - [Notas da versão 1.8.0](./docs/NOTAS-1.8.0.md)
 - [Notas da versão 1.7.8](./docs/NOTAS-1.7.8.md)
