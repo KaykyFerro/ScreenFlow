@@ -266,6 +266,7 @@ Para publicar uma versão, crie uma tag no formato **vX.Y.Z** na branch principa
 - [Guia de uso e instalação](#instalação-e-primeiro-uso)
 - [Arquitetura técnica](./docs/ARCHITECTURE.md) (com o mapa dos fluxos de dados)
 - [Rede, portas e diagnóstico](./docs/REDE.md)
+- [Rede privada (ScreenFlow Network): estado real, protocolo, testes e o que falta](./docs/REDE-PRIVADA.md)
 - [Segurança](./docs/SEGURANCA.md)
 - [Central de notificações](./docs/NOTIFICACOES.md)
 - [Chamadas privadas](./docs/CHAMADAS.md)

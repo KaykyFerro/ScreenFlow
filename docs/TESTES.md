@@ -73,3 +73,15 @@ ScreenFlow.exe --diagnostico
 | **Depende de hardware ou de dois PCs** | (Nenhum teste automático) Transmissão e visualização entre dois PCs, qualidade adaptativa em rede real, chamadas com microfone e som, controle remoto de verdade, handshake entre versões, instalação por cima de uma 1.7.x, atualização por release real, IPv6 em Windows | Tudo o que foi listado em [NOTAS-1.8.0.md](NOTAS-1.8.0.md) e no [ROADMAP.md](ROADMAP.md) continua sem teste até alguém rodar em PCs reais |
 
 O roteiro manual com dois PCs está em [DEVELOPMENT.md](DEVELOPMENT.md) ("Testar com dois PCs").
+
+### Rede privada
+
+Os testes de `tests/ScreenFlow.Tests/PrivateNetwork` rodam dois nós reais por UDP em loopback (com o dispositivo de pacotes
+simulado), servidores STUN e IGD falsos e entradas de diagnóstico fabricadas. Para rodar só eles:
+
+```
+dotnet test tests/ScreenFlow.Tests --filter "FullyQualifiedName~PrivateNetwork"
+```
+
+Eles **não** provam NAT, CGNAT, UPnP, firewall, Wintun, serviço, desempenho nem o modem real de ninguém; a lista do que falta
+está em [REDE-PRIVADA.md](REDE-PRIVADA.md).
