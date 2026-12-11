@@ -161,7 +161,7 @@ public partial class PrivateNetworkPage : UserControl, IShellPage
         PauseButton.Content = s.Paused ? "Retomar a rede" : "Pausar a rede";
 
         // Reconstruir as listas só quando mudam: recriar botões a cada segundo engole o clique.
-        var key = string.Join('|', s.Role, s.Connection, s.Path, s.Paused, s.PortMapped, s.Port, s.OwnAddress,
+        var key = string.Join('|', s.Role, s.Connection, s.Path, s.Paused, s.PortMapped, s.Port, s.OwnAddress, s.Mapping, P2PKey(s.P2P),
             string.Join(',', s.Members.Select(m => $"{m.Id}:{m.State}:{m.Path}:{m.Permissions}:{m.Address}:{(int?)m.RttMs}:{m.BytesIn / 1024}:{m.BytesOut / 1024}")),
             string.Join(',', s.Invites.Select(i => $"{i.Id}:{i.Uses}:{i.Revoked}:{i.Valid}")),
             string.Join(',', s.RemotePeers.Select(p => $"{p.Name}:{p.Online}:{p.Address}")), s.Notice, s.HostAddress);
@@ -170,23 +170,63 @@ public partial class PrivateNetworkPage : UserControl, IShellPage
 
         Facts.Children.Clear();
         AddFact("Estado", ConnectionText(s));
-        AddFact("Caminho", PathText(s.Path), s.Path == PathKind.None ? Amber : Green);
+        if (!host) AddFact("Caminho", PathText(s.Path), PathDot(s.Path));
         if (s.OwnAddress is not null) AddFact("Seu endereço na rede", s.OwnAddress);
         if (!host && s.HostAddress is not null) AddFact("Endereço do anfitrião", s.HostAddress + "  (use este endereço para chegar no PC dele: servidor, sala, transmissão)");
         if (s.Prefix is not null) AddFact("Faixa da rede", s.Prefix + "  (só esta faixa passa pelo túnel; a sua internet não muda)");
-        if (host && s.Port != 0) AddFact("Porta UDP", s.Port + (s.PortMapped ? "  (mapeada no roteador por UPnP, confirmada)" : "  (sem mapeamento automático no roteador; se precisar, veja o guia abaixo)"));
+        if (host && s.Port != 0) AddFact("Porta UDP", NetworkTexts.PortMapping(s.Port, s.Mapping),
+            s.Mapping is { Confirmed: true, Wan: WanKind.Public } ? Green : s.Mapping is { Requested: true } ? Amber : null);
+        RenderP2P(s, host);
         if (s.HostFingerprint is not null) AddFact("Impressão digital do anfitrião", s.HostFingerprint);
         if (s.RttMs is { } rtt) AddFact("Latência", $"{rtt:0.#} ms");
         if (s.BytesIn + s.BytesOut > 0) AddFact("Tráfego", $"{FormatBytes(s.BytesIn)} recebidos, {FormatBytes(s.BytesOut)} enviados");
-        PathNote.Text = s.Path == PathKind.None
-            ? "Ainda não chegou nenhum pacote autenticado: o caminho só é mostrado depois que a conexão for confirmada. Se não conectar, veja o diagnóstico."
-            : "O caminho acima foi medido: é por onde o último pacote autenticado chegou.";
+        PathNote.Text = host
+            ? "O caminho de cada convidado aparece na lista abaixo e foi medido: é por onde chegou o último pacote autenticado dele."
+            : s.Path == PathKind.None
+                ? "Ainda não chegou nenhum pacote autenticado: o caminho só é mostrado depois que a conexão for confirmada. Se não conectar, veja o diagnóstico."
+                : NetworkTexts.IsRelay(s.Path)
+                    ? "O caminho acima foi medido. É pelo relay porque nenhuma rota direta respondeu; se uma direta passar a funcionar, a troca é automática."
+                    : "O caminho acima foi medido: é por onde o último pacote autenticado chegou.";
         PathNote.Visibility = Visibility.Visible;
         if (!string.IsNullOrEmpty(s.Notice)) PathNote.Text += "\n" + s.Notice;
 
         RenderInvites(s);
         RenderMembers(s);
     }
+
+    /// <summary>Sinalização, etapa do ICE, NAT medido, qualidade do caminho e os problemas (com a etapa que falhou).</summary>
+    private void RenderP2P(NetworkSnapshot s, bool host)
+    {
+        if (s.P2P is not { } p)
+        {
+            if (host) AddFact("P2P", "sem servidor de sinalização: os convidados só tentam os endereços do convite (IPv6, porta mapeada, LAN)", Gray);
+            return;
+        }
+        var server = p.Server ?? "servidor de sinalização";
+        if (host)
+        {
+            AddFact("Sinalização", p.SignalingOnline
+                ? $"conectado a {server}; {p.ConnectedSessions} de {p.Sessions} negociação(ões) com caminho"
+                : $"sem conexão com {server}: {p.Status}", p.SignalingOnline ? Green : Amber);
+            return;
+        }
+        AddFact("P2P", $"{NetworkTexts.Stage(p.Stage)}: {p.Status}", p.Stage switch
+        {
+            Core.PrivateNetwork.Ice.P2PStage.Connected => PathDot(p.Path),
+            Core.PrivateNetwork.Ice.P2PStage.Failed => Red,
+            _ => Amber,
+        });
+        AddFact("Sinalização", p.SignalingOnline ? $"{server} (só troca candidatos; os dados nunca passam por ele)" : $"{server}: sem conexão");
+        AddFact("NAT medido", $"IPv4: {NetworkTexts.Nat(p.Ipv4Nat)}. IPv6: {NetworkTexts.Nat(p.Ipv6Nat)}.");
+        if (p.JitterMs is { } jitter || p.LossPercent is not null)
+            AddFact("Qualidade do caminho", $"variação {p.JitterMs ?? 0:0.#} ms, perda {p.LossPercent ?? 0:0.#}%");
+        foreach (var problem in p.Problems.Take(4)) AddFact("Problema", problem, Amber);
+    }
+
+    private static string P2PKey(P2PView? p) => p is null ? "" :
+        $"{p.Server}:{p.SignalingOnline}:{p.Status}:{p.Stage}:{p.Path}:{p.Ipv4Nat}:{p.Ipv6Nat}:{p.Sessions}:{p.ConnectedSessions}:{(int?)p.JitterMs}:{(int?)p.LossPercent}:{string.Join(';', p.Problems)}";
+
+    private static Brush PathDot(PathKind path) => NetworkTexts.IsDirect(path) ? Green : NetworkTexts.IsRelay(path) ? Blue : Amber;
 
     private void RenderInvites(NetworkSnapshot s)
     {
@@ -323,12 +363,23 @@ public partial class PrivateNetworkPage : UserControl, IShellPage
             ShowNotice("O endereço público precisa ser um IPv4 público (não vale 192.168.x.x, 10.x.x.x nem 100.64.x.x: esses são de rede interna ou de CGNAT).");
             return;
         }
+        // Vazio = mantém o servidor salvo da última vez; "nenhum" = desliga a sinalização.
+        var rendezvousText = RendezvousUrl.Text.Trim();
+        string? rendezvous = rendezvousText.Length == 0 ? null
+            : rendezvousText.Equals("nenhum", StringComparison.OrdinalIgnoreCase) ? ""
+            : rendezvousText;
+        if (rendezvous is { Length: > 0 } && !Invite.IsValidRendezvous(rendezvous))
+        {
+            ShowNotice("O servidor de sinalização precisa ser um endereço wss:// (por exemplo wss://sinal.exemplo.com.br/v1), sem usuário nem senha no endereço.");
+            return;
+        }
         await CallAsync(new ControlRequest
         {
             Op = ControlOp.HostStart,
             Text = string.IsNullOrEmpty(name) ? "Minha rede" : name,
             Flag = UpnpCheck.IsChecked == true,
             Extra = publicAddress.Length == 0 ? null : publicAddress,
+            Rendezvous = rendezvous,
         }, TimeSpan.FromSeconds(30));
     }
 
@@ -422,12 +473,7 @@ public partial class PrivateNetworkPage : UserControl, IShellPage
 
     // ---- textos ----
 
-    internal static string PathText(PathKind path) => path switch
-    {
-        PathKind.Ipv4Direct => "IPv4 direto",
-        PathKind.Ipv6Direct => "IPv6 direto",
-        _ => "sem caminho confirmado",
-    };
+    internal static string PathText(PathKind path) => NetworkTexts.Path(path);
 
     internal static string ConnectionText(NetworkSnapshot s) => s.Role == NetworkRole.Host
         ? (s.Paused ? "Anfitrião, pausada" : "Anfitrião, aceitando convidados")
@@ -453,6 +499,8 @@ public partial class PrivateNetworkPage : UserControl, IShellPage
     private static readonly Brush Green = Frozen("#3DF0B0");
     private static readonly Brush Amber = Frozen("#F5B84A");
     private static readonly Brush Gray = Frozen("#8A93A6");
+    private static readonly Brush Blue = Frozen("#6FA8FF");
+    private static readonly Brush Red = Frozen("#FF6B7A");
 
     private static Brush Frozen(string color)
     {
