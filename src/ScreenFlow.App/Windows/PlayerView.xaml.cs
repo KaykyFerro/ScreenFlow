@@ -13,6 +13,7 @@ using ScreenFlow.Core.Control;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Media;
 using ScreenFlow.Core.Protocol;
+using ScreenFlow.Core.Settings;
 using ScreenFlow.Infrastructure.Media;
 using ScreenFlow.Infrastructure.Rendering;
 using ScreenFlow.Infrastructure.Session;
@@ -139,7 +140,11 @@ public partial class PlayerView : UserControl
         _hideControls.Tick += (_, _) => HideControls();
         _cameraWatch.Tick += (_, _) => UpdateCameraPip();
         Loaded += (_, _) => OnLoaded();
-        Unloaded += (_, _) => DetachFromWindow();
+        Unloaded += (_, _) =>
+        {
+            DetachFromWindow();
+            AppServices.Settings.Saved -= OnStreamSpeakerSaved;
+        };
         IsVisibleChanged += (_, _) =>
         {
             UpdateOverlayVisibility();
@@ -324,8 +329,13 @@ public partial class PlayerView : UserControl
 
     // ───────────────────────── Vídeo ─────────────────────────
 
+    // (1.8.3) Trocar a saída das transmissões nos ajustes vale na hora para quem já está assistindo.
+    private void OnStreamSpeakerSaved(AppSettings settings) => Session.SetSpeaker(settings.ResolveStreamSpeaker());
+
     private void OnLoaded()
     {
+        AppServices.Settings.Saved -= OnStreamSpeakerSaved;
+        AppServices.Settings.Saved += OnStreamSpeakerSaved;
         AttachToWindow();
         StartSystemMedia();
         if (Embedded) Focus();

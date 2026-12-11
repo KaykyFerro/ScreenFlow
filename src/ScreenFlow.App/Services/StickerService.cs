@@ -520,7 +520,7 @@ public sealed class StickerService
     private void StartPlayback(StickerItem item)
     {
         if (_pcm is null) return;
-        var playback = AppSoundPlayer.Shared.PlayClip(_pcm, channels: 1);
+        var playback = AppSoundPlayer.Voice.PlayClip(_pcm, channels: 1);
         if (playback is null)
         {
             item.IsPlaying = false;

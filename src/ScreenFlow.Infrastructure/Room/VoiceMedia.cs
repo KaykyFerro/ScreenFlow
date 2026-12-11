@@ -323,11 +323,13 @@ public sealed class MicrophoneMonitor : IDisposable
     private readonly ISampleProvider _volume;
     private readonly float[] _stereo = new float[VoiceFormat.FrameSamples * AudioProfile.Channels];
     private readonly DeviceWatcher _watcher;
+    private readonly string? _speakerId;
     private WasapiOut? _output;
     private bool _disposed;
 
-    public MicrophoneMonitor(float volume = 1f)
+    public MicrophoneMonitor(float volume = 1f, string? speakerId = null)
     {
+        _speakerId = speakerId;
         // (1.5.0) Pelo volume "VOIP" do mixer, como a voz dos outros.
         _buffer.Volume = Math.Clamp(volume, 0f, 1.5f);
         _volume = new GainSampleProvider(_buffer, AudioMixer.Voip);
@@ -357,7 +359,7 @@ public sealed class MicrophoneMonitor : IDisposable
 
     private void Open()
     {
-        var output = new WasapiOut(AudioClientShareMode.Shared, true, 20);
+        var output = AudioOutputs.Open(_speakerId, 20, "o retorno do microfone");
         output.Init(_volume);
         output.Play();
         _output = output;
@@ -632,25 +634,10 @@ internal sealed class VoiceOutput : IDisposable
 
     private void Open()
     {
-        var output = OpenDevice();
+        var output = AudioOutputs.Open(_speakerId, 40, "a voz da chamada");
         output.Init(_final);
         output.Play();
         _output = output;
-    }
-
-    private WasapiOut OpenDevice()
-    {
-        if (_speakerId is { } id)
-        {
-            try
-            {
-                using var enumerator = new MMDeviceEnumerator();
-                var device = enumerator.GetDevice(id);
-                if (device.State == DeviceState.Active) return new WasapiOut(device, AudioClientShareMode.Shared, true, 40);
-            }
-            catch (Exception exception) { Log.Info($"A saída escolhida para a voz não está disponível ({exception.Message}); usando a padrão."); }
-        }
-        return new WasapiOut(AudioClientShareMode.Shared, true, 40);
     }
 
     private void Close()

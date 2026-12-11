@@ -926,6 +926,7 @@ public sealed unsafe class AudioPlayer : IDisposable
     private readonly JitterBuffer _buffer;
     private readonly bool _outputEnabled;
     private readonly DeviceWatcher? _watcher;
+    private string? _speakerId;
     private WasapiOut? _output;
     private AVCodecContext* _decoder;
     private AVPacket* _packet;
@@ -934,8 +935,9 @@ public sealed unsafe class AudioPlayer : IDisposable
     private uint? _lastSequence;
     private bool _disposed;
 
-    public AudioPlayer(float volume, AudioProfile profile, bool outputEnabled = true)
+    public AudioPlayer(float volume, AudioProfile profile, bool outputEnabled = true, string? speakerId = null)
     {
+        _speakerId = speakerId;
         if (!FFmpegLoader.EnsureLoaded()) throw new InvalidOperationException(FFmpegLoader.Error);
         Profile = profile;
         _outputEnabled = outputEnabled;
@@ -961,6 +963,18 @@ public sealed unsafe class AudioPlayer : IDisposable
     public event Action<string>? Notice;
 
     private int _reopenGeneration;
+
+    /// <summary>(1.8.3) A pessoa trocou a saída das transmissões nos ajustes: passa a tocar na nova sem reconectar.</summary>
+    public void SetSpeaker(string? speakerId)
+    {
+        if (!_outputEnabled) return;
+        lock (_gate)
+        {
+            if (_disposed || _speakerId == speakerId) return;
+            _speakerId = speakerId;
+        }
+        _ = ReopenOutputAsync();
+    }
 
     /// <summary>
     /// O dispositivo de saída padrão mudou: fecha e abre a saída no novo. Se abrir falha, tenta de novo com espera crescente
@@ -1013,7 +1027,7 @@ public sealed unsafe class AudioPlayer : IDisposable
 
     private void OpenOutput()
     {
-        _output = new WasapiOut(AudioClientShareMode.Shared, true, 20);
+        _output = AudioOutputs.Open(_speakerId, 20, "o som das transmissões");
         // (1.5.0) O volume "Transmissões" do mixer, por cima do volume deste player.
         _output.Init(new GainSampleProvider(_buffer, AudioMixer.Streams));
         _output.Play();

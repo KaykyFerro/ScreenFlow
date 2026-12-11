@@ -319,7 +319,8 @@ public partial class WatchPage : UserControl, IShellPage
                 ServerAccess: live?.ServerAccess,
                 MemberProof: live?.ServerAccess is null ? null : transcript => StreamAccess.CreateMemberProof(AppServices.Signer, selfId, transcript),
                 // (1.7.2) A sua transmissão: sem som (o som do PC voltaria nele mesmo) e com a chave dela.
-                AudioOutput: !request.IsSelf, SelfViewToken: request.SelfViewToken);
+                AudioOutput: !request.IsSelf, SelfViewToken: request.SelfViewToken,
+                SpeakerId: Settings.ResolveStreamSpeaker());
             var session = new ViewerSession(options);
             var player = new PlayerView(session, request.Label, expectedMode);
             // (1.7.1) O padrão é o player dentro da chamada, no quadro de quem transmite; numa janela própria só se a pessoa
