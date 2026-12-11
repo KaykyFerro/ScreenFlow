@@ -18,6 +18,9 @@ public sealed class WindowsNetworkPlatform : INetworkPlatform
     public static readonly Guid AdapterId = new("a7c2e0b4-3f1d-4c8e-9b57-6d2f1e8a4c30");
 
     private PortMapper? _mapper;
+    private GatewayPortMapper? _gatewayMapper;
+
+    public PortMappingStatus MappingStatus { get; private set; } = PortMappingStatus.NotTried;
 
     public IDatagramTransport OpenTransport(int port) => new UdpDatagramTransport(port);
 
@@ -46,28 +49,66 @@ public sealed class WindowsNetworkPlatform : INetworkPlatform
         => CandidateGatherer.Gather(CandidateGatherer.EnumerateLocal(), port, mapped, ownPrefix).Select(c => c.Endpoint).ToList();
 
     /// <summary>
-    /// Tenta UPnP: acha o roteador, pede a porta UDP e só devolve o endereço se o roteador CONFIRMAR o mapeamento e o endereço de
-    /// fora for mesmo público (atrás de CGNAT ou de dois roteadores o mapeamento não leva a lugar nenhum e não é anunciado).
+    /// Pede a porta UDP ao roteador: primeiro PCP/NAT-PMP (direto no gateway padrão, UDP 5351), depois UPnP. Só devolve o endereço
+    /// se o roteador CONFIRMAR e o WAN for público: atrás de CGNAT (100.64/10) ou de outro roteador o mapeamento existe só dentro de
+    /// casa e não é anunciado (o estado fica em <see cref="MappingStatus"/> para a tela explicar). O mapeamento que não serve é
+    /// desfeito na hora, para não deixar porta aberta à toa no roteador.
     /// </summary>
     public async Task<IPEndPoint?> MapPortAsync(int port, CancellationToken cancellation)
     {
+        MappingStatus = PortMappingStatus.NotTried;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        limit.CancelAfter(TimeSpan.FromSeconds(10));
         try
         {
-            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-            limit.CancelAfter(TimeSpan.FromSeconds(8));
-            var routers = await UpnpDiscovery.FindAsync(TimeSpan.FromSeconds(2), limit.Token).ConfigureAwait(false);
+            foreach (var (gateway, local) in DefaultGateways())
+            {
+                var mapper = new GatewayPortMapper(GatewayPortMapper.UdpExchange(gateway), local, port);
+                var status = await mapper.MapAsync(limit.Token).ConfigureAwait(false);
+                MappingStatus = status;
+                if (status.Announceable)
+                {
+                    mapper.Changed += s => MappingStatus = s;
+                    _gatewayMapper = mapper;
+                    return new IPEndPoint(status.ExternalAddress!, status.ExternalPort);
+                }
+                await mapper.DisposeAsync().ConfigureAwait(false);
+                if (status.Confirmed) MappingStatus = status with { Detail = Useless(status.Wan) };
+                if (status.Protocol != MappingProtocol.None) break; // o roteador fala PCP/NAT-PMP: o UPnP daria o mesmo WAN.
+            }
+        }
+        catch (Exception e) when (e is OperationCanceledException or SocketException)
+        {
+            Log.Info($"PCP/NAT-PMP indisponível: {e.GetType().Name}.");
+        }
+        if (MappingStatus.Confirmed) return null;
+        return await MapWithUpnpAsync(port, limit.Token).ConfigureAwait(false);
+    }
+
+    private async Task<IPEndPoint?> MapWithUpnpAsync(int port, CancellationToken cancellation)
+    {
+        try
+        {
+            var routers = await UpnpDiscovery.FindAsync(TimeSpan.FromSeconds(2), cancellation).ConfigureAwait(false);
+            if (routers.Count == 0 && !MappingStatus.Requested)
+                MappingStatus = new PortMappingStatus(MappingProtocol.Upnp, true, false, null, 0, WanKind.Unknown, 0, "Nenhum roteador respondeu a PCP, NAT-PMP nem UPnP.");
             foreach (var location in routers)
             {
                 var local = LocalAddressToward(location);
                 if (local is null) continue;
                 var mapper = new PortMapper(new UpnpClient(location), port, local);
-                var status = await mapper.MapAsync(limit.Token).ConfigureAwait(false);
-                if (status.State == UpnpState.Mapped && status.ExternalAddress is { } external && Invite.IsUsableEndpoint(external))
+                var status = await mapper.MapAsync(cancellation).ConfigureAwait(false);
+                var wan = PortMappingStatus.Classify(status.ExternalAddress);
+                var confirmed = status.State == UpnpState.Mapped;
+                MappingStatus = new PortMappingStatus(MappingProtocol.Upnp, true, confirmed, status.ExternalAddress, confirmed ? port : 0, wan, confirmed ? PortMapper.LeaseSeconds : 0, status.Detail);
+                if (MappingStatus.Announceable)
                 {
+                    mapper.Changed += u => MappingStatus = MappingStatus with { Confirmed = u.State == UpnpState.Mapped, Detail = u.Detail };
                     _mapper = mapper;
-                    return new IPEndPoint(external, port);
+                    return new IPEndPoint(status.ExternalAddress!, port);
                 }
                 await mapper.DisposeAsync().ConfigureAwait(false);
+                if (confirmed) { MappingStatus = MappingStatus with { Detail = Useless(wan) }; break; }
             }
         }
         catch (Exception e) when (e is OperationCanceledException or HttpRequestException or SocketException or IOException)
@@ -77,10 +118,42 @@ public sealed class WindowsNetworkPlatform : INetworkPlatform
         return null;
     }
 
+    /// <summary>Confirmado pelo roteador, mas o WAN não é público: o mapeamento foi desfeito na hora (não recebe nada da internet).</summary>
+    private static string Useless(WanKind wan) => wan switch
+    {
+        WanKind.Shared => "O roteador confirmou a porta, mas o WAN dele é compartilhado (CGNAT 100.64/10): ninguém de fora chega por ela. O mapeamento foi desfeito.",
+        WanKind.Private => "O roteador confirmou a porta, mas o WAN dele é privado (há outro roteador antes): ninguém de fora chega por ela. O mapeamento foi desfeito.",
+        _ => "O roteador confirmou a porta, mas não informou um WAN público. O mapeamento foi desfeito.",
+    };
+
     public async Task ReleasePortAsync()
     {
+        var gateway = Interlocked.Exchange(ref _gatewayMapper, null);
+        if (gateway is not null) await gateway.DisposeAsync().ConfigureAwait(false);
         var mapper = Interlocked.Exchange(ref _mapper, null);
         if (mapper is not null) await mapper.DisposeAsync().ConfigureAwait(false);
+        MappingStatus = PortMappingStatus.NotTried;
+    }
+
+    /// <summary>Os gateways IPv4 padrão das interfaces ativas e o endereço deste PC na mesma interface (o que vai no pedido PCP).</summary>
+    private static List<(IPAddress Gateway, IPAddress Local)> DefaultGateways()
+    {
+        var found = new List<(IPAddress, IPAddress)>();
+        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType is NetworkInterfaceType.Loopback || nic.Name == AdapterName) continue;
+            try
+            {
+                var properties = nic.GetIPProperties();
+                var local = properties.UnicastAddresses.Select(u => u.Address).FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && ScreenFlow.Core.Network.LocalNetworks.IsPrivate(a));
+                if (local is null) continue;
+                foreach (var gateway in properties.GatewayAddresses.Select(g => g.Address))
+                    if (gateway.AddressFamily == AddressFamily.InterNetwork && ScreenFlow.Core.Network.LocalNetworks.IsPrivate(gateway) && !found.Any(f => f.Item1.Equals(gateway)))
+                        found.Add((gateway, local));
+            }
+            catch (NetworkInformationException) { }
+        }
+        return found;
     }
 
     /// <summary>O endereço deste PC que o sistema usaria para falar com o roteador (um "connect" de UDP não manda nada).</summary>

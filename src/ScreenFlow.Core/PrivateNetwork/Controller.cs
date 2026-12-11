@@ -27,6 +27,20 @@ public interface INetworkPlatform
 
     /// <summary>Desfaz o mapeamento de porta (se houve) e para a renovação. Seguro de chamar sem mapeamento.</summary>
     Task ReleasePortAsync();
+
+    /// <summary>O que aconteceu no último pedido de porta (protocolo, pedido/confirmado, tipo do WAN). Plataformas sem isso: NotTried.</summary>
+    PortMappingStatus MappingStatus => PortMappingStatus.NotTried;
+}
+
+/// <summary>
+/// O mapeamento de porta para a tela, sem IP completo: pedido x confirmado pelo roteador, WAN público x compartilhado (CGNAT) x privado,
+/// e DirectPeerSeen = algum membro autenticado está num caminho direto. Isso NÃO comprova que a porta mapeada recebe da internet
+/// (o membro pode estar na mesma LAN ou ter furado o NAT pelo ICE); a tela não pode dizer "porta aberta" por causa dele.
+/// </summary>
+public sealed record PortMappingView(MappingProtocol Protocol, bool Requested, bool Confirmed, string? ExternalMasked, int ExternalPort, WanKind Wan, bool DirectPeerSeen, string? Detail)
+{
+    public static PortMappingView From(PortMappingStatus status, bool directPeerSeen) => new(status.Protocol, status.Requested, status.Confirmed,
+        status.ExternalAddress is null ? null : Privacy.Mask(status.ExternalAddress), status.ExternalPort, status.Wan, directPeerSeen, status.Detail);
 }
 
 public sealed record MemberView(
@@ -59,7 +73,9 @@ public sealed record NetworkSnapshot(
     /// <summary>O endereço do anfitrião dentro da rede virtual: é ele que os outros recursos do ScreenFlow (servidor, sala, transmissão) usam para chegar no anfitrião.</summary>
     string? HostAddress = null,
     /// <summary>O estado do P2P (sinalização, ICE, NAT, caminho). null = sem P2P configurado.</summary>
-    P2PView? P2P = null)
+    P2PView? P2P = null,
+    /// <summary>O mapeamento de porta no roteador (só no anfitrião). null = não pedido.</summary>
+    PortMappingView? Mapping = null)
 {
     public static NetworkSnapshot Idle { get; } = new(NetworkRole.None, null, null, null, null, ConnectionState.Stopped, PathKind.None, null, 0, 0, false, 0, false, [], [], []);
 }
@@ -528,7 +544,10 @@ public sealed class NetworkController : IAsyncDisposable
             var invites = host.Invites.List().Select(i => new InviteView(i.Id, i.Created, i.Expires, i.MaxUses, i.Uses, i.Revoked, i.RequiresApproval, i.IsValid(_time.GetUtcNow()))).ToList();
             return new NetworkSnapshot(NetworkRole.Host, host.NetworkName, prefix.ToString(), Ipv4Prefix.ToIPAddress(host.Leases.HostAddress).ToString(), host.HostFingerprint,
                 ConnectionState.Connected, PathKind.None, null, 0, 0, host.Paused, _hostSettings?.Port ?? 0, _mapped is not null, members, invites, [],
-                HostAddress: Ipv4Prefix.ToIPAddress(host.Leases.HostAddress).ToString(), P2P: HostP2PView());
+                HostAddress: Ipv4Prefix.ToIPAddress(host.Leases.HostAddress).ToString(), P2P: HostP2PView(),
+                Mapping: _platform.MappingStatus is { Requested: true } mapping
+                    ? PortMappingView.From(mapping, members.Any(m => m.State == PeerState.Online && m.Path is PathKind.Ipv4Direct or PathKind.Ipv6Direct))
+                    : null);
         }
         if (_guest is { } guest)
         {
