@@ -38,13 +38,28 @@ public sealed record Invite(
     byte[] HostKey,
     string NetworkName,
     IReadOnlyList<IPEndPoint> Endpoints,
-    bool RequiresApproval)
+    bool RequiresApproval,
+    string? Rendezvous = null)
 {
     public const string Scheme = "screenflow";
     public const string LinkPrefix = "screenflow://network/join/";
     public const int MaxEndpoints = 8;
     public const int MaxNameBytes = 40;
     private static readonly byte[] Magic = "SFN1"u8.ToArray();
+    /// <summary>SFN2 = SFN1 + endereço do servidor de sinalização (P2P). Sem servidor o convite sai como SFN1, que versões antigas leem.</summary>
+    private static readonly byte[] Magic2 = "SFN2"u8.ToArray();
+    public const int MaxRendezvousBytes = 200;
+
+    /// <summary>
+    /// Endereço de sinalização aceitável: wss:// com nome de servidor (ws:// só para 127.0.0.1/localhost, testes e servidor local).
+    /// Sem usuário/senha no endereço.
+    /// </summary>
+    public static bool IsValidRendezvous(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || Encoding.UTF8.GetByteCount(url) > MaxRendezvousBytes) return false;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Fragment)) return false;
+        return uri.Scheme == "wss" || uri.Scheme == "ws" && uri.IsLoopback;
+    }
 
     public string HostFingerprint => Fingerprint.Display(HostKey);
 
@@ -62,8 +77,9 @@ public sealed record Invite(
     {
         if (!host.PublicKey.AsSpan().SequenceEqual(HostKey)) throw new ArgumentException("O convite precisa ser assinado pela chave do host.", nameof(host));
         var name = Encoding.UTF8.GetBytes(CleanNetworkName(NetworkName));
+        var rendezvous = IsValidRendezvous(Rendezvous) ? Encoding.UTF8.GetBytes(Rendezvous!) : null;
         var body = new List<byte>(256);
-        body.AddRange(Magic);
+        body.AddRange(rendezvous is null ? Magic : Magic2);
         body.AddRange(NetworkId);
         body.AddRange(InviteId);
         body.AddRange(Secret);
@@ -84,6 +100,11 @@ public sealed record Invite(
             body.Add((byte)(endpoint.Port >> 8));
             body.Add((byte)endpoint.Port);
         }
+        if (rendezvous is not null)
+        {
+            body.Add((byte)rendezvous.Length);
+            body.AddRange(rendezvous);
+        }
         var signature = host.Sign([.. Encoding.ASCII.GetBytes("SF-NET-v1 invite|"), .. body]);
         body.AddRange(signature);
         return Base64Url.Encode(body.ToArray());
@@ -99,7 +120,8 @@ public sealed record Invite(
         var data = Base64Url.Decode(token);
         if (data is null || data.Length < 4 + 48 + 8 + 65 + 3 + 64) return InviteError.Malformed;
         var span = data.AsSpan();
-        if (!span[..4].SequenceEqual(Magic)) return span[..3].SequenceEqual("SFN"u8) ? InviteError.UnsupportedVersion : InviteError.Malformed;
+        var v2 = span[..4].SequenceEqual(Magic2);
+        if (!v2 && !span[..4].SequenceEqual(Magic)) return span[..3].SequenceEqual("SFN"u8) ? InviteError.UnsupportedVersion : InviteError.Malformed;
         var at = 4;
         var networkId = span.Slice(at, 16).ToArray(); at += 16;
         var inviteId = span.Slice(at, 16).ToArray(); at += 16;
@@ -125,12 +147,21 @@ public sealed record Invite(
             if (port == 0 || !IsUsableEndpoint(address, allowLoopback)) return InviteError.Malformed;
             endpoints.Add(new IPEndPoint(address, port));
         }
+        string? rendezvousUrl = null;
+        if (v2)
+        {
+            if (at >= span.Length) return InviteError.Malformed;
+            var urlLength = span[at++];
+            if (urlLength == 0 || urlLength > MaxRendezvousBytes || at + urlLength > span.Length) return InviteError.Malformed;
+            rendezvousUrl = Encoding.UTF8.GetString(span.Slice(at, urlLength)); at += urlLength;
+            if (!IsValidRendezvous(rendezvousUrl)) return InviteError.Malformed;
+        }
         if (span.Length - at != 64) return InviteError.Malformed;
         byte[] signed = [.. Encoding.ASCII.GetBytes("SF-NET-v1 invite|"), .. span[..at]];
         if (!SpaceSigner.Verify(hostKey, signed, span[at..])) return InviteError.BadSignature;
         var expiresAt = DateTimeOffset.FromUnixTimeSeconds(Math.Clamp(expires, 0, 253402300799));
         if (expiresAt <= now) return InviteError.Expired;
-        invite = new Invite(networkId, inviteId, secret, expiresAt, hostKey, CleanNetworkName(name), endpoints, requiresApproval);
+        invite = new Invite(networkId, inviteId, secret, expiresAt, hostKey, CleanNetworkName(name), endpoints, requiresApproval, rendezvousUrl);
         return InviteError.None;
     }
 
