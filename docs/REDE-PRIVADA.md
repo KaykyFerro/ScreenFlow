@@ -19,7 +19,7 @@ e os testes passam, mas ninguém abriu isso numa tela de verdade.
 | Aprovação, revogação, pausa, ACL entre convidados | Pronto | Testes de ponta a ponta (UDP em loopback) |
 | Roteamento só do prefixo (sem rota padrão, sem a LAN do host) | Pronto | Lógica: testes. **Rotas reais: provado no CI do Windows** (ver "Adaptador") |
 | Adaptador virtual (Wintun 0.14.1, DLL com hash e assinatura conferidos) | Pronto | **Provado no CI do Windows** (autoteste, ver abaixo) |
-| Serviço do Windows (SYSTEM), instalação elevada pelo app, canal de comando por pipe com ACL | Pronto | Testes + autoteste de ponta a ponta no CI do Windows (ver abaixo) |
+| Serviço do Windows (SYSTEM), instalação elevada pelo app, canal de comando por pipe com ACL | Pronto | Testes + autoteste no CI do Windows (ver abaixo): instala, abre uma rede **como anfitrião**, cria convite, recusa conta fora da lista, sobrevive a um kill e remove. **Entrar como convidado pelo serviço e pelo adaptador não foi exercitado em nenhuma máquina** |
 | Tela "Rede privada" (criar, entrar, convites, membros, diagnóstico, guia, exportar) | Pronto | **Aberta no CI do Windows** (as capturas `60-` e `61-` são geradas com dados de exemplo e a etapa passa), **mas ninguém olhou o resultado nem usou a tela com um serviço de verdade.** A lógica tem teste |
 | Deep link `screenflow://` (analisador, canal entre cópias, registro no instalador) | Pronto | Analisador e canal: testes. Registro no instalador: teste de texto. **Nunca abri um link de verdade** |
 | Instalador: protocolo `screenflow://`, tarefa opcional, remoção elevada do serviço | Pronto | Testes de texto do script; **o Inno Setup compila o script no CI e leva `rede\` e `wintun\` para dentro do instalador**. A instalação e a desinstalação reais (inclusive o clique no UAC) não foram exercitadas |
@@ -140,7 +140,9 @@ O botão **Testar a conexão** da tela mede a conexão deste PC **sem mexer no r
   teste viu, se for realmente público) ao criar a rede. Ele entra no convite, antes dos endereços de rede local, como **mais um
   caminho a tentar**: o ScreenFlow não confirma que a porta está aberta, a tela não passa a dizer "direto" por causa disso, e a
   verificação continua sendo o pacote autenticado que chega (ver "Caminho real"). Endereço de rede interna, CGNAT (100.64/10),
-  loopback e afins são recusados na tela e, de novo, no serviço.
+  loopback e afins são recusados na tela e, de novo, no serviço. **Atenção à porta:** o anfitrião tenta primeiro a UDP **47820**; se ela
+  estiver ocupada, ele usa uma porta aleatória, e é essa que vai no convite junto com o endereço digitado, não a que a pessoa
+  encaminhou no modem. A tela mostra a porta efetivamente usada; confira-a antes de encaminhar.
 - O relatório expõe o IP público só mascarado (`PublicIpv4Masked`).
 
 ## Tutorial por roteador
@@ -222,7 +224,7 @@ Em 11/12/2026, o CI do Windows (`windows-build.yml`, runner `windows-latest`, ad
    parado para sempre (o CI segurou mais de 14 minutos). O teste agora lê antes de escrever e tem prazo, e o passo de testes do CI
    usa `--blame-hang-timeout 5m`, que diz qual teste travou em vez de segurar a execução por horas.
 4. **`NETSDK1236`:** na publicação em arquivo único, o SDK deixou a `wintun.dll` (um binário nativo real) **fora** da pasta do serviço
-   (com um arquivo de texto no lugar da DLL isso não acontecia, então não aparecia no Linux). A instalação recusou o serviço com
+   (a publicação que eu reproduzi no Linux, com um arquivo de teste no lugar da DLL, deixou os arquivos no lugar; não isolei se o gatilho foi a DLL nativa de verdade ou o SDK do Windows). A instalação recusou o serviço com
    "wintun.dll não foi encontrada". Agora a cópia é um alvo explícito do projeto e o CI lista `artifacts/publish/rede` e falha se
    `wintun\wintun.dll` faltar.
 5. Uma condição de corrida real, achada rodando os testes do controlador várias vezes (1 a 2 falhas em 45 execuções): sair da rede
@@ -235,6 +237,8 @@ Em 11/12/2026, o CI do Windows (`windows-build.yml`, runner `windows-latest`, ad
 - Qualquer NAT, CGNAT, UPnP ou firewall **reais**. O container onde isto foi escrito e o runner do CI não têm como reproduzi-los.
 - **Dois PCs em redes diferentes**, IPv6 real, o modem Claro + ZTE ZXHN F6600P real. O túnel só foi exercitado em loopback e o
   adaptador/serviço num único PC.
+- **Entrar como convidado** passando pelo serviço e pelo adaptador (o autoteste do serviço só exercitou o lado do anfitrião; o convidado só foi
+  exercitado nos testes em loopback, com o adaptador simulado).
 - Tráfego do ScreenFlow (transmissão, sala, arquivos) **pelo adaptador virtual de verdade**: o autoteste manda pacotes de teste ao
   Wintun, mas não abre uma transmissão sobre a rede privada.
 - A tela com um serviço real por trás, o clique no UAC, o instalador e o desinstalador de verdade e um link `screenflow://` abrindo

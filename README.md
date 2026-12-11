@@ -306,7 +306,7 @@ O aplicativo reserva uma parte do upload medido e ajusta bitrate, FPS e resoluç
 
 O servidor embutido usa 47810 (TCP), 47811 (UDP) e 47812 (UDP) só no PC que é o servidor. Cada regra do firewall libera uma porta e só para o `ScreenFlow.exe`; veja [SEGURANCA.md](./docs/SEGURANCA.md) e [REDE.md](./docs/REDE.md).
 
-As portas do modo direto atual são configuradas pelo instalador. Caso sejam alteradas, os dois lados da conexão precisam usar os mesmos valores. Em Radmin VPN e Tailscale, os PCs precisam estar na mesma rede lógica. **As portas do futuro módulo de rede privada nativa ainda não estão definidas como portas de produção**; o Network Engine deverá apresentar as portas efetivamente usadas no diagnóstico e no assistente do roteador.
+As portas do modo direto atual são configuradas pelo instalador. Caso sejam alteradas, os dois lados da conexão precisam usar os mesmos valores. Em Radmin VPN e Tailscale, os PCs precisam estar na mesma rede lógica. **As portas do futuro módulo de rede privada nativa ainda não estão definidas como portas de produção** (a implementação em desenvolvimento tenta a UDP 47820 primeiro e usa uma porta aleatória se ela estiver ocupada; a tela mostra a porta efetiva); o Network Engine deverá apresentar as portas efetivamente usadas no diagnóstico e no assistente do roteador.
 
 ## Segurança e privacidade
 

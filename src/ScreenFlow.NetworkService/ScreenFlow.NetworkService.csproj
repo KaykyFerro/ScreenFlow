@@ -22,9 +22,9 @@
     <WintunDir>$(MSBuildThisFileDirectory)..\..\third_party\wintun</WintunDir>
   </PropertyGroup>
   <ItemGroup Condition="Exists('$(WintunDir)\bin\wintun.dll')">
-    <None Include="$(WintunDir)\bin\wintun.dll" Link="wintun\wintun.dll" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="$(WintunDir)\LICENSE.txt" Link="wintun\LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="$(WintunDir)\SOURCE.txt" Link="wintun\SOURCE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(WintunDir)\bin\wintun.dll" Link="wintun\wintun.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+    <None Include="$(WintunDir)\LICENSE.txt" Link="wintun\LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+    <None Include="$(WintunDir)\SOURCE.txt" Link="wintun\SOURCE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
   </ItemGroup>
   <Target Name="CopyWintunToPublishDirectory" AfterTargets="Publish" Condition="Exists('$(WintunDir)\bin\wintun.dll')">
     <ItemGroup>
