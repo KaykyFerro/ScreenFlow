@@ -149,6 +149,9 @@ public sealed class IceTransport : IDatagramTransport, IPathClassifier
 
     public void ClearRoute(IPEndPoint remote) => _routes.TryRemove(Normalize(remote), out _);
 
+    /// <summary>O ICE já escolheu este endereço (ou dado autenticado do relay chegou dele): é um par negociado, não um estranho.</summary>
+    public bool HasRoute(IPEndPoint remote) => _routes.ContainsKey(Normalize(remote));
+
     /// <summary>O caminho real até o endereço: relay quando o ICE escolheu um relay (deste PC ou do outro), direto senão.</summary>
     public PathKind Classify(IPEndPoint remote)
     {

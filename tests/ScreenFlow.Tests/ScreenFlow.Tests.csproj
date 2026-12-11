@@ -11,5 +11,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\ScreenFlow.Core\ScreenFlow.Core.csproj" />
     <ProjectReference Include="..\..\src\ScreenFlow.Rendezvous\ScreenFlow.Rendezvous.csproj" />
+    <ProjectReference Include="..\..\src\ScreenFlow.NetBench\ScreenFlow.NetBench.csproj" />
   </ItemGroup>
 </Project>
