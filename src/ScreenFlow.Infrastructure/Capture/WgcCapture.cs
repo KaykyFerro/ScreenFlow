@@ -222,7 +222,7 @@ public static class CaptureFactory
             return new CameraCapture(gpu, target.Id, target.Width, target.Height, target.RefreshRateHz > 0 ? target.RefreshRateHz : fps);
         // (1.8.3) Todos os monitores: uma captura por tela, juntas numa imagem só.
         if (monitor is { } all && MonitorLayout.IsAll(all.DeviceName))
-            return new MultiMonitorCapture(gpu, MonitorDiscovery.GetMonitors(), fps, area?.ShowCursor ?? true);
+            return new MultiMonitorCapture(gpu, MonitorDiscovery.GetMonitors(), fps, area);
         if (WgcCapture.IsSupported)
         {
             try

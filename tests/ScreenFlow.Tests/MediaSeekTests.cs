@@ -260,6 +260,42 @@ public class MediaSeekTests
         Assert.Equal((null, false), Bind([], null, null));
     }
 
+    // ───────── Volume do app (1.8.3) ─────────
+
+    [Fact]
+    public void AppVolumeCommandNeedsAnAppThatReportsVolumeAndALevelBetweenZeroAndOne()
+    {
+        var withVolume = Video with { Volume = 0.5 };
+        Assert.True(RemoteControl.Accepts(On, withVolume, new MediaCommandMessage(MediaCommandMessage.SetVolume, 0.8, 0, "k1")));
+        Assert.True(RemoteControl.Accepts(On, withVolume, new MediaCommandMessage(MediaCommandMessage.SetVolume, 0, 0, "k1")));
+        Assert.False(RemoteControl.Accepts(On, withVolume, new MediaCommandMessage(MediaCommandMessage.SetVolume, 1.2, 0, "k1")));
+        Assert.False(RemoteControl.Accepts(On, withVolume, new MediaCommandMessage(MediaCommandMessage.SetVolume, -0.1, 0, "k1")));
+        Assert.False(RemoteControl.Accepts(On, withVolume, new MediaCommandMessage(MediaCommandMessage.SetVolume, double.NaN, 0, "k1")));
+        Assert.False(RemoteControl.Accepts(On, Video, new MediaCommandMessage(MediaCommandMessage.SetVolume, 0.8, 0, "k1"))); // o host não informa volume
+        Assert.False(RemoteControl.Accepts(On, withVolume, new MediaCommandMessage(MediaCommandMessage.SetVolume, 0.8, 0, "outra"))); // outra sessão
+    }
+
+    [Fact]
+    public void AppVolumeSurvivesTheWireAndOlderHostsStillRead()
+    {
+        var state = Video with { Volume = 0.35 };
+        Assert.Equal(state, RoundTrip(state));
+        Assert.Null(RoundTrip(Video).Volume);
+        var command = new MediaCommandMessage(MediaCommandMessage.SetVolume, 0.35, 0, "k1");
+        Assert.Equal(command, RoundTrip(command));
+    }
+
+    [Fact]
+    public void VolumeChangesAreRepublishedAndTrimmedToTheValidRange()
+    {
+        var a = Video with { Volume = 0.5 };
+        Assert.True(RemoteControl.SameTrack(a, a with { Volume = 0.51 }));
+        Assert.False(RemoteControl.SameTrack(a, a with { Volume = 0.7 }));
+        Assert.False(RemoteControl.SameTrack(a, a with { Volume = null }));
+        Assert.Equal(1.0, RemoteControl.Trim(a with { Volume = 7 }).Volume);
+        Assert.Null(RemoteControl.Trim(a with { Volume = double.NaN }).Volume);
+    }
+
     // ───────── Compatibilidade do protocolo ─────────
 
     [Fact]

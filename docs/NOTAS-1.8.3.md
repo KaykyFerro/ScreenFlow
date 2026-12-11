@@ -51,8 +51,7 @@ que o Windows as organiza (o que não é tela fica preto). O mouse remoto anda p
 - É **um vídeo só** com os monitores lado a lado, não uma transmissão por monitor.
 - O tamanho segue a qualidade escolhida em **pixels** (dois 1080p lado a lado em "1080p" saem com cerca de 2,07 milhões de pixels no
   total), com largura máxima de 4096.
-- Recorte e áreas tapadas valem para um monitor só: com algum deles ligado, a transmissão de todos os monitores não começa (para não
-  mostrar o que foi tapado).
+- Recorte, áreas tapadas e cursor valem para a imagem junta (a região é escolhida sobre todos os monitores lado a lado).
 - Se um dos monitores some, a transmissão trata como perda da captura, como com um monitor só.
 - Monitores em GPUs diferentes dependem de a captura do Windows (WGC) aceitar; a reserva (DXGI) não aceita.
 
@@ -62,5 +61,8 @@ Antes, quem assistia só controlava play, pular, voltar e minutagem se houvesse 
 fica ligado o que já estava ligado enquanto toca; senão o que está tocando (o das teclas de mídia, se for um deles). Apps cujo som
 não vai na transmissão nunca são ligados.
 
-Não foi feito: controle de **volume** de um app por quem assiste (não existe no protocolo hoje). Tirar apps do som continua pela
-lista de apps (precisa de "separar o áudio por app" ligado).
+**Volume do app (novo):** quem assiste tem uma barrinha de volume na barra do player que muda o volume do app que está tocando no PC
+de quem transmite (o volume do app no misturador do Windows, em todas as sessões de som do app; nunca o do próprio ScreenFlow).
+Vale para todo mundo, aparece só quando o host informa o volume, e o host avisa com um toast quem mexeu. Hosts antigos não mostram
+a barra (o campo é novo e opcional no protocolo). Tirar apps do som continua pela lista de apps (precisa de "separar o áudio por
+app" ligado). Não verificado no Windows: o ajuste do volume em navegadores (vários processos) e em apps da Microsoft Store.

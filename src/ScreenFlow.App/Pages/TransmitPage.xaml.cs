@@ -264,11 +264,6 @@ public partial class TransmitPage : UserControl, IShellPage
             _shell.Toast("Escolha um monitor ou uma janela primeiro.", ToastKind.Warning);
             return null;
         }
-        if (MonitorLayout.IsAll(source.Id))
-        {
-            _shell.Toast("Recorte e áreas tapadas valem para um monitor só. Escolha um monitor para usá-los.", ToastKind.Warning);
-            return null;
-        }
         var monitor = source.Kind == CaptureKind.Monitor ? MonitorLayout.Find(_monitors, source.Id) : null;
         var owner = Window.GetWindow(this);
         var existing = mask ? Settings.CaptureAreaNow().Masks ?? [] : Settings.CaptureRegion is { } r ? [r] : [];
@@ -989,13 +984,6 @@ public partial class TransmitPage : UserControl, IShellPage
                     return;
                 }
                 target = source;
-                // (1.8.3) Todos os monitores: o recorte e as áreas tapadas valem para um monitor só. Em vez de ignorar as áreas
-                // tapadas (e mostrar o que a pessoa quis esconder), não deixa começar.
-                if (MonitorLayout.IsAll(source.Id) && Settings.CaptureAreaNow() is var captureArea && (captureArea.Region is not null || captureArea.Masks is { Count: > 0 }))
-                {
-                    ShowError("Todos os monitores não aceitam recorte nem áreas tapadas (elas valem para um monitor só). Tire-os em Área da transmissão ou escolha um monitor.");
-                    return;
-                }
                 monitor = source.Kind == CaptureKind.Monitor ? MonitorLayout.Find(_monitors, source.Id) : null;
                 resolution = QualityCombo.Value<Resolution>() ?? Resolution.P1080;
                 fps = FpsCombo.SelectedItem is Choice<int> f ? f.Value : 60;
@@ -1863,12 +1851,28 @@ public partial class TransmitPage : UserControl, IShellPage
                 SeekStartSeconds: info.CanSeek ? info.SeekRange.Start : 0,
                 SeekEndSeconds: info.CanSeek ? info.SeekRange.End : 0,
                 Live: info.Live,
-                NoSeek: info.CanSeek ? null : info.Timeline.Duration > TimeSpan.Zero ? SeekRules.NoSeekUnsupported : SeekRules.NoSeekNoTimeline);
+                NoSeek: info.CanSeek ? null : info.Timeline.Duration > TimeSpan.Zero ? SeekRules.NoSeekUnsupported : SeekRules.NoSeekNoTimeline,
+                Volume: AppVolumeOf(info.AppId));
         var now = Environment.TickCount64;
         if (!RemoteControl.ShouldPublish(_publishedMedia, (now - _publishedMediaAt) / 1000.0, next)) return;
         _publishedMedia = next;
         _publishedMediaAt = now;
         session.PublishMedia(next);
+    }
+
+    private string? _volumeApp;
+    private double? _volumeLevel;
+    private long _volumeReadAt;
+
+    /// <summary>(1.8.3) O volume do app que toca (para quem assiste ver e mudar). Lido no máximo a cada 2 s: é uma leitura das sessões de som do Windows.</summary>
+    private double? AppVolumeOf(string appId)
+    {
+        var now = Environment.TickCount64;
+        if (_volumeApp == appId && now - _volumeReadAt < 2000) return _volumeLevel;
+        _volumeApp = appId;
+        _volumeReadAt = now;
+        _volumeLevel = AppVolume.Get(appId) is { } level ? Math.Round(level, 2) : null;
+        return _volumeLevel;
     }
 
     /// <summary>A capa vai num JPEG pequeno, feito uma vez por capa.</summary>
@@ -2029,6 +2033,19 @@ public partial class TransmitPage : UserControl, IShellPage
                     ? $"{viewer} {(command.DeltaSeconds > 0 ? "avançou" : "voltou")} {Math.Abs(command.DeltaSeconds):0} s em {what}."
                     : $"{viewer} levou {what} para {MediaApps.FormatTime(TimeSpan.FromSeconds(target))}.";
                 break;
+            case MediaCommandMessage.SetVolume:
+            {
+                var appId = _mediaInfo?.AppId;
+                var level = (float)Math.Clamp(command.PositionSeconds, 0, 1);
+                outcome = appId is not null && await Task.Run(() => AppVolume.Set(appId, level)) ? SeekRules.OutcomeDone : SeekRules.OutcomeRejected;
+                if (outcome == SeekRules.OutcomeDone)
+                {
+                    _volumeApp = null; // lê de novo na próxima atualização
+                    _volumeLevel = level;
+                }
+                done = $"{viewer} mudou o volume de {_mediaInfo?.AppName ?? "um app"} para {Math.Round(level * 100):0}%.";
+                break;
+            }
             case MediaCommandMessage.PlayPause:
                 outcome = await media.SendAsync(id, MediaCommand.PlayPause) ? SeekRules.OutcomeDone : SeekRules.OutcomeRejected;
                 done = published.Playing ? $"{viewer} pausou {what}." : $"{viewer} deu play em {what}.";

@@ -1296,6 +1296,7 @@ public partial class PlayerView : UserControl
         BarPrevious.IsEnabled = PartyPrevious.IsEnabled = controls && media.CanPrevious;
         BarNext.IsEnabled = PartyNext.IsEnabled = controls && media.CanNext;
         BarPlayPause.IsEnabled = PartyPlayPause.IsEnabled = controls && media.CanPlayPause;
+        ShowAppVolume(controls ? media.Volume : null);
 
         var partyShown = !video && (playing || (hold && PartyMedia.Visibility == Visibility.Visible));
         PartyMedia.Visibility = partyShown ? Visibility.Visible : Visibility.Collapsed;
@@ -1458,6 +1459,40 @@ public partial class PlayerView : UserControl
         {
             return null;
         }
+    }
+
+    // (1.8.3) Volume do app que toca no PC de quem transmite. Arrastando, o pedido vai a cada 150 ms (não a cada pixel);
+    // o valor que o host manda de volta só mexe no controle quando a pessoa não está com ele na mão.
+    private bool _applyingAppVolume;
+    private double? _pendingAppVolume;
+    private DispatcherTimer? _appVolumeTimer;
+
+    private void ShowAppVolume(double? volume)
+    {
+        BarAppVolumeBox.Visibility = volume is null || !_barMediaShown ? Visibility.Collapsed : Visibility.Visible;
+        if (volume is not { } level || BarAppVolume.IsMouseCaptureWithin || _pendingAppVolume is not null) return;
+        _applyingAppVolume = true;
+        try { BarAppVolume.Value = level; }
+        finally { _applyingAppVolume = false; }
+    }
+
+    private void AppVolume_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_applyingAppVolume || _demo) return;
+        _pendingAppVolume = e.NewValue;
+        _appVolumeTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        _appVolumeTimer.Tick -= SendAppVolume;
+        _appVolumeTimer.Tick += SendAppVolume;
+        _appVolumeTimer.Stop();
+        _appVolumeTimer.Start();
+    }
+
+    private async void SendAppVolume(object? sender, EventArgs e)
+    {
+        _appVolumeTimer?.Stop();
+        if (_pendingAppVolume is not { } level) return;
+        _pendingAppVolume = null;
+        await SendMediaAsync(MediaCommandMessage.SetVolume, level);
     }
 
     private async void MediaPrevious_Click(object sender, RoutedEventArgs e) => await SendMediaAsync(MediaCommandMessage.Previous);
