@@ -66,18 +66,22 @@ public static partial class SelfTest
             if (nic is null) { line("FALHOU: Rede privada: o Windows não lista o adaptador criado."); return false; }
             var properties = nic.GetIPProperties();
             var unicast = properties.UnicastAddresses.FirstOrDefault(a => a.Address.Equals(IPAddress.Parse(PrivateNetworkOwn)));
-            var mtu = properties.GetIPv4Properties().Mtu;
+            var ifIndex = properties.GetIPv4Properties().Index;
+            // O "Mtu" do NetworkInterface é o da camada de enlace (65535 no Wintun); o que vale para o IPv4 é o NlMtu da interface IP.
+            // Conferido por duas vias independentes: a nossa leitura (iphlpapi) e o Get-NetIPInterface do Windows.
+            var mtu = adapter.EffectiveMtu;
+            var mtuText = await PrivateNetworkToolAsync("powershell.exe", $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"(Get-NetIPInterface -InterfaceIndex {ifIndex} -AddressFamily IPv4).NlMtu\"");
+            var mtuByWindows = int.TryParse(mtuText.Trim(), out var parsed) ? parsed : -1;
             var gateways = properties.GatewayAddresses.Count;
             var prefixOk = unicast is not null && unicast.PrefixLength == 24;
-            line($"Rede privada: configuração lida de volta: endereço {(unicast is null ? "AUSENTE" : $"{unicast.Address}/{unicast.PrefixLength}")}, MTU {mtu}, gateways {gateways}.");
-            if (!prefixOk || mtu != 1300 || gateways != 0)
+            line($"Rede privada: configuração lida de volta: endereço {(unicast is null ? "AUSENTE" : $"{unicast.Address}/{unicast.PrefixLength}")}, MTU IPv4 {mtu} (Get-NetIPInterface: {mtuByWindows}; enlace: {properties.GetIPv4Properties().Mtu}), gateways {gateways}.");
+            if (!prefixOk || mtu != 1300 || mtuByWindows != 1300 || gateways != 0)
             {
                 line("FALHOU: Rede privada: endereço, MTU ou ausência de gateway não conferem.");
                 return false;
             }
 
             // 2. Nenhuma rota padrão nova nem trocada; e as rotas que o adaptador tem são só as do prefixo dele.
-            var ifIndex = properties.GetIPv4Properties().Index;
             var defaultsDuring = await PrivateNetworkRoutesAsync("Get-NetRoute -DestinationPrefix '0.0.0.0/0','::/0'");
             var own = await PrivateNetworkRoutesAsync($"Get-NetRoute -InterfaceIndex {ifIndex} -AddressFamily IPv4");
             line($"Rede privada: rotas IPv4 do adaptador: {(own.Length == 0 ? "nenhuma" : string.Join(" | ", own))}.");

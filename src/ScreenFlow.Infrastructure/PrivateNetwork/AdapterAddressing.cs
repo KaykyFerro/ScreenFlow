@@ -129,6 +129,18 @@ internal static unsafe class AdapterAddressing
         }
     }
 
+    /// <summary>O MTU de IPv4 que o Windows usa de fato nesta interface (NlMtu). Não é o "Mtu" do NetworkInterface, que mostra o da camada de enlace (65535 no Wintun).</summary>
+    public static int ReadMtu(ulong luid)
+    {
+        var row = new InterfaceRow();
+        InitializeIpInterfaceEntry(&row);
+        row.Family = AfInet;
+        row.InterfaceLuid = luid;
+        var error = GetIpInterfaceEntry(&row);
+        if (error != NoError) throw new InvalidOperationException($"O Windows não leu a interface virtual (código {error}).");
+        return (int)row.NlMtu;
+    }
+
     private static void SetMtu(ulong luid, int mtu)
     {
         var row = new InterfaceRow();

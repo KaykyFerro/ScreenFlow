@@ -58,6 +58,9 @@ public sealed class WintunAdapter : IPacketDevice
     public int Mtu { get; }
     public ulong Luid { get; }
 
+    /// <summary>O MTU de IPv4 que o Windows aplica de fato nesta interface agora (lido de volta, não o pedido).</summary>
+    public int EffectiveMtu => AdapterAddressing.ReadMtu(Luid);
+
     /// <summary>Pacotes do Windows descartados porque a fila do túnel estava cheia.</summary>
     public long DroppedInbound => Interlocked.Read(ref _dropped);
 
