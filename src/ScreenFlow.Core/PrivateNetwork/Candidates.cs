@@ -103,7 +103,8 @@ public static class CandidateGatherer
             foreach (var unicast in properties.UnicastAddresses)
             {
                 var temporary = false;
-                if (unicast.Address.AddressFamily == AddressFamily.InterNetworkV6)
+                // SuffixOrigin só existe no Windows; em outros sistemas todo endereço conta como estável.
+                if (OperatingSystem.IsWindows() && unicast.Address.AddressFamily == AddressFamily.InterNetworkV6)
                 {
                     try { temporary = unicast.SuffixOrigin == SuffixOrigin.Random; }
                     catch (PlatformNotSupportedException) { }

@@ -122,11 +122,12 @@ public static partial class SelfTest
         var governanceOk = await GovernanceTestAsync(Line);
         var chatOk = await ChatTestAsync(Line);
         var soundOk = await PcSoundTestAsync(Line);
+        var privateNetworkOk = await PrivateNetworkTestAsync(Line);
         var cropOk = CaptureCropTest(Line);
         var mouseOk = SendInputMouseTest(Line);
         // Janela e atalho (COM) precisam da thread da interface.
         var taskbarOk = System.Windows.Application.Current?.Dispatcher is { } ui ? ui.Invoke(() => TaskbarIconTest(Line)) : TaskbarIconTest(Line);
-        var all = ok && followOk && selfViewOk && roomOk && serverOk && spacesOk && voiceNoteOk && stickerOk && governanceOk && chatOk && soundOk && cropOk && mouseOk && taskbarOk;
+        var all = ok && followOk && selfViewOk && roomOk && serverOk && spacesOk && voiceNoteOk && stickerOk && governanceOk && chatOk && soundOk && privateNetworkOk && cropOk && mouseOk && taskbarOk;
         Line(all ? "PASSOU: tudo certo." : "FALHOU: veja as linhas acima.");
         return (all, report.ToString());
     }
