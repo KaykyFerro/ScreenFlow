@@ -56,8 +56,31 @@ public sealed partial class RoomServer
     /// <summary>Você é o dono deste servidor.</summary>
     public bool IsOwner => IsSpace && Rules.IsOwner(SelfId);
 
-    /// <summary>O nome do servidor igual para todo mundo (do perfil), ou o que você deu a ele.</summary>
-    public string SharedName => Rules.Profile?.Name is { Length: > 0 } shared ? shared : DisplayName;
+    /// <summary>O nome do servidor igual para todo mundo (do perfil), ou o guardado neste PC.</summary>
+    public string SharedName => DisplayName;
+
+    /// <summary>
+    /// Você pode mudar o nome do servidor: só o dono e quem tem "Gerenciar o servidor", e o nome vale para todo mundo. Sem dono
+    /// (servidor da rede do Radmin que ninguém reivindicou ainda) ninguém muda: quem criou reivindica em "Cargos" primeiro.
+    /// </summary>
+    public bool CanRename => IsSpace && Rules.HasOwner && (IsOwner || Rules.Can(SelfId, SpacePermission.ManageServer));
+
+    private bool _profileSeeded;
+
+    /// <summary>
+    /// O dono que ainda não deu nome ao servidor publica o que já aparece para ele, para quem entra ver o mesmo nome (e não o que
+    /// digitou ao adicionar o servidor). Uma vez só por sessão.
+    /// </summary>
+    private void SeedProfileName()
+    {
+        if (_profileSeeded || Space is not { } space || !IsOwner || Rules.Profile is not null || _room is not { IsRunning: true }) return;
+        _profileSeeded = true;
+        try
+        {
+            if (SetProfile(space.Name, null, space.Color) is { } problem) Log.Debug($"Nome do servidor não publicado: {problem}");
+        }
+        catch (Exception exception) { Log.Debug($"Nome do servidor não publicado: {exception.Message}"); }
+    }
 
     /// <summary>A foto do servidor (null enquanto ninguém pôs ou enquanto ela não chegou).</summary>
     public ImageSource? Icon => Rules.Profile?.Icon is { } icon ? _owner.PhotoFor(icon.Id) : null;
@@ -285,6 +308,7 @@ public sealed partial class RoomServer
         FetchIcon();
         FetchEmojis();
         OnEmojisMaybeChanged();
+        SeedProfileName();
         GovernanceChanged?.Invoke();
         QueueRefresh();
         UpdateRow();

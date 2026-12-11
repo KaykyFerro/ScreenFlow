@@ -95,6 +95,10 @@
     <SolidColorBrush x:Key="PanelGlass" Color="#8C0B1224"/>
     <SolidColorBrush x:Key="CardGlass" Color="#99101932"/>
     <SolidColorBrush x:Key="CardGlassRaised" Color="#A616213F"/>
+    <!-- (1.8.4) Valores de partida: o ThemeManager troca por versões calculadas do tema de cor (brilho do fundo e painéis translúcidos). -->
+    <DrawingBrush x:Key="WindowGlow"/>
+    <SolidColorBrush x:Key="ChatGlass" Color="#B0090E1C"/>
+    <SolidColorBrush x:Key="RailGlass" Color="#C80A1128"/>
     <LinearGradientBrush x:Key="WindowGradient" StartPoint="0,0" EndPoint="1,1">
         <GradientStop Color="#112347" Offset="0"/>
         <GradientStop Color="#090E1C" Offset="0.55"/>

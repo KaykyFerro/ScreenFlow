@@ -40,11 +40,35 @@ public static class ThemeManager
         var color = ColorThemes.Resolve(colorTheme);
         // A menta é o tema dos arquivos; as outras cores trocam o fundo, o texto e o destaque por cima deles.
         if (color != ColorThemes.Default) Paint(dictionary, ColorThemes.Palette(color, mode == AppTheme.Dark));
+        Smooth(dictionary, mode == AppTheme.Dark);
         dictionaries[0] = dictionary;
         Current = mode;
         CurrentColor = color;
         foreach (Window window in Application.Current.Windows) ApplyFrame(window);
         Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// (1.8.4) Deixa o degradê do fundo suave em qualquer tema (muitos pontos em curva suave), cria o brilho de cantos com a cor do tema e as
+    /// superfícies um pouco transparentes (a conversa e a coluna de servidores) para o degradê aparecer por trás.
+    /// </summary>
+    private static void Smooth(ResourceDictionary dictionary, bool dark)
+    {
+        if (dictionary["WindowGradient"] is GradientBrush window) dictionary["WindowGradient"] = SmoothGradient.Smooth(window, new Point(0, 0), new Point(1, 1));
+        var accent = dictionary["Accent"] is SolidColorBrush a ? a.Color : Colors.SeaGreen;
+        var neighbor = dictionary["Violet"] is SolidColorBrush v ? v.Color : Colors.MediumPurple;
+        dictionary["WindowGlow"] = SmoothGradient.WindowGlow(accent, neighbor, dark);
+        Color Soft(string key, byte alpha, Color fallback)
+        {
+            var color = dictionary[key] is SolidColorBrush brush ? brush.Color : fallback;
+            return Color.FromArgb(alpha, color.R, color.G, color.B);
+        }
+        var chat = new SolidColorBrush(Soft("Background", dark ? (byte)0xB0 : (byte)0xC4, Colors.Black));
+        chat.Freeze();
+        dictionary["ChatGlass"] = chat;
+        var rail = new SolidColorBrush(Soft("SurfaceSunken", dark ? (byte)0xC8 : (byte)0xD2, Colors.Black));
+        rail.Freeze();
+        dictionary["RailGlass"] = rail;
     }
 
     private static void Paint(ResourceDictionary dictionary, ThemePalette palette)

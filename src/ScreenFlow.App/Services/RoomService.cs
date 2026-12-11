@@ -56,6 +56,12 @@ public sealed class RoomService
         Servers.Add(Open.Row);
     }
 
+    /// <summary>A sala da rede sai da lista de servidores quando há um servidor de verdade; sem nenhum, ela fica para não deixar a tela vazia.</summary>
+    private void RefreshRail() => Open.Row.OnRail = _spaces.Count == 0;
+
+    /// <summary>O primeiro servidor da lista, ou a sala da rede quando não há nenhum.</summary>
+    private RoomServer FirstServer => _spaces.Count > 0 ? _spaces[0] : Open;
+
     // ───────────────────────── Servidores (1.5.0) ─────────────────────────
 
     /// <summary>A sala da rede (todo mundo com o ScreenFlow no Radmin, como nas versões antigas).</summary>
@@ -169,6 +175,7 @@ public sealed class RoomService
     public void OpenChannel(Guid? serverId, string? channel)
     {
         var server = serverId is { } id ? _spaces.FirstOrDefault(s => s.Space!.Id == id) ?? Open : Open;
+        if (server == Open && !Open.Row.OnRail) return; // a sala da rede está escondida: não leva para uma tela sem item na lista
         ShowServer(server);
         server.SelectText(channel);
     }
@@ -238,6 +245,7 @@ public sealed class RoomService
         var server = Create(space);
         _spaces.Add(server);
         Servers.Add(server.Row);
+        RefreshRail();
         server.Start(_hub);
         Log.Info($"Servidor por rede adicionado ({(space.KeySource == SpaceKeySource.Network ? "pela rede do Radmin" : "por convite")}).");
         ServersChanged?.Invoke();
@@ -245,14 +253,22 @@ public sealed class RoomService
         return (server, null);
     }
 
-    /// <summary>Muda só o nome que aparece do servidor (para você).</summary>
+    /// <summary>
+    /// Muda o nome do servidor para todo mundo (vai no perfil assinado do servidor). Só o dono e quem tem "Gerenciar o
+    /// servidor" mudam; os outros recebem o motivo.
+    /// </summary>
     public string? RenameServer(RoomServer server, string name)
     {
         if (server.Space is not { } space) return "A sala da rede não muda de nome.";
+        if (!server.CanRename)
+            return server.Rules.HasOwner ? "Só o dono do servidor, ou quem tem o cargo certo, muda o nome." : "Este servidor ainda não tem dono. Reivindique-o em Cargos para mudar o nome.";
         var clean = RoomSpace.CleanName(name);
-        if (clean == space.Name) return null;
-        space.Name = clean;
-        SaveSpacesSoon();
+        if (clean != server.DisplayName && server.SetProfile(clean, null, server.Rules.Profile?.Color ?? space.Color) is { } problem) return problem;
+        if (clean != space.Name)
+        {
+            space.Name = clean;
+            SaveSpacesSoon();
+        }
         AfterRename(server);
         return null;
     }
@@ -270,8 +286,11 @@ public sealed class RoomService
         if (secret is not null && _store.FindByTag(SpaceKeys.TagText(secret)) is { } other && other.Id != space.Id)
             return $"Você já tem esse servidor (\"{other.Name}\").";
         var peers = edit.Peers.Select(RoomSpace.CleanPeer).OfType<string>().Distinct().Take(RoomSpace.MaxManualPeers).ToList();
-        var name = RoomSpace.CleanName(edit.Name);
+        // O nome só muda para quem pode: o dono e quem gerencia o servidor (vale para todo mundo).
+        var name = server.CanRename ? RoomSpace.CleanName(edit.Name) : space.Name;
         var renamed = name != space.Name;
+        if (server.CanRename && name != server.DisplayName && server.SetProfile(name, null, server.Rules.Profile?.Color ?? space.Color) is { } renameProblem)
+            return renameProblem;
         var connection = space.Adapter != edit.Adapter || !space.ManualPeers.SequenceEqual(peers);
         var sameKey = secret is null || (space.Secret is { } current && current.AsSpan().SequenceEqual(secret));
         var otherServer = secret is not null && SpaceKeys.TagText(secret) != space.Tag;
@@ -370,12 +389,13 @@ public sealed class RoomService
     public async Task RemoveServerAsync(RoomServer server)
     {
         if (server.Space is not { } space || _store is null) return;
-        if (server == _active) ShowServer(Open);
+        if (server == _active) ShowServer(_spaces.FirstOrDefault(other => other != server) ?? Open);
         if (server.InVoice) await server.LeaveVoiceAsync();
         await server.StopAsync();
         server.DeleteHistory();
         _spaces.Remove(server);
         Servers.Remove(server.Row);
+        RefreshRail();
         _store.Remove(space.Id);
         Log.Info("Servidor por rede removido.");
         ServersChanged?.Invoke();
@@ -577,7 +597,7 @@ public sealed class RoomService
     // ───────────────────────── Juntando todos ─────────────────────────
 
     /// <summary>Mensagens de outras pessoas que chegaram sem ninguém ver, somando todos os servidores e canais.</summary>
-    public int Unread => AllServers.Sum(s => s.Unread);
+    public int Unread => AllServers.Where(s => s != Open || Open.Row.OnRail).Sum(s => s.Unread);
 
     /// <summary>A tela do chat está aberta e na frente (quem decide é a janela principal).</summary>
     public Func<bool>? IsChatInFront { get; set; }
@@ -663,7 +683,9 @@ public sealed class RoomService
         AppServices.Settings.Saved += OnSettingsSaved;
         // O id deste PC na sala precisa continuar o mesmo nas próximas vezes.
         try { AppServices.Settings.Save(); } catch (Exception exception) { Log.Warn($"Configurações não salvas: {exception.Message}"); }
-        if (settings.LastServerId is { } last && FindServer(last) is { } previous) ShowServer(previous);
+        RefreshRail();
+        // Sem a sala da rede na lista, abre o último servidor usado (ou o primeiro).
+        ShowServer(settings.LastServerId is { } last && FindServer(last) is { } previous ? previous : FirstServer);
         _statusTimer.Start();
         UpdateTalkKey();
         if (_spaces.Count > 0) Log.Info($"{_spaces.Count} servidor(es) por rede na lista.");

@@ -107,8 +107,11 @@ public sealed partial class RoomServer : IEmojiSource
 
     public bool IsSpace => Space is not null;
 
-    /// <summary>O nome que aparece na lista de servidores.</summary>
-    public string DisplayName => Space?.Name ?? "Sala da rede";
+    /// <summary>
+    /// O nome que aparece na lista de servidores: o que o dono (ou quem tem "Gerenciar o servidor") deu, igual para todo
+    /// mundo; sem isso, o nome guardado neste PC.
+    /// </summary>
+    public string DisplayName => Rules.Profile?.Name is { Length: > 0 } shared ? shared : Space?.Name ?? "Sala da rede";
 
     /// <summary>A linha deste servidor na lista de servidores (à esquerda do chat).</summary>
     public ServerRailRow Row { get; }

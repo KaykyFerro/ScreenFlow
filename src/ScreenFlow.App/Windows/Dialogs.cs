@@ -316,3 +316,110 @@ public static class ServerPollDialog
         return window.ShowDialog() == true && durations.SelectedItem is ComboBoxItem { Tag: TimeSpan span } ? (int)span.TotalSeconds : null;
     }
 }
+
+/// <summary>O que a pessoa pediu na janela "Criar enquete": a ação, a pessoa (se a ação é sobre alguém), o prazo e o texto (canal, nome ou cargo).</summary>
+public sealed record NewPollRequest(AdminAction Action, Guid Target, int Seconds, string Text);
+
+/// <summary>
+/// (1.8.4) "Criar enquete" do botão "+" do chat: uma janela só para tudo o que o servidor pode decidir votando (silenciar, proibir
+/// o chat, expulsar, trocar o dono, dar cargo, renomear o servidor, travar ou limpar um canal). Escolhe a ação, depois quem
+/// (ou qual canal, nome, cargo) e por quanto tempo; a janela já diz por que uma combinação não dá.
+/// </summary>
+public static class NewPollDialog
+{
+    public static NewPollRequest? Ask(Window? owner, RoomServer server)
+    {
+        var window = Build(owner, server, out var actions, out var people, out var duration, out var channel, out var role, out var newName);
+        if (window.ShowDialog() != true || actions.SelectedItem is not ComboBoxItem { Tag: AdminAction chosen }) return null;
+        var target = AdminPolls.HasPersonTarget(chosen) && people.SelectedItem is ComboBoxItem { Tag: Guid id } ? id : Guid.Empty;
+        var seconds = AdminPolls.NeedsDuration(chosen) && duration.SelectedItem is ComboBoxItem { Tag: TimeSpan span } ? (int)span.TotalSeconds : 0;
+        return new NewPollRequest(chosen, target, seconds, TextOf(chosen, channel, role, newName));
+    }
+
+    private static string TextOf(AdminAction action, ComboBox channel, ComboBox role, TextBox newName) => action switch
+    {
+        AdminAction.RenameServer => RoomSpace.CleanName(newName.Text),
+        AdminAction.GiveRole => role.SelectedItem is ComboBoxItem { Tag: string id } ? id : string.Empty,
+        AdminAction.LockChannel or AdminAction.ClearChat => channel.SelectedItem is ComboBoxItem { Tag: string c } ? c : string.Empty,
+        _ => string.Empty,
+    };
+
+    internal static Window Build(Window? owner, RoomServer server, out ComboBox actionBox, out ComboBox peopleBox, out ComboBox durationBox,
+        out ComboBox channelBox, out ComboBox roleBox, out TextBox nameBox)
+    {
+        var actions = actionBox = new ComboBox { MinHeight = 34 };
+        foreach (var action in AdminPolls.All.Concat(AdminPolls.ServerWide))
+            actions.Items.Add(new ComboBoxItem { Content = Label(action), Tag = action });
+
+        var persons = peopleBox = new ComboBox { MinHeight = 34, Margin = new Thickness(0, 10, 0, 0) };
+        foreach (var (id, name) in server.PollPeople()) persons.Items.Add(new ComboBoxItem { Content = name, Tag = id });
+        persons.SelectedIndex = persons.Items.Count > 0 ? 0 : -1;
+
+        var channels = channelBox = new ComboBox { MinHeight = 34, Margin = new Thickness(0, 10, 0, 0) };
+        foreach (var name in server.PollableChannels()) channels.Items.Add(new ComboBoxItem { Content = "# " + name, Tag = name });
+        channels.SelectedIndex = channels.Items.Count > 0 ? 0 : -1;
+
+        var roleList = server.GiveableRoles();
+        var roles = roleBox = new ComboBox { MinHeight = 34, Margin = new Thickness(0, 10, 0, 0) };
+        foreach (var item in roleList) roles.Items.Add(new ComboBoxItem { Content = item.Name, Tag = item.Id });
+        roles.SelectedIndex = roleList.Count > 0 ? 0 : -1;
+
+        var rename = nameBox = new TextBox { MinHeight = 34, Margin = new Thickness(0, 10, 0, 0), MaxLength = RoomSpace.MaxNameLength, Text = server.DisplayName, ToolTip = "O nome novo do servidor" };
+        var durations = durationBox = AdminPollDialog.DurationBox();
+
+        var problem = new TextBlock { Style = (Style)Application.Current.FindResource("Caption"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) };
+        problem.SetResourceReference(TextBlock.ForegroundProperty, "Amber");
+
+        var extra = new StackPanel();
+        extra.Children.Add(actions);
+        extra.Children.Add(persons);
+        extra.Children.Add(roles);
+        extra.Children.Add(channels);
+        extra.Children.Add(rename);
+        extra.Children.Add(durations);
+        extra.Children.Add(problem);
+        extra.Children.Add(AdminPollDialog.RulesNote());
+        var window = Dialog.Create(Dialog.Usable(owner), "", "IconTileAmber", $"Criar enquete em {server.DisplayName}",
+            "Escolha o que o servidor vai decidir votando.", extra, "Abrir a enquete", "Cancelar", null, out var ok);
+
+        void Sync()
+        {
+            var picked = actions.SelectedItem is ComboBoxItem { Tag: AdminAction a } ? a : (AdminAction?)null;
+            var person = picked is { } p0 && AdminPolls.HasPersonTarget(p0);
+            persons.Visibility = person ? Visibility.Visible : Visibility.Collapsed;
+            roles.Visibility = picked == AdminAction.GiveRole ? Visibility.Visible : Visibility.Collapsed;
+            channels.Visibility = picked is AdminAction.LockChannel or AdminAction.ClearChat ? Visibility.Visible : Visibility.Collapsed;
+            rename.Visibility = picked == AdminAction.RenameServer ? Visibility.Visible : Visibility.Collapsed;
+            durations.Visibility = picked is { } p1 && AdminPolls.NeedsDuration(p1) ? Visibility.Visible : Visibility.Collapsed;
+            string? why = null;
+            if (picked is not { } action) why = "Escolha o que o servidor vai votar.";
+            else if (person && persons.SelectedItem is not ComboBoxItem { Tag: Guid }) why = "Não tem mais ninguém online no servidor para ser o alvo.";
+            else
+            {
+                var target = person && persons.SelectedItem is ComboBoxItem { Tag: Guid id } ? id : Guid.Empty;
+                why = server.PollRefusalFor(action, target, TextOf(action, channels, roles, rename));
+            }
+            problem.Text = why ?? string.Empty;
+            problem.Visibility = why is null ? Visibility.Collapsed : Visibility.Visible;
+            ok.IsEnabled = why is null;
+        }
+        actions.SelectionChanged += (_, _) => Sync();
+        persons.SelectionChanged += (_, _) => Sync();
+        roles.SelectionChanged += (_, _) => Sync();
+        channels.SelectionChanged += (_, _) => Sync();
+        rename.TextChanged += (_, _) => Sync();
+        actions.SelectedIndex = 0;
+        Sync();
+        ok.Click += (_, _) => window.DialogResult = true;
+        return window;
+    }
+
+    private static string Label(AdminAction action) => action switch
+    {
+        AdminAction.RenameServer => "Mudar o nome do servidor",
+        AdminAction.LockChannel => "Travar um canal (só o dono e quem gerencia escrevem)",
+        AdminAction.ClearChat => "Limpar um canal (apaga tudo o que já foi dito nele)",
+        AdminAction.GiveRole => "Dar um cargo a uma pessoa",
+        _ => $"{AdminPolls.Title(action)}…",
+    };
+}
