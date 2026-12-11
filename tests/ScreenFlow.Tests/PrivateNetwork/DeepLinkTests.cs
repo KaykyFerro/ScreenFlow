@@ -128,28 +128,47 @@ public sealed class DeepLinkTests
     }
 
     [Fact]
-    public async Task A_message_bigger_than_the_limit_is_dropped()
+    public async Task A_message_bigger_than_the_limit_is_dropped_and_the_channel_survives()
     {
         var name = NewPipe();
         using var channel = new DeepLinkChannel(name);
-        var received = 0;
-        channel.InviteReceived += _ => Interlocked.Increment(ref received);
+        var received = new List<string>();
+        channel.InviteReceived += t => { lock (received) received.Add(t); };
         channel.Start();
+
+        // Conectar pode precisar de nova tentativa (o servidor ainda está subindo). Depois de conectado, o servidor largar a
+        // mensagem grande fecha o pipe com dados não lidos: no Windows o Write do cliente lança IOException, no Linux o
+        // buffer do socket absorve. Os dois são o comportamento certo, então a falha na escrita não é erro do teste.
         Assert.True(await Wait.Until(() =>
         {
+            NamedPipeClientStream? raw = null;
             try
             {
-                using var raw = new NamedPipeClientStream(".", name, PipeDirection.Out, PipeOptions.CurrentUserOnly);
+                raw = new NamedPipeClientStream(".", name, PipeDirection.Out, PipeOptions.CurrentUserOnly);
                 raw.Connect(200);
-                var bytes = Encoding.ASCII.GetBytes("SFLINK1 " + new string('A', 5000) + "\n");
-                raw.Write(bytes, 0, bytes.Length);
-                raw.Flush();
-                return true;
             }
-            catch (Exception e) when (e is TimeoutException or IOException) { return false; }
+            catch (Exception e) when (e is TimeoutException or IOException)
+            {
+                raw?.Dispose();
+                return false;
+            }
+            using (raw)
+            {
+                try
+                {
+                    var bytes = Encoding.ASCII.GetBytes("SFLINK1 " + new string('A', 5000) + "\n");
+                    raw.Write(bytes, 0, bytes.Length);
+                    raw.Flush();
+                }
+                catch (IOException) { /* o servidor largou a mensagem e fechou o pipe */ }
+            }
+            return true;
         }, 5000));
         await Task.Delay(300);
-        Assert.Equal(0, received);
+        lock (received) Assert.Empty(received);
+
+        Assert.True(await Wait.Until(() => DeepLinkChannel.TrySend(name, Token, TimeSpan.FromMilliseconds(300)), 5000));
+        Assert.True(await Wait.Until(() => { lock (received) return received.Count == 1; }, 3000));
     }
 
     [Fact]
