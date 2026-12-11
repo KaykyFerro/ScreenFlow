@@ -12,7 +12,7 @@ namespace ScreenFlow.Tests.PrivateNetwork.Ice;
 /// </summary>
 public sealed class IceAgentNatTests
 {
-    private static readonly IceAgentOptions Fast = new()
+    internal static readonly IceAgentOptions Fast = new()
     {
         Pacing = TimeSpan.FromMilliseconds(5),
         CheckRto = TimeSpan.FromMilliseconds(50),
@@ -29,7 +29,7 @@ public sealed class IceAgentNatTests
     private static readonly IPAddress TurnRelayV4 = IPAddress.Parse("198.51.100.10");
     private static readonly IPAddress TurnRelayV6 = IPAddress.Parse("2804:1::10");
 
-    private sealed class World
+    internal sealed class World
     {
         public SimInternet Internet { get; } = new();
         public List<IPEndPoint> Stun { get; } = [];
@@ -54,7 +54,7 @@ public sealed class IceAgentNatTests
             => new(outer ?? Internet, IPAddress.Parse(publicIp), mapping, filtering);
     }
 
-    private sealed class Peer : IDisposable
+    internal sealed class Peer : IDisposable
     {
         public required SimSocket Socket { get; init; }
         public required IceTransport Mux { get; init; }
@@ -81,7 +81,7 @@ public sealed class IceAgentNatTests
         }
     }
 
-    private static async Task<(IcePair? A, IcePair? B)> Connect(Peer a, Peer b, int seconds = 10)
+    internal static async Task<(IcePair? A, IcePair? B)> Connect(Peer a, Peer b, int seconds = 10)
     {
         a.Agent.SetRemote(b.Agent.LocalUfrag, b.Agent.LocalPassword, b.Gathering.Candidates);
         b.Agent.SetRemote(a.Agent.LocalUfrag, a.Agent.LocalPassword, a.Gathering.Candidates);
@@ -109,7 +109,7 @@ public sealed class IceAgentNatTests
         Assert.Equal(text, System.Text.Encoding.ASCII.GetString(buffer, 0, length));
     }
 
-    private static SimSocket Host(ISimNetwork network, string address, int port = 47820, ISimNetwork? v6Network = null, string? v6 = null)
+    internal static SimSocket Host(ISimNetwork network, string address, int port = 47820, ISimNetwork? v6Network = null, string? v6 = null)
         => v6 is null
             ? new SimSocket(port, (network, IPAddress.Parse(address)))
             : new SimSocket(port, (network, IPAddress.Parse(address)), (v6Network!, IPAddress.Parse(v6)));

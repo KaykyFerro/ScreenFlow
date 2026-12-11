@@ -17,10 +17,13 @@ internal sealed class PeerLink
     private long _rttTicks = -1;
     private int _confirmed;
 
-    public PeerLink(TunnelSession session, IPEndPoint endpoint)
+    private readonly Ice.IPathClassifier? _paths;
+
+    public PeerLink(TunnelSession session, IPEndPoint endpoint, Ice.IPathClassifier? paths = null)
     {
         Session = session;
         Endpoint = endpoint;
+        _paths = paths;
         _lastTx = Stopwatch.GetTimestamp();
     }
 
@@ -34,7 +37,9 @@ internal sealed class PeerLink
     /// <summary>Só vira true quando chega um pacote autenticado da outra ponta: as chaves batem e o caminho funciona.</summary>
     public bool Confirmed => Volatile.Read(ref _confirmed) == 1;
 
+    /// <summary>O caminho confirmado. Com ICE, quem sabe se o endereço passa por relay é o transporte (relay nunca aparece como direto).</summary>
     public PathKind Path => !Confirmed ? PathKind.None
+        : _paths is not null ? _paths.Classify(Endpoint)
         : Endpoint.AddressFamily == AddressFamily.InterNetworkV6 && !Endpoint.Address.IsIPv4MappedToIPv6 ? PathKind.Ipv6Direct : PathKind.Ipv4Direct;
 
     public double? RttMs => Interlocked.Read(ref _rttTicks) is var t and >= 0 ? t * 1000.0 / Stopwatch.Frequency : null;

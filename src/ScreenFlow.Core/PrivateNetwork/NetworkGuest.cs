@@ -27,6 +27,15 @@ public sealed class GuestOptions
     public TimeSpan PeerTimeout { get; init; } = TimeSpan.FromSeconds(45);
     public TimeSpan HandshakeTimeout { get; init; } = TimeSpan.FromSeconds(4);
     public TimeSpan EndpointStagger { get; init; } = TimeSpan.FromMilliseconds(300);
+
+    /// <summary>Quem diz se o caminho até o host é direto ou por relay (o transporte do ICE). null = deduz pela família.</summary>
+    public Ice.IPathClassifier? Paths { get; init; }
+
+    /// <summary>
+    /// Endereços do host achados fora do convite (o caminho que o ICE escolheu, já com a rota pronta no transporte). São tentados
+    /// antes dos do convite. Lista vazia = sem ICE ou ICE sem caminho: segue com os endereços do convite, como antes.
+    /// </summary>
+    public Func<Invite, CancellationToken, Task<IReadOnlyList<IPEndPoint>>>? PreferredEndpoints { get; init; }
 }
 
 /// <summary>
@@ -120,7 +129,14 @@ public sealed class NetworkGuest : IAsyncDisposable
 
     private async Task<JoinOutcome> TryJoinOnce(Invite invite, InviteCredential? credential, CancellationToken cancellation)
     {
-        var endpoints = OrderEndpoints(invite.Endpoints);
+        IReadOnlyList<IPEndPoint> preferred = [];
+        if (_o.PreferredEndpoints is { } find)
+        {
+            try { preferred = await find(invite, cancellation).ConfigureAwait(false); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception exception) { Log.Warn($"Rede privada: o P2P falhou ({exception.GetType().Name}); tentando os endereços do convite."); }
+        }
+        var endpoints = preferred.Concat(OrderEndpoints(invite.Endpoints)).Distinct().ToList();
         if (endpoints.Count == 0) return new JoinOutcome(JoinOutcomeKind.Unreachable, Detail: "O convite não tem endereço de contato.");
         var started = new List<Attempt>();
         try
@@ -200,7 +216,7 @@ public sealed class NetworkGuest : IAsyncDisposable
             session.Dispose();
             return new JoinOutcome(JoinOutcomeKind.Refused, decision, Detail: $"Não foi possível criar o adaptador virtual: {exception.Message}");
         }
-        var link = new PeerLink(session, via);
+        var link = new PeerLink(session, via, _o.Paths);
         lock (_gate)
         {
             _link?.Session.Dispose();

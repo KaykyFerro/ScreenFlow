@@ -218,6 +218,9 @@ public sealed class IceTransport : IDatagramTransport, IPathClassifier
             HandleStun(message, from, via);
             return;
         }
+        // Chegou pelo nosso relay de um endereço sem rota: a resposta precisa voltar pelo mesmo relay, senão sairia direto e se
+        // perderia (o outro lado só é alcançável por ali). Só manda ao relay quem tem permissão nele (os candidatos do ICE).
+        if (via is not null && _routes.Count < 1024) _routes.TryAdd(from, new Route(via, false));
         var copy = ArrayPool<byte>.Shared.Rent(data.Length);
         data.CopyTo(copy);
         if (!_upward.Writer.TryWrite((copy, data.Length, from))) ArrayPool<byte>.Shared.Return(copy);
@@ -247,13 +250,16 @@ public sealed class IceTransport : IDatagramTransport, IPathClassifier
     private static IPEndPoint Normalize(IPEndPoint endpoint)
         => endpoint.Address.IsIPv4MappedToIPv6 ? new IPEndPoint(endpoint.Address.MapToIPv4(), endpoint.Port) : endpoint;
 
+    private int _disposed;
+
+    /// <summary>Libera os relays (LIFETIME 0) e fecha o socket. Pode ser chamado mais de uma vez (o host também fecha o transporte).</summary>
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
         _stop.Cancel();
         foreach (var relay in _relays.Values.Distinct().ToList()) relay.Dispose();
         _inner.Dispose();
         try { _pump.Wait(TimeSpan.FromSeconds(2)); } catch (AggregateException) { }
-        _stop.Dispose();
     }
 
     private sealed class Unregister(Action action) : IDisposable

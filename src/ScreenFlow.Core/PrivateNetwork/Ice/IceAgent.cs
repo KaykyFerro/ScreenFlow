@@ -492,6 +492,9 @@ public sealed class IceAgent : IStunRequestHandler, IDisposable
     {
         if (_selected == pair) return;
         _selected = pair;
+        // Os dados do túnel passam a seguir esse par: direto, pelo nosso relay (com canal: 4 bytes de cabeçalho) ou ao relay dele.
+        _mux.SetRoute(pair.Remote.Endpoint, pair.Relay, pair.Remote.Type == IceCandidateType.Relayed);
+        if (pair.Relay is { } relay) _ = relay.BindChannelAsync(pair.Remote.Endpoint, _stop.Token);
         _state = IceState.Connected;
         Failure = IceFailure.None;
         Log.Info($"Rede privada: caminho escolhido pelo ICE: {pair.Path} ({pair.Local.Type} → {pair.Remote.Type}, {pair.Metrics.Snapshot().RttMs:0.#} ms).");
