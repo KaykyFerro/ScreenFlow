@@ -189,9 +189,11 @@ public sealed class IceAgentNatTests
 
         Assert.True(pa!.UsesRelay);
         Assert.True(pb!.UsesRelay);
-        Assert.Equal(PathKind.RelayIpv4, pa.Path);
+        // O relay tem endereço IPv4 e IPv6: o par relay↔relay pode sair em qualquer das duas famílias. O que importa é dizer "relay".
+        Assert.True(pa.Path is PathKind.RelayIpv4 or PathKind.RelayIpv6, pa.Path.ToString());
+        Assert.Equal(pa.Path, pb.Path);
         a.Route(pa);
-        Assert.Equal(PathKind.RelayIpv4, a.Mux.Classify(pa.Remote.Endpoint));
+        Assert.Equal(pa.Path, a.Mux.Classify(pa.Remote.Endpoint));
         var before = world.Turn!.Forwarded.Count;
         await AssertTunnelData(a, b, "pelo relay");
         Assert.True(world.Turn.Forwarded.Count > before, "os dados não passaram pelo relay");

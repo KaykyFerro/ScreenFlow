@@ -12,9 +12,12 @@ public enum PathKind
     Ipv4Direct,
     /// <summary>Conexão direta por IPv6.</summary>
     Ipv6Direct,
-    /// <summary>Pelo relay (TURN), com o trecho até o relay em IPv4. Os dados continuam cifrados de ponta a ponta.</summary>
+    /// <summary>
+    /// Pelo relay (TURN), com o trecho entre o relay e o outro lado em IPv4. Os dados continuam cifrados de ponta a ponta. A família
+    /// descreve o endereço de relay em uso, não a ligação deste PC até o servidor TURN (que pode ser de outra família).
+    /// </summary>
     RelayIpv4,
-    /// <summary>Pelo relay (TURN), com o trecho até o relay em IPv6.</summary>
+    /// <summary>Pelo relay (TURN), com o trecho entre o relay e o outro lado em IPv6 (ver <see cref="RelayIpv4"/>).</summary>
     RelayIpv6,
 }
 

@@ -92,9 +92,10 @@ public sealed class IceTunnelTests
         var outcome = await pair.Guest.ConnectAsync(NewInvite(pair.Host), TimeSpan.FromSeconds(20), CancellationToken.None);
 
         Assert.Equal(JoinOutcomeKind.Connected, outcome.Kind);
-        Assert.Equal(PathKind.RelayIpv4, pair.Guest.Path);
+        // Relay com IPv4 e IPv6: a família do par relay↔relay pode variar; o que não pode é aparecer como direto.
+        Assert.True(pair.Guest.Path is PathKind.RelayIpv4 or PathKind.RelayIpv6, pair.Guest.Path.ToString());
         Assert.True(await Wait.Until(() => pair.Host.Peers().Any(p => p.State == PeerState.Online)));
-        Assert.Equal(PathKind.RelayIpv4, pair.Host.Peers().Single().Path);
+        Assert.True(pair.Host.Peers().Single().Path is PathKind.RelayIpv4 or PathKind.RelayIpv6, pair.Host.Peers().Single().Path.ToString());
         await AssertPacketsFlow(pair);
 
         // O relay só viu bytes cifrados: nenhum dos textos dos pacotes IP aparece no que ele repassou.

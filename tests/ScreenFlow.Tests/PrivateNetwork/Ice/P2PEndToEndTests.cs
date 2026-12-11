@@ -136,12 +136,12 @@ public sealed class P2PEndToEndTests
         var outcome = await guest.ConnectAsync(invite, TimeSpan.FromSeconds(20), CancellationToken.None);
 
         Assert.Equal(JoinOutcomeKind.Connected, outcome.Kind);
-        Assert.Equal(PathKind.RelayIpv4, guest.Path);
+        Assert.True(guest.Path is PathKind.RelayIpv4 or PathKind.RelayIpv6, guest.Path.ToString());
         Assert.Equal(P2PStage.Connected, p2p.Report.Stage);
-        Assert.Equal(PathKind.RelayIpv4, p2p.Report.Path);
+        Assert.Equal(guest.Path, p2p.Report.Path);
         Assert.Equal(NatBehavior.EndpointDependent, p2p.Report.Ipv4Nat);
         Assert.True(await Wait.Until(() => host.Host.Peers().Any(p => p.State == PeerState.Online)));
-        Assert.Equal(PathKind.RelayIpv4, host.Host.Peers().Single().Path);
+        Assert.True(host.Host.Peers().Single().Path is PathKind.RelayIpv4 or PathKind.RelayIpv6);
         Assert.True(rig.Hub.SignalsRelayed >= 2);
 
         guestDevice.Inject(Packets.Ipv4(Net.Address(2), Net.Address(1), "pela internet"));
