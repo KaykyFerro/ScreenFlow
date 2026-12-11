@@ -200,6 +200,29 @@ public sealed class IceAgentNatTests
     }
 
     [Fact]
+    public async Task A_dead_turn_server_is_skipped_and_the_other_region_is_used()
+    {
+        var world = new World();
+        // Primeiro da lista: um TURN que não responde (região fora do ar). Depois, o que funciona.
+        world.TurnServers.Add(new TurnServer(new IPEndPoint(IPAddress.Parse("198.51.100.200"), 3478), "usuario-teste", "senha-teste", "fora-do-ar"));
+        world.WithTurn();
+        var natA = world.Nat("203.0.113.10", SimMapping.EndpointDependent, SimFiltering.PortRestricted);
+        var natB = world.Nat("203.0.113.20", SimMapping.EndpointDependent, SimFiltering.PortRestricted);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        using var a = await Peer.Create(world, Host(natA, "192.168.1.10"), IceRole.Controlling);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(3), $"a coleta esperou o TURN morto: {clock.Elapsed.TotalSeconds:0.0} s");
+        using var b = await Peer.Create(world, Host(natB, "192.168.0.20"), IceRole.Controlled);
+
+        Assert.NotEmpty(a.Gathering.Relays);
+        Assert.Single(a.Mux.Relays); // a alocação que falhou foi liberada do transporte
+        Assert.All(a.Gathering.Relays, r => Assert.Equal(world.Turn!.Endpoint, r.Server));
+        var (pa, pb) = await Connect(a, b);
+        Assert.True(pa!.UsesRelay);
+        Assert.True(pb!.UsesRelay);
+        await AssertTunnelData(a, b, "pela outra regiao");
+    }
+
+    [Fact]
     public async Task A_working_direct_path_wins_over_the_relay()
     {
         var world = new World().WithTurn();

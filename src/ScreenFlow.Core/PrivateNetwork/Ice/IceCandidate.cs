@@ -134,7 +134,8 @@ public static class IceGatherer
         IReadOnlyList<TurnServer> turnServers,
         Ipv4Prefix? ownPrefix,
         CancellationToken cancellation,
-        TimeSpan? stunTimeout = null)
+        TimeSpan? stunTimeout = null,
+        TimeSpan? turnGrace = null)
     {
         var port = mux.LocalEndPoint.Port;
         var problems = new List<string>();
@@ -185,12 +186,31 @@ public static class IceGatherer
 
         // TURN: só como contingência; os candidatos de relay têm a menor prioridade de tipo.
         var relays = new List<TurnAllocation>();
+        // Todos os servidores (regiões) em paralelo. Assim que um responde, os outros têm um pouco de tempo (TurnGrace) e o que
+        // ainda estiver pendurado é cancelado: uma região fora do ar não atrasa a conexão. Alocação que falhou é liberada.
+        using var slow = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        var firstDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var allocations = turnServers.Take(4).Select(async server =>
         {
             if (!dualSocket && server.Endpoint.AddressFamily == AddressFamily.InterNetworkV6) return null;
             var allocation = new TurnAllocation(mux, server);
-            return await allocation.AllocateAsync(cancellation).ConfigureAwait(false) ? allocation : null;
+            var ok = false;
+            try { ok = await allocation.AllocateAsync(slow.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { }
+            if (!ok) { allocation.Dispose(); return null; }
+            firstDone.TrySetResult();
+            return allocation;
         }).ToList();
+        if (allocations.Count > 0)
+        {
+            var all = Task.WhenAll(allocations);
+            await Task.WhenAny(all, firstDone.Task).ConfigureAwait(false);
+            if (!all.IsCompleted)
+            {
+                await Task.WhenAny(all, Task.Delay(turnGrace ?? TimeSpan.FromMilliseconds(750), cancellation)).ConfigureAwait(false);
+                slow.Cancel();
+            }
+        }
         foreach (var allocation in (await Task.WhenAll(allocations).ConfigureAwait(false)).OfType<TurnAllocation>()
                      .OrderBy(a => a.RttMs ?? double.MaxValue))
         {
