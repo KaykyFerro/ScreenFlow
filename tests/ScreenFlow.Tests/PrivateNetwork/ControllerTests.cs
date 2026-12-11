@@ -39,7 +39,8 @@ internal sealed class FakePlatform : INetworkPlatform
     public IReadOnlyList<Ipv4Prefix> LocalNetworks() => Local;
     public IReadOnlyList<IPEndPoint> InviteEndpoints(int port, IPEndPoint? mapped, Ipv4Prefix ownPrefix) => [new IPEndPoint(IPAddress.Loopback, Transports.Last().LocalEndPoint.Port)];
     public int Released { get; private set; }
-    public Task<IPEndPoint?> MapPortAsync(int port, CancellationToken cancellation) => Task.FromResult(Mapped);
+    public int MapAttempts { get; private set; }
+    public Task<IPEndPoint?> MapPortAsync(int port, CancellationToken cancellation) { MapAttempts++; return Task.FromResult(Mapped); }
     public Task ReleasePortAsync() { Released++; return Task.CompletedTask; }
 }
 
@@ -92,8 +93,19 @@ public sealed class ControllerTests : IDisposable
     {
         var platform = new FakePlatform { Mapped = new IPEndPoint(IPAddress.Parse("203.0.113.5"), 45000) };
         await using var host = Make("host", platform, 1);
-        Assert.True((await host.StartHostAsync("A", null, 0, CancellationToken.None)).Ok);
+        Assert.True((await host.StartHostAsync("A", null, 0, CancellationToken.None, useUpnp: true)).Ok);
         Assert.True(host.Snapshot().PortMapped);
+        Assert.Equal(1, platform.MapAttempts);
+    }
+
+    [Fact]
+    public async Task The_router_is_never_asked_to_open_a_port_unless_the_person_chose_it()
+    {
+        var platform = new FakePlatform { Mapped = new IPEndPoint(IPAddress.Parse("203.0.113.5"), 45000) };
+        await using var host = Make("host-noupnp", platform, 22);
+        Assert.True((await host.StartHostAsync("A", null, 0, CancellationToken.None)).Ok);
+        Assert.Equal(0, platform.MapAttempts);
+        Assert.False(host.Snapshot().PortMapped);
     }
 
     [Fact]

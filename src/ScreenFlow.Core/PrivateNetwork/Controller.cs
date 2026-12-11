@@ -112,7 +112,8 @@ public sealed class NetworkController : IAsyncDisposable
     // ───────────────────────── anfitrião ─────────────────────────
 
     /// <summary>Abre a rede. <paramref name="prefix"/> null = escolhe um livre dentro de 10.0.0.0/8 (sem colidir com redes do PC e do Radmin/Tailscale).</summary>
-    public async Task<ControllerResult> StartHostAsync(string? name, Ipv4Prefix? prefix, int port, CancellationToken cancellation)
+    /// <param name="useUpnp">Pedir ao roteador (UPnP) para abrir a porta UDP. Desligado por padrão: abrir porta no roteador é uma escolha da pessoa.</param>
+    public async Task<ControllerResult> StartHostAsync(string? name, Ipv4Prefix? prefix, int port, CancellationToken cancellation, bool useUpnp = false)
     {
         await _gate.WaitAsync(cancellation).ConfigureAwait(false);
         try
@@ -143,7 +144,7 @@ public sealed class NetworkController : IAsyncDisposable
                 _store.LoadInto(invites);
                 _store.LoadInto(members);
                 var actualPort = transport.LocalEndPoint.Port;
-                _mapped = await _platform.MapPortAsync(actualPort, cancellation).ConfigureAwait(false);
+                _mapped = useUpnp ? await _platform.MapPortAsync(actualPort, cancellation).ConfigureAwait(false) : null;
                 var mapped = _mapped;
                 var host = new NetworkHost(new HostOptions
                 {

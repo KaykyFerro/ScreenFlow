@@ -38,6 +38,9 @@
                         <TextBlock Style="{StaticResource Muted}" FontSize="13.5" LineHeight="20" Margin="0,6,0,12" TextWrapping="Wrap"
                                    Text="Este PC vira o anfitrião. Os convidados entram por um link de convite e só enxergam a rede virtual, não a sua rede de casa."/>
                         <TextBox x:Name="NetworkName" MaxLength="40" MinHeight="38" Text="Minha rede"/>
+                        <CheckBox x:Name="UpnpCheck" Style="{StaticResource Switch}" Margin="0,12,0,0" Content="Pedir ao roteador para abrir a porta sozinho (UPnP)"/>
+                        <TextBlock Style="{StaticResource Muted}" FontSize="13" LineHeight="19" Margin="0,4,0,0" TextWrapping="Wrap"
+                                   Text="Opcional. O ScreenFlow abre só a porta UDP dele, confirma com o roteador e remove ao encerrar a rede. Não resolve CGNAT: o diagnóstico abaixo diz se esse é o seu caso."/>
                         <Button Style="{StaticResource PrimaryButton}" MinHeight="40" Padding="20,0" Margin="0,12,0,0" HorizontalAlignment="Left" Content="Criar a rede" Click="Create_Click"/>
                     </StackPanel>
                 </Border>

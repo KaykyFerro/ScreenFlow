@@ -169,7 +169,7 @@ public partial class PrivateNetworkPage : UserControl, IShellPage
         if (s.OwnAddress is not null) AddFact("Seu endereço na rede", s.OwnAddress);
         if (!host && s.HostAddress is not null) AddFact("Endereço do anfitrião", s.HostAddress + "  (use este endereço para chegar no PC dele: servidor, sala, transmissão)");
         if (s.Prefix is not null) AddFact("Faixa da rede", s.Prefix + "  (só esta faixa passa pelo túnel; a sua internet não muda)");
-        if (host && s.Port != 0) AddFact("Porta UDP", s.Port + (s.PortMapped ? "  (mapeada no roteador por UPnP, confirmada)" : "  (sem mapeamento confirmado no roteador)"));
+        if (host && s.Port != 0) AddFact("Porta UDP", s.Port + (s.PortMapped ? "  (mapeada no roteador por UPnP, confirmada)" : "  (sem mapeamento automático no roteador; se precisar, veja o guia abaixo)"));
         if (s.HostFingerprint is not null) AddFact("Impressão digital do anfitrião", s.HostFingerprint);
         if (s.RttMs is { } rtt) AddFact("Latência", $"{rtt:0.#} ms");
         if (s.BytesIn + s.BytesOut > 0) AddFact("Tráfego", $"{FormatBytes(s.BytesIn)} recebidos, {FormatBytes(s.BytesOut)} enviados");
@@ -312,7 +312,7 @@ public partial class PrivateNetworkPage : UserControl, IShellPage
     private async void Create_Click(object sender, RoutedEventArgs e)
     {
         var name = NetworkName.Text.Trim();
-        await CallAsync(new ControlRequest { Op = ControlOp.HostStart, Text = string.IsNullOrEmpty(name) ? "Minha rede" : name }, TimeSpan.FromSeconds(20));
+        await CallAsync(new ControlRequest { Op = ControlOp.HostStart, Text = string.IsNullOrEmpty(name) ? "Minha rede" : name, Flag = UpnpCheck.IsChecked == true }, TimeSpan.FromSeconds(30));
     }
 
     private async void Join_Click(object sender, RoutedEventArgs e)

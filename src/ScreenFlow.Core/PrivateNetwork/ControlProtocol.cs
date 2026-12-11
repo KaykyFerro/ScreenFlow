@@ -23,7 +23,7 @@ public sealed class ControlRequest
     public string? Prefix { get; set; }        // "10.x.y.0/24" (vazio = escolher)
     public int Number { get; set; }            // porta (HostStart), usos (InviteCreate), permissões (MemberPermissions)
     public int Minutes { get; set; }           // validade do convite
-    public bool Flag { get; set; }             // exige aprovação / esquecer a rede / pausar
+    public bool Flag { get; set; }             // exige aprovação / esquecer a rede / pausar / pedir UPnP (HostStart)
 }
 
 public sealed class ControlResponse
@@ -124,7 +124,7 @@ public sealed class ControlDispatcher(NetworkController controller)
                     prefix = parsed; // a regra de 10/8, /8-/30 e colisão é do controlador
                 }
                 if (request.Number != 0 && request.Number is < 1024 or > 65535) return Bad("A porta precisa estar entre 1024 e 65535 (ou 0 para escolher).");
-                return Reply(await controller.StartHostAsync(request.Text, prefix, request.Number, cancellation).ConfigureAwait(false));
+                return Reply(await controller.StartHostAsync(request.Text, prefix, request.Number, cancellation, useUpnp: request.Flag).ConfigureAwait(false));
             }
             case ControlOp.HostStop:
                 return Reply(await controller.StopHostAsync(request.Flag).ConfigureAwait(false));

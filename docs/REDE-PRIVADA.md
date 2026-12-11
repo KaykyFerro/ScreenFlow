@@ -7,26 +7,33 @@ rodada.
 
 ## Estado
 
+Legenda: **Provado no CI do Windows** = rodou no runner `windows-latest` (Windows Server 2025, administrador), com o que o log do
+CI mostra. **Só teste automático** = passa nos testes (Linux e CI), mas nada real foi exercitado. **Não visto rodando** = compila
+e os testes passam, mas ninguém abriu isso numa tela de verdade.
+
 | Parte | Estado | Onde foi provado |
 |---|---|---|
-| Endereçamento (prefixo escolhido sem conflito, 20 membros, concessão estável) | Pronto | Testes (Linux e CI Windows) |
-| Handshake `SF-NET-v1`, túnel cifrado, anti-repetição, troca de chaves | Pronto | Testes, inclusive com pacotes adulterados |
-| Convites assinados, expiram, uso único ou limitado, revogáveis | Pronto | Testes |
-| Aprovação manual, revogação, pausa, ACL entre convidados | Pronto | Testes de ponta a ponta (UDP em loopback) |
-| Roteamento só do prefixo (sem rota padrão, sem a LAN do host) | Pronto **na lógica** (`PacketRouter`) | Testes. A rota real no Windows não existe ainda |
-| STUN (classificação do NAT), UPnP IGD, diagnóstico de CGNAT/NAT/IPv6 | Pronto **contra servidores simulados** | Testes com STUN e IGD falsos. Nenhum roteador real foi consultado |
-| Tutorial por roteador (genérico e Claro + ZTE ZXHN F6600P) e ilustrações | Pronto (dados e imagens) | Testes dos dados. **Não há tela no app ainda** |
-| Adaptador virtual (Wintun) e serviço do Windows | **Não existe** | — |
-| Persistência: identidade cifrada (DPAPI no app), host, convites, membros e redes do convidado (`NetworkStore`) | Pronto **na biblioteca**; nada no app chama ainda | Testes, inclusive reiniciar host e convidado e o membro voltar sem o convite |
-| Endereços candidatos do convite (`CandidateGatherer`) | Pronto (função pura + enumeração das interfaces) | Testes. O endereço do STUN fica de fora de propósito |
-| Deep link: analisador seguro e canal entre a 2ª e a 1ª cópia do app | Pronto e testado | Testes (Linux). **Não está ligado ao app nem registrado no instalador**, de propósito: sem a tela que trata o convite, um `screenflow://` abriria o app e não faria nada |
-| Tela "Rede" no app, registro do protocolo no instalador | **Não existe** | — |
+| Endereçamento (prefixo sem conflito, 20 membros, concessão estável) | Pronto | Só teste automático |
+| Handshake `SF-NET-v1`, túnel cifrado, anti-repetição, troca de chaves, sessão segura após descartar | Pronto | Só teste automático, inclusive com pacotes adulterados |
+| Convites assinados, expiram, uso único ou limitado, revogáveis | Pronto | Só teste automático |
+| Aprovação, revogação, pausa, ACL entre convidados | Pronto | Testes de ponta a ponta (UDP em loopback) |
+| Roteamento só do prefixo (sem rota padrão, sem a LAN do host) | Pronto | Lógica: testes. **Rotas reais: provado no CI do Windows** (ver "Adaptador") |
+| Adaptador virtual (Wintun 0.14.1, DLL com hash e assinatura conferidos) | Pronto | **Provado no CI do Windows** (autoteste, ver abaixo) |
+| Serviço do Windows (SYSTEM), instalação elevada pelo app, canal de comando por pipe com ACL | Pronto | Testes + autoteste de ponta a ponta no CI do Windows (ver abaixo) |
+| Tela "Rede privada" (criar, entrar, convites, membros, diagnóstico, guia, exportar) | Pronto | **Não visto rodando.** Compila, é construída nas capturas do CI (com dados de exemplo) e a lógica tem teste |
+| Deep link `screenflow://` (analisador, canal entre cópias, registro no instalador) | Pronto | Analisador e canal: testes. Registro no instalador: teste de texto. **Nunca abri um link de verdade** |
+| Instalador: protocolo `screenflow://`, tarefa opcional, remoção elevada do serviço | Pronto | Testes de texto do script. **O instalador (Inno Setup) compila no CI, mas a instalação e a desinstalação reais não foram exercitadas** |
+| STUN, UPnP IGD, diagnóstico de CGNAT/NAT/IPv6/firewall | Pronto **contra servidores simulados** | Testes com STUN e IGD falsos. **Nenhum roteador, NAT ou CGNAT real foi consultado** |
+| Guia por modelo (genérico e Claro Fibra + ZTE ZXHN F6600P) e ilustrações | Pronto (dados, imagens e tela) | Testes dos dados. **Não conferido num F6600P real** |
+| Persistência (`NetworkStore`: identidade cifrada, host, convites, membros) | Pronto | Só teste automático |
 | Hole punching / "NAT Traversal direto" | **Não existe** | — |
 | Relay | **Não existe** (decisão: fora desta etapa) | — |
 
-Consequência prática: hoje há uma biblioteca (`src/ScreenFlow.Core/PrivateNetwork`) que dois nós falam entre si por UDP, com
-o dispositivo de pacotes simulado. Ela ainda não cria uma placa de rede no Windows, então o ScreenFlow não consegue usá-la
-para transmitir.
+Consequência prática: no PC onde o serviço estiver instalado e um host abrir a rede, os outros PCs que entrarem por convite
+recebem um adaptador virtual e enxergam o anfitrião pelo IP dele na rede (`10.x.y.1`). O ScreenFlow trata essa rede como uma rede
+local comum (aparece como "rede local" nas listas de redes, não como um tipo próprio). **Dois PCs de verdade em casas diferentes
+ainda não foram testados.** Quem estiver atrás de CGNAT ou NAT simétrico não conecta (o diagnóstico mostra isso), porque não há
+hole punching nem relay.
 
 ## O que a rede faz (e o que nunca faz)
 
@@ -63,6 +70,44 @@ datagramas da sala acima disso seriam fragmentados em IP.
 
 **Caminho real.** O campo de caminho só vira "IPv4 direto" ou "IPv6 direto" depois que chega um pacote autenticado por
 aquele caminho. Não existe "NAT Traversal direto" nem "Relay" no código porque nenhum dos dois foi implementado.
+
+## Adaptador, serviço e instalação
+
+O túnel precisa criar uma placa de rede virtual, e isso exige administrador. Em vez de rodar o ScreenFlow inteiro elevado para
+isso (ele já pede administrador por outros motivos, mas misturar os dois dá ao serviço mais poder do que ele precisa), a parte
+privilegiada é um **serviço do Windows pequeno** (`ScreenFlow.NetworkService`), e o app conversa com ele por um pipe.
+
+- **Adaptador:** Wintun 0.14.1 (WireGuard LLC), carregado só depois de conferir o **hash SHA-256 fixado no código** e a **assinatura
+  Authenticode** (emissor "WireGuard LLC"). O CI baixa o zip oficial, confere o hash do zip e o da `wintun.dll` e a assinatura, e
+  falha se algo não bater (`scripts/fetch-wintun.ps1`). A licença do Wintun (binários pré-compilados) exige redistribuir o arquivo
+  **sem alterações**, com a licença junto, usando só a API pública: `docs/TERCEIROS.md` registra isso. O nome do adaptador é
+  "ScreenFlow Network" e o GUID é fixo, para o Windows reconhecer sempre a mesma rede.
+- **Endereço, MTU e rotas:** o adaptador recebe só o endereço do membro no prefixo (`/24` por padrão), sem gateway, e o MTU IPv4
+  efetivo de **1300** (o `NetworkInterface.Mtu` do .NET mostra o MTU do enlace, 65535 no Wintun; o valor que vale é o `NlMtu`, lido
+  por `GetIpInterfaceEntry`). **Nenhuma rota padrão é criada nem alterada.**
+- **Instalação:** só um passo exige administrador, e ele é um clique dentro do app ("Ativar a rede privada"): o app abre a si
+  mesmo elevado (UAC) com `--instalar-rede --usuario <SID>`. O serviço é copiado para `%ProgramFiles%\ScreenFlow Network\` (só
+  administradores escrevem lá: um serviço SYSTEM **nunca** roda de uma pasta que um usuário comum altera), os dados ficam em
+  `%ProgramData%\ScreenFlow\Network` (SYSTEM e Administradores), cria-se **uma** regra de firewall de entrada (UDP, só para o executável
+  do serviço) e o serviço é registrado com reinício automático em falha. Qualquer falha desfaz o que já foi feito.
+- **Quem manda no serviço:** só a conta que fez a instalação (a lista de SIDs fica no `service.json`; só SIDs de pessoa são
+  aceitos, nunca "Todos" nem "Usuários"). O pipe nega a rede, a primeira instância é criada com `FirstPipeInstance` (ninguém
+  "reserva" o nome antes), o servidor confere o SID de quem chamou **depois de ler o primeiro quadro** (a personificação só
+  funciona depois da leitura) e o app confere, antes de falar, se o processo do outro lado do pipe é mesmo o executável do serviço
+  registrado. O serviço **valida cada pedido** (faixa dentro de 10/8, /8 a /30, sem colidir com as redes do PC; porta 0 ou 1024-65535;
+  tamanho do texto; validade e usos do convite) e nada vem em texto de linha de comando.
+- **Uma rede por vez** (anfitrião **ou** convidado).
+- **Desinstalar:** o desinstalador do ScreenFlow pede a permissão do Windows e roda `ScreenFlow.exe --remover-rede`, que apaga o
+  serviço, a regra de firewall, o adaptador e a pasta de programas (e os dados, a menos que se peça para mantê-los). Se a
+  pessoa recusar, ou se a desinstalação for silenciosa, o serviço **fica** e a mensagem mostra como tirá-lo (`sc delete`).
+
+**Riscos que continuam:**
+
+1. A cópia elevada lê os arquivos da pasta do app, que é gravável pelo usuário (instalação por usuário). Um programa malicioso
+   que já rode na conta da pessoa poderia trocá-los antes do clique de confirmação. O serviço em si fica protegido depois de
+   instalado, mas a **instalação** confia no que está na pasta do app. Binários **sem assinatura digital** (o SmartScreen avisa).
+2. Depois de reiniciar o PC, a rede do anfitrião **não reabre sozinha** (decisão de segurança: abrir portas é uma ação da pessoa).
+3. A composição do handshake precisa de revisão criptográfica externa (ver acima).
 
 ## Convites
 
