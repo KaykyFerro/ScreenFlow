@@ -47,6 +47,9 @@ public partial class ChatPage
         PollList.ItemsSource = server.Polls;
         AdminPollList.ItemsSource = server.AdminPolls;
         StartRestrictionTimer();
+        // O timer só roda com a página na tela (fora dela não há o que atualizar).
+        Unloaded += (_, _) => _restrictionTimer?.Stop();
+        Loaded += (_, _) => StartRestrictionTimer();
         ClearReply();
         UpdateTyping();
         UpdatePolls();

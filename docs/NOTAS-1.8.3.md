@@ -1,0 +1,58 @@
+# ScreenFlow 1.8.3 (rascunho, ainda não lançada)
+
+Nada aqui foi testado em um PC Windows de verdade: o que existe é teste automático (Linux e CI do Windows, sem placa de som,
+com um monitor no máximo) e leitura do código. A versão em `Directory.Build.props` continua 1.8.2 até a pessoa pedir o lançamento.
+
+## Enquetes de administração
+
+Qualquer membro com a permissão "Abrir enquetes" pode abrir uma enquete de administração (menu de uma pessoa → "Abrir enquete
+sobre essa pessoa…"). Ações: passar o dono para a pessoa, silenciar a voz dela por um tempo, tirar a pessoa da chamada de voz por
+um tempo, proibir de escrever no chat por um tempo, proibir de ver o chat por um tempo e expulsar.
+
+- **Prazo:** 1 minuto. Ao acabar, vale o placar.
+- **Pontos:** o dono vale 2, cada membro 1. Passa com **mais da metade dos pontos de quem pode votar**; no empate, vale o lado em
+  que o dono votou. Mínimo de 2 votantes.
+- **Por que essa regra:** todo PC precisa conseguir conferir sozinho que a enquete passou (a decisão vai assinada e com as provas
+  dos votos "sim"). O prazo não dá para provar entre PCs, por isso a regra é "mais da metade dos que podem votar", e não "mais votos
+  a favor do que contra entre os que votaram".
+- **Limites:** no máximo 4 enquetes abertas ao mesmo tempo; 2 minutos entre duas enquetes da mesma pessoa; castigos de 1 minuto a 24 h.
+- Mais ações (fixar mensagem, limpar chat, travar canal, modo lento, renomear servidor, dar cargos) **não foram feitas**: não existe
+  fixar mensagem, e as outras pedem telas próprias. O mecanismo (decretos assinados) comporta novas ações sem mudar o formato.
+
+## Chat #geral dos servidores
+
+O canal de texto "#geral" deixou de existir nos servidores (a Sala da rede, fora de servidores, continua com ele). Um servidor novo
+começa sem canal de texto: o dono cria o primeiro com o botão "+". Servidores antigos que ainda têm mensagens em "#geral" não as
+mostram mais (a decisão foi: quem usa o servidor tem que atualizar).
+
+## Três saídas de som
+
+Ajustes → Voz: a saída da **voz da chamada**, a dos **avisos** (campainha, notificações, fim de chamada) e a das **transmissões**.
+Se a saída escolhida estiver desligada, o som cai na padrão do Windows. Os avisos seguem a voz por padrão (como antes) e as
+transmissões, a padrão do Windows. Trocar a saída das transmissões vale na hora para quem já está assistindo.
+
+**Limite:** com duas saídas no mesmo dispositivo, o Windows ainda mostra o ScreenFlow uma vez só no misturador de volume (o
+NAudio abre todas na mesma sessão de áudio). Mostrar três entradas pede abrir a saída com identificadores de sessão próprios, o que
+a biblioteca atual não oferece e não foi feito.
+
+## Todos os monitores numa transmissão
+
+Com 2 monitores ou mais, "Todos os monitores" aparece na escolha da fonte: uma captura por tela, juntas numa imagem só, na posição em
+que o Windows as organiza (o que não é tela fica preto). O mouse remoto anda pela imagem inteira.
+
+- É **um vídeo só** com os monitores lado a lado, não uma transmissão por monitor.
+- O tamanho segue a qualidade escolhida em **pixels** (dois 1080p lado a lado em "1080p" saem com cerca de 2,07 milhões de pixels no
+  total), com largura máxima de 4096.
+- Recorte e áreas tapadas valem para um monitor só: com algum deles ligado, a transmissão de todos os monitores não começa (para não
+  mostrar o que foi tapado).
+- Se um dos monitores some, a transmissão trata como perda da captura, como com um monitor só.
+- Monitores em GPUs diferentes dependem de a captura do Windows (WGC) aceitar; a reserva (DXGI) não aceita.
+
+## Controle de mídia transmitindo um monitor
+
+Antes, quem assistia só controlava play, pular, voltar e minutagem se houvesse **um** app com som indo junto. Agora, com vários,
+fica ligado o que já estava ligado enquanto toca; senão o que está tocando (o das teclas de mídia, se for um deles). Apps cujo som
+não vai na transmissão nunca são ligados.
+
+Não foi feito: controle de **volume** de um app por quem assiste (não existe no protocolo hoje). Tirar apps do som continua pela
+lista de apps (precisa de "separar o áudio por app" ligado).
