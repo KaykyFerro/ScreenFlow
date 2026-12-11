@@ -1,0 +1,47 @@
+name: Wintun facts (temporário)
+
+# Levanta, na fonte oficial, os fatos que o ScreenFlow precisa do Wintun: versão, SHA-256, assinatura, licença e o cabeçalho.
+# Só roda quando este arquivo muda. Sai do repositório assim que os fatos forem fixados em scripts/fetch-wintun.ps1.
+on:
+  pull_request:
+    paths: ['.github/workflows/wintun-facts.yml']
+  workflow_dispatch:
+
+jobs:
+  facts:
+    runs-on: windows-latest
+    steps:
+      - name: Wintun, fatos da fonte oficial
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $home_page = Invoke-WebRequest -Uri 'https://www.wintun.net/' -UseBasicParsing
+          Write-Host "=== Texto da página inicial (links e hashes) ==="
+          ($home_page.Content -replace '<[^>]+>', ' ' -replace '\s+', ' ').Substring(0, [Math]::Min(3500, $home_page.Content.Length))
+          Write-Host "=== Links de build ==="
+          $home_page.Links | Where-Object { $_.href -match 'builds' } | ForEach-Object { $_.href }
+          $match = [regex]::Matches($home_page.Content, 'builds/wintun-([0-9.]+)\.zip') | Sort-Object { [version]$_.Groups[1].Value } | Select-Object -Last 1
+          if (-not $match) { throw 'Não achei o link do zip do Wintun na página.' }
+          $version = $match.Groups[1].Value
+          $url = "https://www.wintun.net/builds/wintun-$version.zip"
+          Write-Host "=== Versão mais nova: $version ($url) ==="
+          $zip = Join-Path $env:RUNNER_TEMP "wintun-$version.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+          Write-Host ("SHA256 do zip: " + (Get-FileHash $zip -Algorithm SHA256).Hash)
+          Write-Host ("Tamanho do zip: " + (Get-Item $zip).Length)
+          $dest = Join-Path $env:RUNNER_TEMP 'wintun'
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          Write-Host "=== Conteúdo ==="
+          Get-ChildItem $dest -Recurse -File | ForEach-Object { "{0}  {1} bytes" -f $_.FullName.Substring($dest.Length), $_.Length }
+          Write-Host "=== Assinaturas e hashes das DLLs ==="
+          Get-ChildItem $dest -Recurse -Filter '*.dll' | ForEach-Object {
+            $sig = Get-AuthenticodeSignature $_.FullName
+            "{0}`n  status={1}`n  assunto={2}`n  emissor={3}`n  thumbprint={4}`n  sha256={5}" -f $_.FullName.Substring($dest.Length), $sig.Status, $sig.SignerCertificate.Subject, $sig.SignerCertificate.Issuer, $sig.SignerCertificate.Thumbprint, (Get-FileHash $_.FullName -Algorithm SHA256).Hash
+          }
+          Write-Host "=== Licença e leia-me ==="
+          Get-ChildItem $dest -Recurse -File | Where-Object { $_.Name -match 'LICENSE|README|COPYING' } | ForEach-Object { "--- " + $_.FullName.Substring($dest.Length); Get-Content $_.FullName -Raw }
+          Write-Host "=== wintun.h ==="
+          Get-Content (Get-ChildItem $dest -Recurse -Filter 'wintun.h' | Select-Object -First 1).FullName -Raw
+          Write-Host "=== Privilégio e máquina ==="
+          whoami /groups | Select-String 'Mandatory Label'
+          [Environment]::OSVersion.VersionString
