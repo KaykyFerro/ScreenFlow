@@ -70,6 +70,16 @@ public partial class PrivateNetworkPage
         else RenderGuide();
     }
 
+    /// <summary>Um diagnóstico de CGNAT fabricado (WAN do modem em 100.64.0.0/10), só para a captura de tela de exemplo.</summary>
+    private static ProbeResult DemoProbe()
+    {
+        var report = Connectivity.Analyze(new ConnectivityInputs(
+            [System.Net.IPAddress.Parse("192.168.1.20")], [], new System.Net.IPEndPoint(System.Net.IPAddress.Parse("100.72.1.9"), 50000), NatMapping.EndpointIndependent,
+            new UpnpStatus(UpnpState.NotTried, System.Net.IPAddress.Parse("100.72.1.9"), 0, null), StunTried: true));
+        var context = new GuideContext("192.168.1.1", "192.168.1.20", "255.255.255.0", NetworkController.DefaultHostPort, null, null, "00-11-22-33-44-55", null);
+        return new ProbeResult(report, context, DateTimeOffset.Now);
+    }
+
     private void Guide_Changed(object sender, SelectionChangedEventArgs e) => RenderGuide();
 
     private void RenderGuide()

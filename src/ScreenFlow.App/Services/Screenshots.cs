@@ -126,6 +126,11 @@ public static class Screenshots
             return Go(window, window.SettingsPage, 400);
         });
         await Shot("06-atualizacoes.png", () => Go(window, window.UpdatesPage));
+        await Shot("60-rede-privada.png", () =>
+        {
+            window.PrivateNetworkPage.ShowDemo();
+            return Go(window, window.PrivateNetworkPage, 600);
+        });
         await Shot("07-sininho.png", () =>
         {
             window.NotificationsPopup.IsOpen = true;
@@ -523,6 +528,7 @@ public static class Screenshots
             return Go(window, window.SettingsPage, 500);
         });
         await Shot("14-atualizacoes-janela-pequena.png", () => Go(window, window.UpdatesPage));
+        await Shot("61-rede-privada-janela-pequena.png", () => Go(window, window.PrivateNetworkPage, 500));
         await Shot("17-chat-janela-pequena.png", () => Go(window, window.ChatPage, 500));
 
         Telemetry.EndHost();

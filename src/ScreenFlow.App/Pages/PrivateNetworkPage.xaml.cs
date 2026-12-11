@@ -27,6 +27,7 @@ public partial class PrivateNetworkPage : UserControl, IShellPage
     private bool _working;
     private string? _newInviteLink;
     private string _renderedKey = "";
+    private bool _demo;
 
     public PrivateNetworkPage(MainWindow shell)
     {
@@ -54,11 +55,36 @@ public partial class PrivateNetworkPage : UserControl, IShellPage
         ServiceNotice.Text = "Chegou um convite. Ative a rede privada (se ainda não estiver ativa), confira quem enviou e clique em Entrar para aceitar.";
     }
 
+    /// <summary>
+    /// Só para as capturas de tela do CI (<c>--capturas</c>, que usa dados de exemplo): mostra a tela com uma rede aberta de mentira e um
+    /// diagnóstico de CGNAT montado a mão. Nada aqui fala com o serviço, e a tela para de atualizar para não apagar o exemplo.
+    /// </summary>
+    internal void ShowDemo()
+    {
+        _demo = true;
+        _timer.Stop();
+        _service = InstalledState.Running;
+        _reachable = true;
+        var now = DateTimeOffset.Now;
+        _snapshot = new NetworkSnapshot(NetworkRole.Host, "Noite de jogos (exemplo)", "10.231.78.0/24", "10.231.78.1", "A1B2-C3D4-E5F6-0718", ConnectionState.Connected, PathKind.None,
+            null, 0, 0, false, NetworkController.DefaultHostPort, false,
+            [
+                new MemberView("m1", "PC da Ana", "1122-3344-5566-7788", PeerState.Online, "10.231.78.2", PathKind.Ipv4Direct, 23.4, now, 18_400_000, 96_000_000, MemberPermissions.ReachHost),
+                new MemberView("m2", "Notebook do Bruno", "99AA-BBCC-DDEE-FF00", PeerState.WaitingApproval, "-", PathKind.None, null, null, 0, 0, MemberPermissions.ReachHost),
+            ],
+            [new InviteView("0123456789abcdef", now.AddMinutes(-5), now.AddHours(23), 5, 1, false, true, true)], [], HostAddress: "10.231.78.1");
+        Render();
+        RenderProbe(DemoProbe());
+        ProbeStatus.Visibility = Visibility.Visible;
+        ProbeStatus.Text = "Exemplo montado para a captura de tela: não é uma medição desta conexão.";
+        GuideChoice.SelectedIndex = RouterGuides.BuiltIn.ToList().FindIndex(g => g.Id == RouterGuides.ClaroZteId);
+    }
+
     // ---- estado ----
 
     private async Task RefreshAsync()
     {
-        if (_polling || _working) return;
+        if (_polling || _working || _demo) return;
         _polling = true;
         try
         {
