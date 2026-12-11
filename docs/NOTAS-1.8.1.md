@@ -1,7 +1,9 @@
-# Rede privada (ScreenFlow Network): notas desta entrega
+# ScreenFlow 1.8.1: rede privada (experimental)
 
-Este arquivo **não escolhe número de versão**: quem decidir publicar a rede privada define a versão (e renomeia estas notas).
-O texto abaixo diz só o que muda para quem usa e o que continua sem prova.
+Primeira versão da **rede privada nativa** (ScreenFlow Network): uma rede virtual só de vocês, por convite, sem Radmin, Tailscale
+nem outra VPN. É **experimental**: o CI do Windows prova o adaptador e o serviço num PC, mas **nunca rodou entre dois PCs reais**,
+e não há hole punching nem relay (quem está atrás de CGNAT ou NAT simétrico não conecta). O Radmin e o Tailscale continuam
+funcionando como antes. O estado detalhado, o que foi provado e o que falta está em [REDE-PRIVADA.md](REDE-PRIVADA.md).
 
 ## O que há de novo
 

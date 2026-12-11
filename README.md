@@ -2,7 +2,7 @@
 <div align="center">
   <img src="./.github/assets/screenflow-banner.svg" alt="ScreenFlow — compartilhamento remoto de tela, áudio, chat e voz" width="100%" />
 
-  <p><strong>Compartilhamento remoto de tela, câmera e áudio. Sala com chat e voz. Hoje: conexão por Radmin VPN, Tailscale ou LAN. Próxima evolução planejada: rede privada nativa P2P integrada ao ScreenFlow.</strong></p>
+  <p><strong>Compartilhamento remoto de tela, câmera e áudio. Sala com chat e voz. Conexão por Radmin VPN, Tailscale ou LAN e, desde a 1.8.1, uma rede privada nativa P2P experimental integrada ao ScreenFlow.</strong></p>
 
   <p>
     <a href="https://github.com/Morfy3D/ScreenFlow/releases/latest"><img src="https://img.shields.io/github/v/release/Morfy3D/ScreenFlow?style=for-the-badge&logo=github&color=16a6a0" alt="Última versão" /></a>
@@ -23,7 +23,7 @@
 
 ## O que é o ScreenFlow?
 
-O **ScreenFlow** é um aplicativo desktop para Windows que transmite a tela, a câmera e o áudio do PC diretamente para outras pessoas pela rede. Na versão atualmente disponível, a conexão entre computadores usa **Radmin VPN**, **Tailscale** ou uma rede local confiável. A próxima evolução planejada é uma **rede privada nativa P2P**, administrada dentro do próprio ScreenFlow, sem exigir que os participantes instalem Hamachi, Radmin VPN ou Tailscale. Essa rede ainda precisa ser implementada e validada antes de ser anunciada como disponível. A distribuição do servidor independente para Windows/Linux foi pausada e está preservada separadamente.
+O **ScreenFlow** é um aplicativo desktop para Windows que transmite a tela, a câmera e o áudio do PC diretamente para outras pessoas pela rede. Na versão atualmente disponível, a conexão entre computadores usa **Radmin VPN**, **Tailscale** ou uma rede local confiável. Desde a 1.8.1 há também uma **rede privada nativa P2P experimental**, administrada dentro do próprio ScreenFlow, sem exigir que os participantes instalem Hamachi, Radmin VPN ou Tailscale. Ela ainda **não foi validada entre dois PCs reais** e não conecta quem está atrás de CGNAT ou de NAT simétrico (não há hole punching nem relay): veja [docs/REDE-PRIVADA.md](./docs/REDE-PRIVADA.md) antes de depender dela. A distribuição do servidor independente para Windows/Linux foi pausada e está preservada separadamente.
 
 Com GPU e rede compatíveis, a transmissão pode chegar a **4K (3840 × 2160) e 165 FPS**. O aplicativo também inclui uma sala de rede com chat, imagens, canais de voz e compartilhamento de áudio.
 
@@ -63,9 +63,9 @@ Com GPU e rede compatíveis, a transmissão pode chegar a **4K (3840 × 2160) e 
 - Voz com ganho automático, compressor e limitador, e um **mixer** com volumes separados para a voz, as transmissões e os sons do app, sem mexer no volume do Windows.
 - Histórico de conversas em arquivos locais, inclusive em uma pasta sincronizada pelo Google Drive para computador.
 
-### Rede privada (ScreenFlow Network, em desenvolvimento: ainda não publicada)
+### Rede privada (ScreenFlow Network, experimental desde a 1.8.1)
 
-Nenhuma versão publicada traz isto ainda. Uma rede virtual criada dentro do ScreenFlow, por link de convite (`screenflow://network/join/…`), como terceira opção ao lado do Radmin e do Tailscale. **Ainda não foi testada entre dois PCs de verdade**; o que existe, o que foi provado no CI do Windows e o que falta está em [docs/REDE-PRIVADA.md](./docs/REDE-PRIVADA.md).
+Uma rede virtual criada dentro do ScreenFlow, por link de convite (`screenflow://network/join/…`), como terceira opção ao lado do Radmin e do Tailscale. **Ainda não foi testada entre dois PCs de verdade**; o que existe, o que foi provado no CI do Windows e o que falta está em [docs/REDE-PRIVADA.md](./docs/REDE-PRIVADA.md).
 
 - Túnel cifrado e autenticado dos dois lados (protocolo próprio, que ainda precisa de revisão criptográfica externa), só para o prefixo virtual: **não troca a rota padrão e não expõe a rede da sua casa**.
 - Um serviço do Windows pequeno cria o adaptador virtual (Wintun); ativar pede a permissão do Windows uma vez e o desinstalador remove tudo.
@@ -89,7 +89,7 @@ O modo direto atual não exige um servidor externo de mídia: os computadores pr
 
 <sub><strong>Status: planejamento técnico para implementação futura. Os recursos desta seção ainda não fazem parte da versão estável disponível e não devem ser tratados como funcionalidades prontas.</strong></sub>
 
-> Uma primeira implementação (adaptador Wintun, serviço, tela, diagnóstico e tutorial; **sem** NAT traversal nem relay e **sem teste entre dois PCs reais**) está em desenvolvimento e ainda não foi publicada: veja [docs/REDE-PRIVADA.md](./docs/REDE-PRIVADA.md) para o que existe de verdade e o que falta. O que for descrito abaixo e não constar lá continua sendo planejamento.
+> A 1.8.1 traz uma primeira implementação (adaptador Wintun, serviço, tela, diagnóstico e tutorial; **sem** NAT traversal nem relay e **sem teste entre dois PCs reais**): veja [docs/REDE-PRIVADA.md](./docs/REDE-PRIVADA.md) para o que existe de verdade e o que falta. O que for descrito abaixo e não constar lá continua sendo planejamento.
 
 A evolução planejada é permitir que cada usuário crie ou entre em uma rede privada diretamente no ScreenFlow. O objetivo é aproximar a experiência de uma LAN virtual entre computadores em casas diferentes, sem obrigar os participantes a instalar Radmin VPN, Hamachi, Tailscale ou outro cliente de VPN de terceiros.
 
@@ -214,9 +214,15 @@ A funcionalidade só poderá ser marcada como concluída depois de testes automa
 
 **Até a implementação e validação, os requisitos desta seção são planejamento e não alteram o funcionamento da versão estável.** Consulte a seção de instalação abaixo para o método que funciona hoje.
 
-## Novidades da 1.8.0 (em revisão)
+## Novidades da 1.8.1
 
-<sub>Ainda não lançada: o que aparece aqui está no branch de revisão. Detalhes e a lista do que falta testar em PCs reais em [NOTAS-1.8.0](./docs/NOTAS-1.8.0.md).</sub>
+<sub>Detalhes, limites e o que não foi testado em [NOTAS-1.8.1](./docs/NOTAS-1.8.1.md) e [REDE-PRIVADA.md](./docs/REDE-PRIVADA.md).</sub>
+
+- **Rede privada nativa (experimental):** Configurações › Rede privada. Um PC cria a rede, os outros entram por um link de convite; túnel cifrado só para o prefixo virtual, serviço do Windows pedido por você com um clique (UAC), diagnóstico de CGNAT/NAT/IPv6 com grau de certeza e tutorial do modem. **Nunca foi testada entre dois PCs reais, e sem hole punching nem relay.**
+
+## Novidades da 1.8.0
+
+<sub>Lançada em 09/12/2026 (v1.8.0). Detalhes e a lista do que falta testar em PCs reais em [NOTAS-1.8.0](./docs/NOTAS-1.8.0.md).</sub>
 
 - **Central de notificações:** o sininho guarda o histórico, agrupa, conta não lidas, leva ao destino ao clicar e usa a notificação nativa do Windows com a janela em segundo plano. Veja [NOTIFICACOES.md](./docs/NOTIFICACOES.md).
 - **Chamadas privadas e salas privadas de voz** entre amigos, com o áudio cifrado. Funcionam só entre quem tem uma sala ou servidor em comum. Veja [CHAMADAS.md](./docs/CHAMADAS.md).
@@ -226,7 +232,7 @@ A funcionalidade só poderá ser marcada como concluída depois de testes automa
 
 ## Downloads
 
-<sub>Versão estável atual: **v1.7.8**. A 1.8.0 está em revisão e ainda não foi lançada. Os links abaixo usam a release mais recente do GitHub.</sub>
+<sub>Versão estável atual: **v1.8.1**. Os links abaixo usam a release mais recente do GitHub.</sub>
 
 | Pacote | Plataforma | Download |
 |---|---|---|
@@ -244,7 +250,7 @@ Compare o resultado com o conteúdo de `ScreenFlow-Setup-win-x64.exe.sha256`.
 
 ### 1. Conectar os computadores (método disponível atualmente)
 
-Instale o [Radmin VPN](https://www.radmin-vpn.com/) ou o [Tailscale](https://tailscale.com/) nos computadores e coloque todos na mesma rede. O ScreenFlow também funciona em uma LAN confiável, desde que as portas necessárias estejam acessíveis. A rede privada nativa descrita acima ainda não está disponível nesta versão.
+Instale o [Radmin VPN](https://www.radmin-vpn.com/) ou o [Tailscale](https://tailscale.com/) nos computadores e coloque todos na mesma rede. O ScreenFlow também funciona em uma LAN confiável, desde que as portas necessárias estejam acessíveis. A rede privada nativa (experimental, desde a 1.8.1) é uma terceira opção: veja a seção dela mais acima e [docs/REDE-PRIVADA.md](./docs/REDE-PRIVADA.md) para os limites.
 
 ### 2. Instalar o ScreenFlow
 
@@ -306,7 +312,7 @@ O aplicativo reserva uma parte do upload medido e ajusta bitrate, FPS e resoluç
 
 O servidor embutido usa 47810 (TCP), 47811 (UDP) e 47812 (UDP) só no PC que é o servidor. Cada regra do firewall libera uma porta e só para o `ScreenFlow.exe`; veja [SEGURANCA.md](./docs/SEGURANCA.md) e [REDE.md](./docs/REDE.md).
 
-As portas do modo direto atual são configuradas pelo instalador. Caso sejam alteradas, os dois lados da conexão precisam usar os mesmos valores. Em Radmin VPN e Tailscale, os PCs precisam estar na mesma rede lógica. **As portas do futuro módulo de rede privada nativa ainda não estão definidas como portas de produção** (a implementação em desenvolvimento tenta a UDP 47820 primeiro e usa uma porta aleatória se ela estiver ocupada; a tela mostra a porta efetiva); o Network Engine deverá apresentar as portas efetivamente usadas no diagnóstico e no assistente do roteador.
+As portas do modo direto atual são configuradas pelo instalador. Caso sejam alteradas, os dois lados da conexão precisam usar os mesmos valores. Em Radmin VPN e Tailscale, os PCs precisam estar na mesma rede lógica. **As portas do futuro módulo de rede privada nativa ainda não estão definidas como portas de produção** (a implementação da 1.8.1 tenta a UDP 47820 primeiro e usa uma porta aleatória se ela estiver ocupada; a tela mostra a porta efetiva); o Network Engine deverá apresentar as portas efetivamente usadas no diagnóstico e no assistente do roteador.
 
 ## Segurança e privacidade
 
@@ -416,7 +422,8 @@ Para publicar uma versão, crie uma tag no formato **vX.Y.Z** na branch principa
 - [Desenvolvimento e compilação](./docs/DEVELOPMENT.md)
 - [Decisões técnicas](./docs/TECHNICAL_DECISIONS.md)
 - [Solução de problemas](./docs/TROUBLESHOOTING.md)
-- [Notas da versão 1.8.0](./docs/NOTAS-1.8.0.md) (em revisão)
+- [Notas da versão 1.8.1](./docs/NOTAS-1.8.1.md) (rede privada, experimental)
+- [Notas da versão 1.8.0](./docs/NOTAS-1.8.0.md)
 - [Notas da versão 1.7.8](./docs/NOTAS-1.7.8.md)
 - [Notas da versão 1.6.0](./docs/NOTAS-1.6.0.md) (cargos, chat, janela única, controle remoto)
 - [Notas da versão 1.5.1](./docs/NOTAS-1.5.1.md)
