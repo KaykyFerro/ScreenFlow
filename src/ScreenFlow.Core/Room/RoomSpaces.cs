@@ -158,6 +158,8 @@ public sealed record SpaceChannel(string Id, RoomChannelKind Kind, string Name, 
 /// recebe (vale a mudança mais nova de cada canal). Assim os canais continuam lá mesmo com quem criou desligado, e
 /// qualquer pessoa do servidor cria, renomeia e apaga (como no servidor ScreenFlow da 1.4.1). O chat "geral" e a voz
 /// "Geral" existem sempre (id <see cref="DefaultId"/>): só o nome deles muda.
+/// (1.8.3) O chat "geral" deixou de existir nos servidores: nenhum canal de texto vem pronto, quem cria os canais é o servidor.
+/// A voz "Geral" continua.
 /// </summary>
 public sealed class SpaceChannelTable
 {
@@ -200,6 +202,7 @@ public sealed class SpaceChannelTable
     public string? NameOf(RoomChannelKind kind, string? id)
     {
         id = IdOf(kind, id);
+        if (kind == RoomChannelKind.Text && id == DefaultId) return null;
         lock (_gate)
         {
             if (_entries.TryGetValue((kind, id), out var entry)) return entry.Deleted ? null : entry.Name;
@@ -212,12 +215,13 @@ public sealed class SpaceChannelTable
         lock (_gate) return _entries.GetValueOrDefault((kind, IdOf(kind, id)));
     }
 
-    /// <summary>Os canais de um tipo que aparecem: o padrão primeiro, depois os outros em ordem alfabética.</summary>
+    /// <summary>Os canais de um tipo que aparecem: a voz padrão primeiro, depois os outros em ordem alfabética (texto: só os criados).</summary>
     public IReadOnlyList<SpaceChannel> Visible(RoomChannelKind kind)
     {
         lock (_gate)
         {
             var list = _entries.Values.Where(e => e.Kind == kind && !e.Deleted && !e.IsDefault).OrderBy(e => e.Name, Names).ThenBy(e => e.Id, StringComparer.Ordinal).ToList();
+            if (kind == RoomChannelKind.Text) return list;
             var fallback = new SpaceChannel(DefaultId, kind, DefaultName(kind), 0, Guid.Empty);
             list.Insert(0, _entries.GetValueOrDefault((kind, DefaultId)) ?? fallback);
             return list;
@@ -275,6 +279,7 @@ public sealed class SpaceChannelTable
         var clean = RoomChannels.CleanName(kind, name);
         if (clean.Length == 0 || RoomChannels.Key(clean).Length == 0) { problem = "Escolha um nome com letras ou números."; return null; }
         id = IdOf(kind, id);
+        if (kind == RoomChannelKind.Text && id == DefaultId) { problem = "O #geral não existe mais nos servidores."; return null; }
         lock (_gate)
         {
             var current = _entries.GetValueOrDefault((kind, id));
@@ -300,7 +305,7 @@ public sealed class SpaceChannelTable
     {
         problem = null;
         id = IdOf(kind, id);
-        if (id == DefaultId) { problem = "O #geral e a voz Geral não podem ser apagados."; return null; }
+        if (id == DefaultId) { problem = kind == RoomChannelKind.Text ? "O #geral não existe mais nos servidores." : "A voz Geral não pode ser apagada."; return null; }
         lock (_gate)
         {
             if (_entries.GetValueOrDefault((kind, id)) is not { Deleted: false } current)

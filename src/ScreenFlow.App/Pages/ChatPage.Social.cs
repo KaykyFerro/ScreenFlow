@@ -122,10 +122,11 @@ public partial class ChatPage
         RestrictionBanner.Visibility = Visibility.Collapsed;
         MessageList.Visibility = Visibility.Visible;
         NoMessages.Visibility = _messages is { Count: 0 } ? Visibility.Visible : Visibility.Collapsed;
-        Composer.IsEnabled = true;
-        AttachButton.IsEnabled = true;
-        MicButton.IsEnabled = true;
-        StickerButton.IsEnabled = true;
+        var open = _socialServer?.HasNoTextChannel != true;
+        Composer.IsEnabled = open;
+        AttachButton.IsEnabled = open;
+        MicButton.IsEnabled = open;
+        StickerButton.IsEnabled = open;
         UpdateComposer();
     }
 

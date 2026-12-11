@@ -570,6 +570,7 @@ public partial class ChatPage : UserControl, IShellPage
         // (1.6.0) Quem está digitando é de cada canal.
         UpdateTyping();
         UpdatePolls();
+        ApplyNoChannel(room.Active);
         _restrictionApplied = false;
         UpdateRestrictions();
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, ScrollToEnd);
@@ -904,6 +905,23 @@ public partial class ChatPage : UserControl, IShellPage
         }
         _shell.Toast(AppServices.Room.Error ?? "A mensagem não foi enviada.", ToastKind.Warning);
         return false;
+    }
+
+    /// <summary>(1.8.3) Servidor sem nenhum canal de texto: explica e pede para criar um (não há mais o #geral).</summary>
+    private void ApplyNoChannel(RoomServer server)
+    {
+        if (!server.HasNoTextChannel) return;
+        ChannelTitle.Text = "Sem canal de texto";
+        ChannelTopic.Text = string.Empty;
+        EmptyTitle.Text = "Este servidor ainda não tem canal de texto";
+        EmptyText.Text = "Crie um canal de texto no botão + ao lado de \"Canais de texto\" na lista da esquerda. As conversas do servidor acontecem nos canais que você criar.";
+        Composer.IsEnabled = false;
+        AttachButton.IsEnabled = false;
+        MicButton.IsEnabled = false;
+        StickerButton.IsEnabled = false;
+        SendButton.IsEnabled = false;
+        Composer.Tag = "Crie um canal de texto para conversar";
+        NoMessages.Visibility = Visibility.Visible;
     }
 
     private void Composer_TextChanged(object sender, TextChangedEventArgs e)
