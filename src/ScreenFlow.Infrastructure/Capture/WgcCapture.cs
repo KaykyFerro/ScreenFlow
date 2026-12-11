@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using ScreenFlow.Core;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Media;
 using Vortice.Direct3D11;
@@ -219,6 +220,9 @@ public static class CaptureFactory
     {
         if (target.Kind == ScreenFlow.Core.CaptureKind.Camera)
             return new CameraCapture(gpu, target.Id, target.Width, target.Height, target.RefreshRateHz > 0 ? target.RefreshRateHz : fps);
+        // (1.8.3) Todos os monitores: uma captura por tela, juntas numa imagem só.
+        if (monitor is { } all && MonitorLayout.IsAll(all.DeviceName))
+            return new MultiMonitorCapture(gpu, MonitorDiscovery.GetMonitors(), fps, area?.ShowCursor ?? true);
         if (WgcCapture.IsSupported)
         {
             try

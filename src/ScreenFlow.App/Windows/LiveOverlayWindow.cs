@@ -179,7 +179,7 @@ public sealed class LiveOverlayWindow : Window
     /// </summary>
     public static DisplayMonitor? MonitorFor(CaptureTarget target, IReadOnlyList<DisplayMonitor> monitors)
     {
-        if (target.Kind == CaptureKind.Monitor) return monitors.FirstOrDefault(m => m.DeviceName == target.Id) ?? monitors.FirstOrDefault(m => m.IsPrimary);
+        if (target.Kind == CaptureKind.Monitor) return (MonitorLayout.IsAll(target.Id) ? null : monitors.FirstOrDefault(m => m.DeviceName == target.Id)) ?? monitors.FirstOrDefault(m => m.IsPrimary);
         if (target.Kind == CaptureKind.Window && target.Handle != 0)
         {
             var handle = MonitorFromWindow(target.Handle, 2); // MONITOR_DEFAULTTONEAREST

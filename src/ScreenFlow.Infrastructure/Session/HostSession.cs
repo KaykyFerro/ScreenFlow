@@ -1041,12 +1041,16 @@ public sealed partial class HostSession : IAsyncDisposable
         _wake.Set();
     }
 
+    /// <summary>O tamanho do vídeo enviado. Todos os monitores juntos (1.8.3) usam o orçamento de pixels da qualidade, não a caixa dela.</summary>
+    private (int Width, int Height) FitOutput(Resolution resolution, int sourceWidth, int sourceHeight)
+        => MonitorLayout.IsAll(_options.Monitor?.DeviceName) ? resolution.FitToPixels(sourceWidth, sourceHeight) : resolution.FitTo(sourceWidth, sourceHeight);
+
     private StreamConfigMessage CurrentConfig(string reason)
     {
         if (!HasVideo)
             return new StreamConfigMessage(VideoCodec.H264, 0, 0, 0, 0, true, AudioProfile.SampleRate, AudioProfile.Channels, string.Empty, reason,
                 VideoEnabled: false, Mode: _options.Mode);
-        var (w, h) = _target.Resolution.FitTo(_sourceSize.Width, _sourceSize.Height);
+        var (w, h) = FitOutput(_target.Resolution, _sourceSize.Width, _sourceSize.Height);
         return new StreamConfigMessage(_codec, w, h, _target.Fps, _target.BitrateKbps, AudioEnabled, AudioProfile.SampleRate, AudioProfile.Channels, _encoderName, reason,
             VideoEnabled: true, Mode: _options.Mode, CameraOverlay: HasCameraOverlay);
     }
@@ -1215,7 +1219,7 @@ public sealed partial class HostSession : IAsyncDisposable
                         {
                             encoder?.Dispose();
                             converter?.Dispose();
-                            var (w, h) = target.Resolution.FitTo(capture.Width, capture.Height);
+                            var (w, h) = FitOutput(target.Resolution, capture.Width, capture.Height);
                             converter = new GpuColorConverter(gpu!, capture.Texture, capture.Width, capture.Height, w, h, target.Fps);
                             encoder = OpenEncoder(gpu!, w, h, target);
                             _keyframeRequested = true;

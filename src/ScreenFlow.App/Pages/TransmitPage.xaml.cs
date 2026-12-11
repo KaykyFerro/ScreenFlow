@@ -264,7 +264,12 @@ public partial class TransmitPage : UserControl, IShellPage
             _shell.Toast("Escolha um monitor ou uma janela primeiro.", ToastKind.Warning);
             return null;
         }
-        var monitor = source.Kind == CaptureKind.Monitor ? _monitors.FirstOrDefault(m => m.DeviceName == source.Id) : null;
+        if (MonitorLayout.IsAll(source.Id))
+        {
+            _shell.Toast("Recorte e áreas tapadas valem para um monitor só. Escolha um monitor para usá-los.", ToastKind.Warning);
+            return null;
+        }
+        var monitor = source.Kind == CaptureKind.Monitor ? MonitorLayout.Find(_monitors, source.Id) : null;
         var owner = Window.GetWindow(this);
         var existing = mask ? Settings.CaptureAreaNow().Masks ?? [] : Settings.CaptureRegion is { } r ? [r] : [];
         var picked = AreaPickerWindow.Pick(owner, source, monitor, mask, existing);
@@ -749,6 +754,8 @@ public partial class TransmitPage : UserControl, IShellPage
     {
         _monitors = AppServices.Monitors();
         var sources = _monitors.Select(CaptureTarget.FromMonitor).ToList();
+        // (1.8.3) Com 2 monitores ou mais dá para transmitir todos ao mesmo tempo, numa imagem só.
+        if (MonitorLayout.CanCombine(_monitors)) sources.Add(CaptureTarget.AllMonitors(_monitors));
         if (!AppServices.DemoMode) sources.AddRange(WindowDiscovery.GetWindows());
         var previous = SourceCombo.SelectedItem as CaptureTarget;
         SourceCombo.ItemsSource = sources;
@@ -982,7 +989,14 @@ public partial class TransmitPage : UserControl, IShellPage
                     return;
                 }
                 target = source;
-                monitor = source.Kind == CaptureKind.Monitor ? _monitors.FirstOrDefault(m => m.DeviceName == source.Id) : null;
+                // (1.8.3) Todos os monitores: o recorte e as áreas tapadas valem para um monitor só. Em vez de ignorar as áreas
+                // tapadas (e mostrar o que a pessoa quis esconder), não deixa começar.
+                if (MonitorLayout.IsAll(source.Id) && Settings.CaptureAreaNow() is var captureArea && (captureArea.Region is not null || captureArea.Masks is { Count: > 0 }))
+                {
+                    ShowError("Todos os monitores não aceitam recorte nem áreas tapadas (elas valem para um monitor só). Tire-os em Área da transmissão ou escolha um monitor.");
+                    return;
+                }
+                monitor = source.Kind == CaptureKind.Monitor ? MonitorLayout.Find(_monitors, source.Id) : null;
                 resolution = QualityCombo.Value<Resolution>() ?? Resolution.P1080;
                 fps = FpsCombo.SelectedItem is Choice<int> f ? f.Value : 60;
                 if (CameraWithScreenToggle.IsChecked == true)

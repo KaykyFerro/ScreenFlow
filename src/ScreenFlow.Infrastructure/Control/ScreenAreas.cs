@@ -39,7 +39,8 @@ public static class ScreenAreas
                 return null;
         }
         if (source.IsEmpty) return null;
-        return new RemoteInputArea(RemoteInputArea.Crop(source, area?.Region), VirtualScreen());
+        // (1.8.3) Todos os monitores não têm recorte (a captura ignora): o mouse anda na área de trabalho inteira.
+        return new RemoteInputArea(RemoteInputArea.Crop(source, MonitorLayout.IsAll(monitor?.DeviceName) ? null : area?.Region), VirtualScreen());
     }
 
     [StructLayout(LayoutKind.Sequential)]

@@ -28,6 +28,24 @@ public sealed record Resolution(string Label, int Width, int Height)
         return (w, h);
     }
 
+    /// <summary>A maior largura que os encoders de hardware aceitam em H.264 (o limite comum de 4096).</summary>
+    public const int MaxEncodeWidth = 4096;
+
+    /// <summary>
+    /// (1.8.3) Para a imagem que junta vários monitores (muito mais larga que um monitor): em vez de caber na caixa da
+    /// resolução (dois monitores 16:9 viravam 1920×540), escala para ter no máximo os pixels da resolução escolhida,
+    /// mantendo a proporção e sem passar de <see cref="MaxEncodeWidth"/>. Nunca aumenta além da origem.
+    /// </summary>
+    public (int Width, int Height) FitToPixels(int sourceWidth, int sourceHeight)
+    {
+        if (sourceWidth <= 0 || sourceHeight <= 0) return (Width, Height);
+        var scale = Math.Min(1.0, Math.Sqrt(Pixels / ((double)sourceWidth * sourceHeight)));
+        scale = Math.Min(scale, MaxEncodeWidth / (double)sourceWidth);
+        var w = Math.Max(2, (int)Math.Round(sourceWidth * scale) & ~1);
+        var h = Math.Max(2, (int)Math.Round(sourceHeight * scale) & ~1);
+        return (w, h);
+    }
+
     public override string ToString() => Label;
 }
 

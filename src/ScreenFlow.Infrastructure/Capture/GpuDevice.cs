@@ -31,6 +31,8 @@ public sealed class GpuDevice : IDisposable
     /// <summary>Cria o device no adaptador que controla o monitor (evita cópia entre GPUs em notebooks híbridos).</summary>
     public static GpuDevice Create(string? monitorDeviceName = null)
     {
+        // (1.8.3) "Todos os monitores" não é um monitor de verdade: fica com a primeira GPU (a captura de cada tela por WGC funciona entre GPUs).
+        if (ScreenFlow.Core.MonitorLayout.IsAll(monitorDeviceName)) monitorDeviceName = null;
         using var factory = DXGI.CreateDXGIFactory1<IDXGIFactory1>();
         IDXGIAdapter1? chosen = null;
         for (uint i = 0; factory.EnumAdapters1(i, out var adapter).Success; i++)

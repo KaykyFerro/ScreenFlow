@@ -108,10 +108,11 @@ public static class GoLiveDialog
                 body.Children.Add(new ScrollViewer { Content = grids, MaxHeight = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
 
                 var sources = monitors.Select(CaptureTarget.FromMonitor).ToList();
+                if (MonitorLayout.CanCombine(monitors)) sources.Add(CaptureTarget.AllMonitors(monitors)); // (1.8.3) todos ao mesmo tempo
                 var windows = AppServices.DemoMode ? DemoWindows() : WindowDiscovery.GetWindows();
                 foreach (var target in sources.Concat(windows))
                 {
-                    var monitor = target.Kind == CaptureKind.Monitor ? monitors.FirstOrDefault(m => m.DeviceName == target.Id) : null;
+                    var monitor = target.Kind == CaptureKind.Monitor ? MonitorLayout.Find(monitors, target.Id) : null;
                     var tile = SourceTile(target, monitor);
                     tile.Checked += (_, _) =>
                     {
@@ -241,7 +242,7 @@ public static class GoLiveDialog
         {
             foreach (var (tileButton, target) in tiles)
             {
-                var monitor = target.Kind == CaptureKind.Monitor ? monitors.FirstOrDefault(m => m.DeviceName == target.Id) : null;
+                var monitor = target.Kind == CaptureKind.Monitor ? MonitorLayout.Find(monitors, target.Id) : null;
                 BitmapSource? image;
                 if (AppServices.DemoMode) image = target.Kind == CaptureKind.Monitor ? DemoData.ScreenFrame() : DemoData.CameraFrame();
                 else
