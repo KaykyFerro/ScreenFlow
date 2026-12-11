@@ -238,13 +238,16 @@ Em 11/12/2026, o CI do Windows (`windows-build.yml`, runner `windows-latest`, ad
    seguintes.
 
 6. **Relato de um PC real** (11/12/2026, depois da 1.8.1): a tela mostrou "O serviço está rodando, mas o ScreenFlow não conseguiu falar
-   com ele" sem dizer o motivo, e o CI nunca tinha visto isso porque todo o autoteste do serviço rodava elevado, e o app de verdade
-   não. **A causa nesse PC não foi identificada** (não havia log). O que mudou: a tela e o registro agora dizem o motivo (conta fora da
-   lista, quem responde não é o serviço, conexão fechada, tempo esgotado); o serviço responde "conta não autorizada" em vez de só
-   fechar o pipe e registra o SID recusado; a conferência de que o outro lado do pipe é o serviço passou a comparar o PID com o que o
-   Windows (SCM) informa, em vez de abrir o processo do serviço e ler o caminho do executável (um app sem administrador pode não
-   ter esse acesso); e o CI passou a testar um cliente sem administrador. **O teste novo passa, mas o código antigo não foi rodado
-   contra ele**, então não está provado que a conferência antiga fosse a causa: o motivo de verdade só aparecerá no log do PC afetado.
+   com ele", e o CI nunca tinha visto isso porque todo o autoteste do serviço rodava elevado, e o app de verdade não. **Reproduzido no
+   CI com um cliente sem administrador:** a conferência de que o outro lado do pipe é o serviço (abrir o processo do serviço com
+   `OpenProcess` e comparar o caminho do executável) é **negada** a esse cliente (erro 5, acesso negado) e passa quando elevado. Com a
+   conferência antiga, o app sem administrador nunca falava com o serviço, mesmo ele estando no ar e a conta autorizada. A conferência
+   agora compara o PID do outro lado do pipe com o PID que o Windows (SCM) informa para o serviço, que qualquer conta pode perguntar;
+   o mesmo cliente sem administrador passa a falar com o serviço (`ping=OK, estado=OK`). Também: a tela e o registro dizem o motivo
+   (conta fora da lista, quem responde não é o serviço, conexão fechada, tempo esgotado), e o serviço responde "conta não autorizada"
+   em vez de só fechar o pipe e registra o SID recusado. **Limite:** o cliente do CI é um token restrito emulado, não o PC do usuário
+   (sem UAC, sem token filtrado de uma conta de administrador real); que essa foi a causa **naquele** PC é a explicação que bate com o
+   sintoma e com a reprodução, não algo confirmado no próprio PC. "Reativar o serviço" não corrigiria este caso.
 
 ### O que **não** foi testado
 
