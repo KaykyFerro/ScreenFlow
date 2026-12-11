@@ -486,6 +486,8 @@ public sealed partial class NetworkRoom : IAsyncDisposable
         if (text.Length == 0 && image is null && file is null && voice is null && sticker is null) return null;
         // (1.8.3) Proibida de escrever por enquete.
         if (IsChatMuted(SelfId)) return null;
+        // (1.8.3) Canal travado por enquete: só o dono e quem gerencia o servidor escrevem.
+        if (LockBlocks(SelfId, channel, DateTimeOffset.UtcNow)) return null;
         // Modo lento por enquete: uma mensagem a cada 15 s (a mensagem de agora só conta se sair).
         if (!SlowChatAllows(SelfId, DateTimeOffset.UtcNow)) return null;
         if (text.Length == 0) text = sticker?.Placeholder ?? voice?.Placeholder ?? file?.Placeholder ?? RoomPacket.ImagePlaceholder;
@@ -1162,6 +1164,7 @@ public sealed partial class NetworkRoom : IAsyncDisposable
             SendTo(RoomPacket.ChatAck(SelfId, message.AuthorId, message.MessageId), sender, from);
             // (1.8.3) Quem está proibido de escrever (por enquete) não é lido.
             if (IsChatMuted(sender)) return;
+            if (LockBlocks(sender, message.Channel, now)) return;
             if (!SlowChatAllows(sender, now)) return;
             if (_history.Contains(message.AuthorId, message.MessageId)) return;
             if (!_chatLimit.TryTake(sender, now)) return;
@@ -1174,6 +1177,7 @@ public sealed partial class NetworkRoom : IAsyncDisposable
                 Time = Clamp(message.Time, now),
             };
         }
+        if (WasCleared(message)) return;
         if (_history.Add(message) < 0) return;
         // Quem mandou a mensagem não está mais digitando.
         if (!message.History && Typing.Clear(message.AuthorId)) TypingChanged?.Invoke();

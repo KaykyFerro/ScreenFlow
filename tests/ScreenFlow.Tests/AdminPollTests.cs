@@ -350,9 +350,10 @@ public sealed class AdminPollGovernanceTests : IDisposable
         foreach (var action in Enum.GetValues<AdminAction>())
         {
             Assert.DoesNotContain(action.ToString(), AdminPolls.Title(action));
-            Assert.Contains(action, AdminPolls.All);
+            var offered = AdminPolls.All.Concat(AdminPolls.ServerWide).Concat(AdminPolls.PerMessage).ToList();
+            Assert.Contains(action, offered);
+            Assert.Single(offered, action);
         }
-        Assert.Equal(AdminPolls.All.Count, AdminPolls.All.Distinct().Count());
     }
 
     [Fact]

@@ -99,6 +99,33 @@ public sealed partial class NetworkRoom
         }
     }
 
+    /// <summary>(1.8.3) O canal está travado por enquete agora.</summary>
+    public bool IsChannelLocked(string? channel) => Governance is { } governance && IsSpace && governance.State.IsChannelLocked(channel, DateTimeOffset.UtcNow);
+
+    /// <summary>(1.8.3) O canal está travado e a pessoa não é o dono nem gerencia o servidor: o que ela escreve nele não vale.</summary>
+    private bool LockBlocks(Guid peer, string? channel, DateTimeOffset now)
+        => Governance is { } governance && IsSpace && governance.State.IsChannelLocked(channel, now)
+           && !governance.State.IsOwner(peer) && !governance.State.Can(peer, SpacePermission.ManageServer);
+
+    /// <summary>(1.8.3) A mensagem é de antes de uma enquete limpar o canal dela (não vale mais, nem no histórico que alguém repassa).</summary>
+    private bool WasCleared(RoomChatMessage message)
+        => Governance is { } governance && IsSpace && governance.State.ChannelClearedAt(message.Channel) is { } cleared && message.Time.ToUnixTimeMilliseconds() <= cleared;
+
+    /// <summary>
+    /// (1.8.3) Uma enquete limpou um canal: tira do histórico o que veio antes (e avisa o app, que tira da tela). Chamado pelo
+    /// app depois de <see cref="SpaceGovernance.Changed"/>, junto com <see cref="ApplyExclusions"/>.
+    /// </summary>
+    public void ApplyClears()
+    {
+        if (Governance is not { } governance || !IsSpace || !governance.State.Decrees.Keys.Any(k => k.Action == AdminAction.ClearChat)) return;
+        foreach (var message in _history.All().Where(WasCleared).ToList())
+        {
+            if (_history.Remove(message.AuthorId, message.MessageId) is null) continue;
+            Reactions.Forget(message.AuthorId, message.MessageId);
+            MessageDeleted?.Invoke(message.AuthorId, message.MessageId);
+        }
+    }
+
     public bool IsChatBanned(Guid peer) => Governance is { } governance && IsSpace && governance.State.IsChatBanned(peer, DateTimeOffset.UtcNow);
 
     private DateTimeOffset _nextRestrictionCheck;

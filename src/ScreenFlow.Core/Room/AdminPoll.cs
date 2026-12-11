@@ -24,20 +24,40 @@ public enum AdminAction : byte
     Deafen = 7,
     /// <summary>Modo lento só para a pessoa: no máximo uma mensagem a cada <see cref="AdminPolls.SlowChatSeconds"/> segundos.</summary>
     SlowChat = 8,
+    /// <summary>Fixar uma mensagem para todo mundo por um tempo (o alvo é quem escreveu; a mensagem vai no argumento).</summary>
+    PinMessage = 9,
+    /// <summary>Apagar tudo o que já foi dito num canal de texto (o canal vai no argumento).</summary>
+    ClearChat = 10,
+    /// <summary>Travar um canal de texto por um tempo: só o dono e quem gerencia o servidor escrevem nele.</summary>
+    LockChannel = 11,
+    /// <summary>Mudar o nome do servidor (vale até alguém com poder mudar de novo).</summary>
+    RenameServer = 12,
+    /// <summary>Dar um cargo (sem poderes de administração) a uma pessoa.</summary>
+    GiveRole = 13,
 }
 
 /// <summary>O que a enquete pede: a ação, a pessoa e, nas que valem por um tempo, quanto tempo (em segundos).</summary>
-public readonly record struct AdminActionSpec(AdminAction Action, Guid Target, int DurationSeconds)
+/// <remarks>
+/// (1.8.3) <paramref name="Arg"/> é o "o quê" das ações que não são só contra uma pessoa: a mensagem (fixar), o canal (limpar,
+/// travar), o nome novo (renomear) ou o cargo (dar). Vai como um resumo de 16 bytes (<see cref="AdminPolls.ArgOf"/>), então
+/// o pacote e a prova têm tamanho fixo; o texto de verdade vai ao lado (<see cref="AdminPoll.Text"/>) e é conferido pelo resumo.
+/// </remarks>
+public readonly record struct AdminActionSpec(AdminAction Action, Guid Target, int DurationSeconds, Guid Arg = default)
 {
-    public const int WireBytes = 1 + 16 + 4;
+    public const int WireBytes = 1 + 16 + 4 + 16;
 
     public TimeSpan Duration => TimeSpan.FromSeconds(DurationSeconds);
+
+    /// <summary>A "coisa" decidida: a pessoa, o argumento, ou os dois juntos (uma mensagem de uma pessoa). Chave do registro assinado.</summary>
+    public Guid Subject
+        => Arg == Guid.Empty ? Target : Target == Guid.Empty ? Arg : new Guid(System.Security.Cryptography.SHA256.HashData([.. Target.ToByteArray(), .. Arg.ToByteArray()]).AsSpan(0, 16));
 
     public void Write(Span<byte> destination)
     {
         destination[0] = (byte)Action;
         Target.TryWriteBytes(destination.Slice(1, 16), bigEndian: true, out _);
         BinaryPrimitives.WriteInt32BigEndian(destination[17..], DurationSeconds);
+        Arg.TryWriteBytes(destination.Slice(21, 16), bigEndian: true, out _);
     }
 
     public byte[] ToBytes()
@@ -50,7 +70,8 @@ public readonly record struct AdminActionSpec(AdminAction Action, Guid Target, i
     public static AdminActionSpec? Read(ReadOnlySpan<byte> data)
     {
         if (data.Length != WireBytes || !Enum.IsDefined((AdminAction)data[0])) return null;
-        return new AdminActionSpec((AdminAction)data[0], new Guid(data.Slice(1, 16), bigEndian: true), BinaryPrimitives.ReadInt32BigEndian(data[17..]));
+        return new AdminActionSpec((AdminAction)data[0], new Guid(data.Slice(1, 16), bigEndian: true), BinaryPrimitives.ReadInt32BigEndian(data[17..]),
+            new Guid(data.Slice(21, 16), bigEndian: true));
     }
 }
 
@@ -98,6 +119,8 @@ public sealed class AdminPoll
     /// <summary>O dono (para contar o voto dele em dobro). Preenchido por quem abre a enquete aqui.</summary>
     public Guid Owner { get; internal set; }
     public bool Resolved { get; set; }
+    /// <summary>(1.8.3) O texto das ações que têm um (nome do canal, nome novo do servidor, id do cargo); confere com <see cref="AdminActionSpec.Arg"/>.</summary>
+    public string Text { get; internal set; } = string.Empty;
 
     /// <summary>Pontos em jogo: um por pessoa que pode votar, mais um para o voto do dono valer dois.</summary>
     public int TotalPoints => AdminPolls.TotalPoints(Eligible);
@@ -198,11 +221,93 @@ public static class AdminPolls
     /// <summary>(1.8.3) O modo lento da enquete: uma mensagem a cada tantos segundos.</summary>
     public const int SlowChatSeconds = 15;
 
-    /// <summary>A ação vale por um tempo?</summary>
-    public static bool NeedsDuration(AdminAction action) => action != AdminAction.TransferOwner;
+    /// <summary>A ação vale por um tempo (e a tela pergunta quanto)?</summary>
+    public static bool NeedsDuration(AdminAction action)
+        => action is not (AdminAction.TransferOwner or AdminAction.ClearChat or AdminAction.RenameServer or AdminAction.GiveRole);
+
+    /// <summary>(1.8.3) A ação acontece uma vez e fica (limpar, renomear, dar cargo): o registro assinado vale por <see cref="InstantSeconds"/> só como marca.</summary>
+    public static bool IsInstant(AdminAction action) => action is AdminAction.ClearChat or AdminAction.RenameServer or AdminAction.GiveRole;
+
+    public const int InstantSeconds = 60;
+
+    /// <summary>Quantos segundos o registro assinado da ação vale (a duração pedida, ou a marca das ações de uma vez só).</summary>
+    public static int DecreeSeconds(AdminActionSpec spec) => IsInstant(spec.Action) ? InstantSeconds : spec.DurationSeconds;
 
     /// <summary>A ação é contra uma pessoa (ela não vota e o dono não pode ser o alvo)?</summary>
-    public static bool IsAgainstPerson(AdminAction action) => action != AdminAction.TransferOwner;
+    public static bool IsAgainstPerson(AdminAction action)
+        => action is AdminAction.MuteVoice or AdminAction.BanChat or AdminAction.MuteChat or AdminAction.Kick or AdminAction.VoiceTimeout
+            or AdminAction.Deafen or AdminAction.SlowChat;
+
+    /// <summary>A ação aponta uma pessoa (nas outras, o alvo fica vazio).</summary>
+    public static bool HasPersonTarget(AdminAction action) => action is not (AdminAction.ClearChat or AdminAction.LockChannel or AdminAction.RenameServer);
+
+    /// <summary>A ação leva um texto (canal, nome ou cargo) que o argumento resume.</summary>
+    public static bool NeedsText(AdminAction action) => action is AdminAction.ClearChat or AdminAction.LockChannel or AdminAction.RenameServer or AdminAction.GiveRole;
+
+    /// <summary>A ação leva um argumento (as de texto, e a mensagem de "fixar").</summary>
+    public static bool HasArg(AdminAction action) => NeedsText(action) || action == AdminAction.PinMessage;
+
+    /// <summary>O texto limpo de uma ação (nome do canal sem acento nem maiúscula, nome do servidor sem lixo, id do cargo).</summary>
+    public static string CleanText(AdminAction action, string? text) => action switch
+    {
+        AdminAction.ClearChat or AdminAction.LockChannel => RoomChannels.Key(text),
+        AdminAction.RenameServer => RoomSpace.CleanName(text),
+        AdminAction.GiveRole => SpaceRole.IsValidId(text) ? text! : string.Empty,
+        _ => string.Empty,
+    };
+
+    /// <summary>O resumo de 16 bytes do texto de uma ação (vazio se o texto não vale).</summary>
+    public static Guid ArgOf(AdminAction action, string? text)
+    {
+        var clean = CleanText(action, text);
+        if (clean.Length == 0) return Guid.Empty;
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("SFARG1:" + (byte)action + ":" + clean));
+        return new Guid(hash.AsSpan(0, 16));
+    }
+
+    /// <summary>O argumento de "fixar": o número da mensagem (de quem escreveu, que vai como alvo).</summary>
+    public static Guid MessageArg(ulong messageId)
+    {
+        var bytes = new byte[16];
+        BinaryPrimitives.WriteUInt64BigEndian(bytes, messageId);
+        bytes[15] = 1;
+        return new Guid(bytes, bigEndian: true);
+    }
+
+    /// <summary>O número da mensagem de volta (<see cref="MessageArg"/>).</summary>
+    public static ulong MessageIdOf(Guid arg)
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        arg.TryWriteBytes(bytes, bigEndian: true, out _);
+        return BinaryPrimitives.ReadUInt64BigEndian(bytes);
+    }
+
+    /// <summary>O pedido pronto para uma ação (resume o texto no argumento).</summary>
+    public static AdminActionSpec Make(AdminAction action, Guid target, int seconds, string? text = null, ulong messageId = 0)
+        => new(action, HasPersonTarget(action) ? target : Guid.Empty, NeedsDuration(action) ? seconds : 0,
+            action == AdminAction.PinMessage ? MessageArg(messageId) : NeedsText(action) ? ArgOf(action, text) : Guid.Empty);
+
+    /// <summary>
+    /// O texto de uma ação vale: bate com o argumento e faz sentido neste servidor (o cargo existe e não manda em nada: dar
+    /// cargo por enquete só vale para cargos sem poderes de administração). Devolve o motivo da recusa ou null.
+    /// </summary>
+    public static string? CheckText(SpaceGovernanceState state, AdminActionSpec spec, string? text)
+    {
+        if (!NeedsText(spec.Action)) return string.IsNullOrEmpty(text) ? null : "Esta ação não leva texto.";
+        var clean = CleanText(spec.Action, text);
+        if (clean.Length == 0 || ArgOf(spec.Action, text) != spec.Arg) return spec.Action switch
+        {
+            AdminAction.RenameServer => "Escreva o nome novo do servidor.",
+            AdminAction.GiveRole => "Escolha o cargo.",
+            _ => "Escolha o canal.",
+        };
+        if (spec.Action == AdminAction.GiveRole)
+        {
+            if (!state.Roles.TryGetValue(clean, out var role) || role.IsEveryone) return "Esse cargo não existe mais.";
+            if ((role.Effective & SpacePermissions.Governing) != 0) return "Enquete só dá cargos sem poderes de administração.";
+        }
+        return null;
+    }
 
     /// <summary>O nome da ação para a tela.</summary>
     public static string Title(AdminAction action) => action switch
@@ -215,18 +320,30 @@ public static class AdminPolls
         AdminAction.VoiceTimeout => "Tirar da chamada de voz",
         AdminAction.Deafen => "Ensurdecer na chamada",
         AdminAction.SlowChat => "Modo lento no chat para",
+        AdminAction.PinMessage => "Fixar para todos uma mensagem de",
+        AdminAction.ClearChat => "Limpar o chat",
+        AdminAction.LockChannel => "Travar o canal",
+        AdminAction.RenameServer => "Renomear o servidor para",
+        AdminAction.GiveRole => "Dar o cargo",
         _ => action.ToString(),
     };
 
-    /// <summary>Todas as ações, na ordem da tela.</summary>
+    /// <summary>As ações contra uma pessoa, na ordem da tela (o menu da pessoa).</summary>
     public static IReadOnlyList<AdminAction> All { get; } =
-        [AdminAction.MuteVoice, AdminAction.Deafen, AdminAction.MuteChat, AdminAction.SlowChat, AdminAction.BanChat, AdminAction.VoiceTimeout, AdminAction.Kick, AdminAction.TransferOwner];
+        [AdminAction.MuteVoice, AdminAction.Deafen, AdminAction.MuteChat, AdminAction.SlowChat, AdminAction.BanChat, AdminAction.VoiceTimeout, AdminAction.GiveRole, AdminAction.Kick, AdminAction.TransferOwner];
+
+    /// <summary>As ações que se pedem pelo menu de uma mensagem.</summary>
+    public static IReadOnlyList<AdminAction> PerMessage { get; } = [AdminAction.PinMessage];
+
+    /// <summary>As ações do servidor, que não são contra uma pessoa (o menu do servidor e do canal).</summary>
+    public static IReadOnlyList<AdminAction> ServerWide { get; } = [AdminAction.RenameServer, AdminAction.LockChannel, AdminAction.ClearChat];
 
     /// <summary>Confere a forma do pedido (a ação existe e a duração, quando precisa, cabe nos limites).</summary>
     public static string? CheckShape(AdminActionSpec spec)
     {
         if (!Enum.IsDefined(spec.Action)) return "Ação desconhecida.";
-        if (spec.Target == Guid.Empty) return "Escolha uma pessoa.";
+        if (HasPersonTarget(spec.Action) ? spec.Target == Guid.Empty : spec.Target != Guid.Empty) return HasPersonTarget(spec.Action) ? "Escolha uma pessoa." : "Esta ação é do servidor, não de uma pessoa.";
+        if (HasArg(spec.Action) ? spec.Arg == Guid.Empty : spec.Arg != Guid.Empty) return "Falta dizer o que mudar.";
         if (NeedsDuration(spec.Action))
         {
             var duration = spec.Duration;
@@ -247,14 +364,25 @@ public static class AdminPolls
         if (!state.HasOwner) return "Este servidor ainda não tem dono.";
         if (!state.Can(initiator, SpacePermission.StartKickPoll)) return "Você não pode abrir enquetes neste servidor.";
         if (!CanVote(state, initiator, spec)) return "Você não pode votar nesta enquete.";
-        if (state.IsOwner(spec.Target)) return spec.Action == AdminAction.TransferOwner ? "Essa pessoa já é o dono." : "O dono do servidor não pode ser alvo de enquete.";
-        if (IsAgainstPerson(spec.Action))
+        switch (spec.Action)
         {
-            if (initiator == spec.Target) return "Não dá para abrir uma enquete contra você mesmo.";
-            if (state.RankOf(spec.Target) > state.RankOf(initiator)) return "Essa pessoa está acima de você no servidor.";
+            case AdminAction.TransferOwner:
+                if (state.IsOwner(spec.Target)) return "Essa pessoa já é o dono.";
+                if (state.KeyOf(spec.Target) is null) return "Essa pessoa ainda não tem chave de assinatura neste servidor.";
+                return null;
+            case AdminAction.PinMessage:
+            case AdminAction.ClearChat:
+            case AdminAction.LockChannel:
+            case AdminAction.RenameServer:
+                return null;
+            case AdminAction.GiveRole:
+                return state.IsOwner(spec.Target) ? "O dono já tem todos os cargos." : null;
+            default:
+                if (state.IsOwner(spec.Target)) return "O dono do servidor não pode ser alvo de enquete.";
+                if (initiator == spec.Target) return "Não dá para abrir uma enquete contra você mesmo.";
+                if (state.RankOf(spec.Target) > state.RankOf(initiator)) return "Essa pessoa está acima de você no servidor.";
+                return null;
         }
-        else if (state.KeyOf(spec.Target) is null) return "Essa pessoa ainda não tem chave de assinatura neste servidor.";
-        return null;
     }
 
     /// <summary>Somente membros com chave de assinatura registrada nos cargos podem votar (ids inventados não contam).</summary>
@@ -306,9 +434,9 @@ public static class AdminPolls
     }
 
     /// <summary>Confere a abertura assinada: o autor pode abrir, o número de eleitores bate com o que este PC calcula e a assinatura é dele.</summary>
-    public static bool VerifyStart(ReadOnlySpan<byte> tag, SpaceGovernanceState state, Guid initiator, Guid pollId, AdminActionSpec spec, long started, int eligible, byte[] signature)
+    public static bool VerifyStart(ReadOnlySpan<byte> tag, SpaceGovernanceState state, Guid initiator, Guid pollId, AdminActionSpec spec, long started, int eligible, byte[] signature, string text = "")
     {
-        if (pollId == Guid.Empty || signature.Length != SpaceSigner.SignatureBytes || CanStart(state, initiator, spec) is not null) return false;
+        if (pollId == Guid.Empty || signature.Length != SpaceSigner.SignatureBytes || CanStart(state, initiator, spec) is not null || CheckText(state, spec, text) is not null) return false;
         if (eligible < MinEligible || eligible > MaxEligibleVoters || eligible != EligibleVoterCount(state, spec)) return false;
         return state.KeyOf(initiator) is { } key && SpaceSigner.Verify(key, StartData(tag, pollId, spec, started, eligible, initiator), signature);
     }
@@ -388,18 +516,20 @@ public static class AdminPollEntries
 {
     /// <summary>
     /// Um castigo por tempo (silenciar a voz, proibir o chat, tirar da voz) decidido por enquete: o registro confere a prova,
-    /// vale pela duração pedida (e nunca mais que ela) e é do mesmo alvo e da mesma ação da prova.
+    /// vale pela duração pedida (e nunca mais que ela) e é do mesmo alvo e da mesma ação da prova. As ações de uma vez só
+    /// (limpar, renomear, dar cargo) valem pela marca de <see cref="AdminPolls.InstantSeconds"/> s.
     /// </summary>
     public static bool ValidateDecree(ReadOnlySpan<byte> tag, GovernanceEntry entry, SpaceGovernanceState state)
     {
-        if (entry.Kind != GovernanceKind.Decree || !DecreeKey.TryParse(entry.Key, out var target, out var action)
+        if (entry.Kind != GovernanceKind.Decree || !DecreeKey.TryParse(entry.Key, out var subject, out var action)
             || GovernancePayload.ReadDecree(entry.Payload) is not { } decree) return false;
         if (decree.Action != action || action is AdminAction.TransferOwner or AdminAction.Kick) return false;
         var length = decree.Until - entry.Version;
         if (length <= 0 || length > (long)AdminPolls.MaxDuration.TotalMilliseconds + 1000) return false;
         var tagCopy = tag.ToArray();
         if (!AdminPolls.VerifyProof(tagCopy, decree.Proof, entry.Author, entry.Version, state, key => entry.VerifyWith(tagCopy, key), out var spec)) return false;
-        return spec.Action == action && spec.Target == target && length <= (long)spec.Duration.TotalMilliseconds + 1000;
+        if (spec.Action != action || spec.Subject != subject || length > (long)AdminPolls.DecreeSeconds(spec) * 1000 + 1000) return false;
+        return AdminPolls.CheckText(state, spec, decree.Text) is null;
     }
 
     /// <summary>Uma expulsão por enquete de administração (a prova começa com "A1"): vale pela duração pedida.</summary>
@@ -444,9 +574,9 @@ public sealed class AdminPollBook
     /// Devolve a enquete ou null (e o motivo em <paramref name="problem"/>).
     /// </summary>
     public AdminPoll? Start(SpaceGovernanceState state, ReadOnlySpan<byte> tag, Guid initiator, Guid pollId, AdminActionSpec spec, long started, int eligible,
-        AdminVote initiatorVote, DateTimeOffset now, out string? problem)
+        AdminVote initiatorVote, DateTimeOffset now, out string? problem, string text = "")
     {
-        problem = AdminPolls.CanStart(state, initiator, spec);
+        problem = AdminPolls.CanStart(state, initiator, spec) ?? AdminPolls.CheckText(state, spec, text);
         if (problem is not null) return null;
         if (pollId == Guid.Empty || eligible < AdminPolls.MinEligible || eligible > AdminPolls.MaxEligibleVoters || eligible != AdminPolls.EligibleVoterCount(state, spec))
         { problem = eligible > AdminPolls.MaxEligibleVoters ? $"Este servidor tem gente demais para enquete ({AdminPolls.MaxEligibleVoters} no máximo)." : $"Precisa de pelo menos {AdminPolls.MinEligible} pessoas que possam votar."; return null; }
@@ -465,7 +595,7 @@ public sealed class AdminPollBook
             if (_lastStart.TryGetValue(initiator, out var last) && now - last < AdminPolls.Cooldown)
             { problem = $"Espere {Math.Ceiling((AdminPolls.Cooldown - (now - last)).TotalSeconds):0} s para abrir outra enquete."; return null; }
             _lastStart[initiator] = now;
-            poll = new AdminPoll(pollId, spec, initiator, started, eligible, now) { Owner = state.Owner ?? Guid.Empty };
+            poll = new AdminPoll(pollId, spec, initiator, started, eligible, now) { Owner = state.Owner ?? Guid.Empty, Text = AdminPolls.NeedsText(spec.Action) ? text : string.Empty };
             poll.Add(initiator, initiatorVote);
             _polls[pollId] = poll;
         }

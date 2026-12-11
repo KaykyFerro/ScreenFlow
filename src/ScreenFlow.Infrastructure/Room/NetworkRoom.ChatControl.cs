@@ -205,12 +205,12 @@ public sealed partial class NetworkRoom
         => Governance is { } governance ? AdminPolls.EligibleVoterCount(governance.State, spec) : 0;
 
     /// <summary>Abre uma enquete de administração (e já vota "sim"). Devolve por que não deu, ou null.</summary>
-    public string? StartAdminPoll(AdminActionSpec spec)
+    public string? StartAdminPoll(AdminActionSpec spec, string text = "")
     {
         if (Governance is not { } governance || PollSigner is not { } signer) return "As enquetes só existem nos servidores.";
         var now = DateTimeOffset.UtcNow;
         var state = governance.State;
-        if (AdminPolls.CanStart(state, SelfId, spec) is { } refused) return refused;
+        if ((AdminPolls.CanStart(state, SelfId, spec) ?? AdminPolls.CheckText(state, spec, text)) is { } refused) return refused;
         if (state.KeyOf(SelfId) is not { } registered || !registered.AsSpan().SequenceEqual(signer.PublicKey))
             return "Sua chave ainda não está cadastrada nos cargos do servidor.";
         var eligible = AdminEligible(spec);
@@ -218,8 +218,8 @@ public sealed partial class NetworkRoom
         var started = now.ToUnixTimeMilliseconds();
         var startSignature = signer.Sign(AdminPolls.StartData(governance.Tag, id, spec, started, eligible, SelfId));
         var vote = new AdminVote(true, signer.Sign(AdminPolls.VoteData(governance.Tag, id, spec, started, SelfId, true)));
-        if (AdminBook.Start(state, governance.Tag, SelfId, id, spec, started, eligible, vote, now, out var problem) is not { } poll) return problem;
-        SendToMany(RoomPacket.ChatControl(SelfId, new AdminPollStartNotice(id, spec, started, eligible, startSignature, vote.Signature)), _peers.All().ToList());
+        if (AdminBook.Start(state, governance.Tag, SelfId, id, spec, started, eligible, vote, now, out var problem, text) is not { } poll) return problem;
+        SendToMany(RoomPacket.ChatControl(SelfId, new AdminPollStartNotice(id, spec, started, eligible, startSignature, vote.Signature, AdminPolls.NeedsText(spec.Action) ? AdminPolls.CleanText(spec.Action, text) : string.Empty)), _peers.All().ToList());
         FinishAdminPoll(poll, now);
         return null;
     }
@@ -318,9 +318,9 @@ public sealed partial class NetworkRoom
                 break;
             case AdminPollStartNotice adminStart when Governance is { } adminGovernance:
             {
-                if (!AdminPolls.VerifyStart(adminGovernance.Tag, adminGovernance.State, sender, adminStart.PollId, adminStart.Spec, adminStart.Started, adminStart.Eligible, adminStart.StartSignature)) return;
+                if (!AdminPolls.VerifyStart(adminGovernance.Tag, adminGovernance.State, sender, adminStart.PollId, adminStart.Spec, adminStart.Started, adminStart.Eligible, adminStart.StartSignature, adminStart.Text)) return;
                 AdminBook.Start(adminGovernance.State, adminGovernance.Tag, sender, adminStart.PollId, adminStart.Spec, adminStart.Started, adminStart.Eligible,
-                    new AdminVote(true, adminStart.VoteSignature), now, out _);
+                    new AdminVote(true, adminStart.VoteSignature), now, out _, adminStart.Text);
                 break;
             }
             case AdminPollVoteNotice adminVote when Governance is { } adminGovernance:

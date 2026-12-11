@@ -30,7 +30,7 @@ public sealed record PollStartNotice(Guid PollId, Guid Target, long Started, int
 public sealed record PollVoteNotice(Guid PollId, Guid Target, long Started, bool Yes, byte[] Key, byte[] Signature) : ChatControlMessage;
 
 /// <summary>(1.8.3) Quem mandou o pacote abriu uma enquete de administração (<see cref="Spec"/>); já traz o voto "sim" dele.</summary>
-public sealed record AdminPollStartNotice(Guid PollId, AdminActionSpec Spec, long Started, int Eligible, byte[] StartSignature, byte[] VoteSignature) : ChatControlMessage;
+public sealed record AdminPollStartNotice(Guid PollId, AdminActionSpec Spec, long Started, int Eligible, byte[] StartSignature, byte[] VoteSignature, string Text = "") : ChatControlMessage;
 
 /// <summary>(1.8.3) O voto de quem mandou o pacote numa enquete de administração (a chave é a registrada nos cargos).</summary>
 public sealed record AdminPollVoteNotice(Guid PollId, long Started, bool Yes, byte[] Signature) : ChatControlMessage;
@@ -125,6 +125,9 @@ public static partial class RoomPacket
                 buffer[offset++] = (byte)Math.Clamp(adminStart.Eligible, 0, byte.MaxValue);
                 adminStart.StartSignature.CopyTo(buffer, offset); offset += SpaceSigner.SignatureBytes;
                 adminStart.VoteSignature.CopyTo(buffer, offset); offset += SpaceSigner.SignatureBytes;
+                var text = Encoding.UTF8.GetBytes(TrimToBytes(adminStart.Text ?? string.Empty, GovernancePayload.MaxDecreeTextBytes));
+                buffer[offset++] = (byte)text.Length;
+                text.CopyTo(buffer, offset); offset += text.Length;
                 break;
             case AdminPollVoteNotice adminVote when adminVote.Signature.Length == SpaceSigner.SignatureBytes:
                 buffer[offset++] = ControlAdminPollVote;
@@ -221,12 +224,14 @@ public static partial class RoomPacket
             }
             case ControlAdminPollStart:
             {
-                if (rest.Length != 16 + AdminActionSpec.WireBytes + 8 + 1 + 2 * SpaceSigner.SignatureBytes) return false;
+                var fixedLength = 16 + AdminActionSpec.WireBytes + 8 + 1 + 2 * SpaceSigner.SignatureBytes;
+                if (rest.Length < fixedLength + 1 || rest.Length != fixedLength + 1 + rest[fixedLength] || rest[fixedLength] > GovernancePayload.MaxDecreeTextBytes) return false;
                 var poll = new Guid(rest[..16], bigEndian: true);
                 if (poll == Guid.Empty || AdminActionSpec.Read(rest.Slice(16, AdminActionSpec.WireBytes)) is not { } spec) return false;
                 var at = 16 + AdminActionSpec.WireBytes;
                 message = new AdminPollStartNotice(poll, spec, BinaryPrimitives.ReadInt64BigEndian(rest[at..]), rest[at + 8],
-                    rest.Slice(at + 9, SpaceSigner.SignatureBytes).ToArray(), rest.Slice(at + 9 + SpaceSigner.SignatureBytes, SpaceSigner.SignatureBytes).ToArray());
+                    rest.Slice(at + 9, SpaceSigner.SignatureBytes).ToArray(), rest.Slice(at + 9 + SpaceSigner.SignatureBytes, SpaceSigner.SignatureBytes).ToArray(),
+                    Encoding.UTF8.GetString(rest.Slice(fixedLength + 1, rest[fixedLength])));
                 return true;
             }
             case ControlAdminPollVote:

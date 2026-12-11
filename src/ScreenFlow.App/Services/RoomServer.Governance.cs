@@ -273,6 +273,7 @@ public sealed partial class RoomServer
         if (_governance is null) return;
         SaveGovernance();
         _room?.ApplyExclusions();
+        _room?.ApplyClears();
         var state = Rules;
         if (state.ActiveSanction(SelfId, DateTimeOffset.UtcNow) is { } sanction && !_excludedNoticed)
         {

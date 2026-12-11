@@ -162,8 +162,14 @@ public enum GovernanceKind : byte
 }
 
 /// <summary>(1.8.3) Um castigo por tempo decidido por enquete: a ação, até quando vale (ms desde 1970) e a prova assinada dos votos.</summary>
-public sealed record SpaceDecree(AdminAction Action, long Until, byte[] Proof)
+public sealed record SpaceDecree(AdminAction Action, long Until, byte[] Proof, string Text = "")
 {
+    /// <summary>Quando o registro foi assinado (não vai no pacote: vem do registro; serve para saber o que é mais novo).</summary>
+    public long Version { get; init; }
+
+    /// <summary>O pedido que a prova diz (a pessoa, o argumento e a duração).</summary>
+    public AdminActionSpec? Spec => AdminPolls.SpecOf(Proof);
+
     public bool ActiveAt(DateTimeOffset now) => Until > now.ToUnixTimeMilliseconds();
 }
 
@@ -582,6 +588,8 @@ public static class DecreeKey
 public static class GovernancePayload
 {
     private const byte DeletedFlag = 1;
+    /// <summary>O texto de um registro de enquete (nome novo do servidor, canal, cargo) cabe nisto.</summary>
+    public const int MaxDecreeTextBytes = 100;
 
     public static byte[] Role(RoleDefinition role)
     {
@@ -687,20 +695,26 @@ public static class GovernancePayload
 
     public static byte[] Decree(SpaceDecree decree)
     {
-        var data = new byte[1 + 8 + 2 + decree.Proof.Length];
+        var text = Encoding.UTF8.GetBytes(RoomPacket.TrimToBytes(decree.Text, MaxDecreeTextBytes));
+        var data = new byte[1 + 8 + 2 + decree.Proof.Length + 1 + text.Length];
         data[0] = (byte)decree.Action;
         BinaryPrimitives.WriteInt64BigEndian(data.AsSpan(1), decree.Until);
         BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(9), (ushort)decree.Proof.Length);
         decree.Proof.CopyTo(data, 11);
+        data[11 + decree.Proof.Length] = (byte)text.Length;
+        text.CopyTo(data, 12 + decree.Proof.Length);
         return data;
     }
 
     public static SpaceDecree? ReadDecree(ReadOnlySpan<byte> data)
     {
-        if (data.Length < 11 || !Enum.IsDefined((AdminAction)data[0])) return null;
+        if (data.Length < 12 || !Enum.IsDefined((AdminAction)data[0])) return null;
         var proofLength = BinaryPrimitives.ReadUInt16BigEndian(data[9..]);
-        if (data.Length != 11 + proofLength) return null;
-        return new SpaceDecree((AdminAction)data[0], BinaryPrimitives.ReadInt64BigEndian(data[1..]), data.Slice(11, proofLength).ToArray());
+        if (data.Length < 12 + proofLength) return null;
+        int textLength = data[11 + proofLength];
+        if (data.Length != 12 + proofLength + textLength || textLength > MaxDecreeTextBytes) return null;
+        return new SpaceDecree((AdminAction)data[0], BinaryPrimitives.ReadInt64BigEndian(data[1..]), data.Slice(11, proofLength).ToArray(),
+            Encoding.UTF8.GetString(data.Slice(12 + proofLength, textLength)));
     }
 
     public static byte[] Profile(SpaceProfile profile)
@@ -864,6 +878,23 @@ public sealed class SpaceGovernanceState
 
     /// <summary>Ela está em modo lento no chat (uma mensagem a cada <see cref="AdminPolls.SlowChatSeconds"/> s).</summary>
     public bool IsChatSlowed(Guid member, DateTimeOffset now) => IsUnder(member, AdminAction.SlowChat, now);
+
+    /// <summary>(1.8.3) O canal de texto está travado por enquete (só o dono e quem gerencia o servidor escrevem).</summary>
+    public bool IsChannelLocked(string? channel, DateTimeOffset now)
+        => Decrees.TryGetValue((AdminPolls.ArgOf(AdminAction.LockChannel, channel ?? RoomChannels.DefaultTextName), AdminAction.LockChannel), out var decree) && decree.ActiveAt(now);
+
+    /// <summary>(1.8.3) Quando uma enquete limpou o canal pela última vez (ms desde 1970), ou null: o que veio antes disso sumiu.</summary>
+    public long? ChannelClearedAt(string? channel)
+        => Decrees.TryGetValue((AdminPolls.ArgOf(AdminAction.ClearChat, channel ?? RoomChannels.DefaultTextName), AdminAction.ClearChat), out var decree) ? decree.Version : null;
+
+    /// <summary>(1.8.3) As mensagens fixadas para todo mundo por enquete (e até quando).</summary>
+    public IReadOnlyList<(Guid Author, ulong MessageId, long Until)> PinnedMessages(DateTimeOffset now)
+        => Decrees.Where(d => d.Key.Action == AdminAction.PinMessage && d.Value.ActiveAt(now) && d.Value.Spec is not null)
+            .Select(d => (d.Value.Spec!.Value.Target, AdminPolls.MessageIdOf(d.Value.Spec.Value.Arg), d.Value.Until)).ToList();
+
+    /// <summary>(1.8.3) A mensagem está fixada para todo mundo por enquete.</summary>
+    public bool IsMessagePinned(Guid author, ulong messageId, DateTimeOffset now)
+        => Decrees.TryGetValue((new AdminActionSpec(AdminAction.PinMessage, author, 0, AdminPolls.MessageArg(messageId)).Subject, AdminAction.PinMessage), out var decree) && decree.ActiveAt(now);
 
     /// <summary>Ela não vê o chat do servidor.</summary>
     public bool IsChatBanned(Guid member, DateTimeOffset now) => IsUnder(member, AdminAction.BanChat, now);
@@ -1424,13 +1455,14 @@ public sealed class SpaceGovernance
             if (_charters.Count == 0) { problem = "Este servidor ainda não tem dono."; return null; }
             if (_state.KeyOf(self) is not { } bound || !bound.AsSpan().SequenceEqual(signer.PublicKey)) { problem = "Você não pode assinar isto neste servidor."; return null; }
             var kind = poll.Spec.Action == AdminAction.Kick ? GovernanceKind.Sanction : GovernanceKind.Decree;
-            var key = kind == GovernanceKind.Sanction ? poll.Spec.Target.ToString("N") : DecreeKey.Of(poll.Spec.Target, poll.Spec.Action);
+            var key = kind == GovernanceKind.Sanction ? poll.Spec.Target.ToString("N") : DecreeKey.Of(poll.Spec.Subject, poll.Spec.Action);
             var latest = _entries.TryGetValue((kind, key), out var byAuthor) && byAuthor.Count > 0 ? byAuthor.Values.Max(e => e.Version) : 0;
             var version = Math.Max(Math.Max(now.ToUnixTimeMilliseconds(), poll.Started), latest + 1);
-            var until = version + (long)poll.Spec.Duration.TotalMilliseconds;
+            if (AdminPolls.CheckText(_state, poll.Spec, poll.Text) is { } textProblem) { problem = textProblem; return null; }
+            var until = version + (long)AdminPolls.DecreeSeconds(poll.Spec) * 1000;
             var payload = kind == GovernanceKind.Sanction
                 ? GovernancePayload.Sanction(new SpaceSanction(until, "Enquete de administração", proof))
-                : GovernancePayload.Decree(new SpaceDecree(poll.Spec.Action, until, proof));
+                : GovernancePayload.Decree(new SpaceDecree(poll.Spec.Action, until, proof, AdminPolls.NeedsText(poll.Spec.Action) ? AdminPolls.CleanText(poll.Spec.Action, poll.Text) : string.Empty));
             entry = GovernanceEntry.Create(_tag, signer, kind, key, version, self, payload);
         }
         if (Merge([entry], now) == 0) { problem = "A prova da enquete não foi aceita."; return null; }
@@ -1724,9 +1756,26 @@ public sealed class SpaceGovernance
                     profile = read;
                     break;
                 case GovernanceKind.Decree when DecreeKey.TryParse(entry.Key, out var who, out var action) && GovernancePayload.ReadDecree(entry.Payload) is { } decree:
-                    decrees[(who, action)] = decree;
+                    decrees[(who, action)] = decree with { Version = entry.Version };
                     break;
             }
+        }
+        // (1.8.3) O que as enquetes deixam de uma vez (nome novo do servidor, cargo dado) vale se for mais novo que o último registro de quem manda.
+        var profileVersion = chosen.TryGetValue((GovernanceKind.Profile, GovernanceEntry.ProfileKey), out var profileEntry) ? profileEntry.Version : 0;
+        foreach (var rename in decrees.Where(d => d.Key.Item2 == AdminAction.RenameServer && d.Value.Version > profileVersion).OrderBy(d => d.Value.Version).Select(d => d.Value))
+        {
+            profileVersion = rename.Version;
+            profile = (profile ?? new SpaceProfile(string.Empty, null, 0)) with { Name = RoomSpace.CleanName(rename.Text) };
+        }
+        foreach (var given in decrees.Where(d => d.Key.Item2 == AdminAction.GiveRole).Select(d => d.Value).OrderBy(d => d.Version))
+        {
+            if (given.Spec is not { } spec || !roles.TryGetValue(given.Text, out var role) || role.IsEveryone || (role.Effective & SpacePermissions.Governing) != 0) continue;
+            var memberVersion = chosen.TryGetValue((GovernanceKind.Member, spec.Target.ToString("N")), out var memberEntry) ? memberEntry.Version : 0;
+            if (given.Version <= memberVersion) continue;
+            members.TryGetValue(spec.Target, out var current);
+            var have = current?.Roles ?? [];
+            if (have.Contains(role.Id) || have.Count >= MaxRolesPerMember) continue;
+            members[spec.Target] = new MemberGrant(current?.Key ?? [], [.. have, role.Id]);
         }
         // (1.7.0) Emojis na ordem dos lugares; um nome repetido fica só no primeiro lugar (igual em todo PC).
         var names = new HashSet<string>(StringComparer.Ordinal);
