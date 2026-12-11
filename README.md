@@ -2,7 +2,7 @@
 <div align="center">
   <img src="./.github/assets/screenflow-banner.svg" alt="ScreenFlow — compartilhamento remoto de tela, áudio, chat e voz" width="100%" />
 
-  <p><strong>Compartilhamento remoto de tela, câmera e áudio. Sala com chat e voz. Conexão direta entre PCs por Radmin VPN ou Tailscale.</strong></p>
+  <p><strong>Compartilhamento remoto de tela, câmera e áudio. Sala com chat e voz. Hoje: conexão por Radmin VPN, Tailscale ou LAN. Próxima evolução planejada: rede privada nativa P2P integrada ao ScreenFlow.</strong></p>
 
   <p>
     <a href="https://github.com/Morfy3D/ScreenFlow/releases/latest"><img src="https://img.shields.io/github/v/release/Morfy3D/ScreenFlow?style=for-the-badge&logo=github&color=16a6a0" alt="Última versão" /></a>
@@ -23,7 +23,7 @@
 
 ## O que é o ScreenFlow?
 
-O **ScreenFlow** é um aplicativo desktop para Windows que transmite a tela, a câmera e o áudio do PC diretamente para outras pessoas pela rede. Nesta linha, o foco é a conexão entre computadores usando **Radmin VPN**, **Tailscale** ou uma rede local confiável. A distribuição do servidor independente para Windows/Linux foi pausada e está preservada separadamente.
+O **ScreenFlow** é um aplicativo desktop para Windows que transmite a tela, a câmera e o áudio do PC diretamente para outras pessoas pela rede. Na versão atualmente disponível, a conexão entre computadores usa **Radmin VPN**, **Tailscale** ou uma rede local confiável. A próxima evolução planejada é uma **rede privada nativa P2P**, administrada dentro do próprio ScreenFlow, sem exigir que os participantes instalem Hamachi, Radmin VPN ou Tailscale. Essa rede ainda precisa ser implementada e validada antes de ser anunciada como disponível. A distribuição do servidor independente para Windows/Linux foi pausada e está preservada separadamente.
 
 Com GPU e rede compatíveis, a transmissão pode chegar a **4K (3840 × 2160) e 165 FPS**. O aplicativo também inclui uma sala de rede com chat, imagens, canais de voz e compartilhamento de áudio.
 
@@ -63,18 +63,18 @@ Com GPU e rede compatíveis, a transmissão pode chegar a **4K (3840 × 2160) e 
 - Voz com ganho automático, compressor e limitador, e um **mixer** com volumes separados para a voz, as transmissões e os sons do app, sem mexer no volume do Windows.
 - Histórico de conversas em arquivos locais, inclusive em uma pasta sincronizada pelo Google Drive para computador.
 
-### Rede privada (ScreenFlow Network, experimental)
+### Rede privada (ScreenFlow Network, em desenvolvimento: ainda não publicada)
 
-Uma rede virtual criada dentro do ScreenFlow, por link de convite (`screenflow://network/join/…`), como terceira opção ao lado do Radmin e do Tailscale. **Ainda não foi testada entre dois PCs de verdade**; o que existe, o que foi provado no CI do Windows e o que falta está em [docs/REDE-PRIVADA.md](./docs/REDE-PRIVADA.md).
+Nenhuma versão publicada traz isto ainda. Uma rede virtual criada dentro do ScreenFlow, por link de convite (`screenflow://network/join/…`), como terceira opção ao lado do Radmin e do Tailscale. **Ainda não foi testada entre dois PCs de verdade**; o que existe, o que foi provado no CI do Windows e o que falta está em [docs/REDE-PRIVADA.md](./docs/REDE-PRIVADA.md).
 
 - Túnel cifrado e autenticado dos dois lados (protocolo próprio, que ainda precisa de revisão criptográfica externa), só para o prefixo virtual: **não troca a rota padrão e não expõe a rede da sua casa**.
 - Um serviço do Windows pequeno cria o adaptador virtual (Wintun); ativar pede a permissão do Windows uma vez e o desinstalador remove tudo.
 - A tela mostra o **caminho real** (IPv6 direto, IPv4 direto ou desconectado) e um diagnóstico que diz, com grau de certeza, se há CGNAT, NAT duplo, IPv6 ou firewall no caminho. Quem está atrás de CGNAT ou de NAT simétrico **não conecta** nesta versão: não há furo de NAT (hole punching) nem relay.
 - Tutorial ilustrado para abrir a porta no roteador, com um roteiro para o modem Claro Fibra + ZTE ZXHN F6600P (descrito pelo que se sabe do modelo, não conferido num aparelho real). O ScreenFlow nunca pede a senha do modem nem manda usar DMZ ou desligar o firewall.
 
-## Como funciona
+## Como funciona hoje
 
-O modo recomendado é ponto a ponto: host e viewers precisam estar na mesma rede lógica do **Radmin VPN** ou do **Tailscale** (ou em uma LAN confiável). O vídeo e o áudio seguem diretamente do PC que transmite para cada PC que assiste.
+No modo ponto a ponto atualmente disponível, host e viewers precisam estar na mesma rede lógica do **Radmin VPN** ou do **Tailscale**, ou em uma LAN confiável. O vídeo e o áudio seguem diretamente do PC que transmite para cada PC que assiste. O ScreenFlow ainda não cria sozinho uma rede virtual entre casas diferentes e não faz NAT traversal nativo.
 
 ```mermaid
 flowchart LR
@@ -83,7 +83,136 @@ flowchart LR
     A <-->|"Sala, chat e voz pela VPN/LAN"| B
 ```
 
-O ScreenFlow não exige um servidor externo para o uso ponto a ponto. O servidor independente para Windows/Linux está fora da linha ativa e não é produzido pelos workflows de build ou release.
+O modo direto atual não exige um servidor externo de mídia: os computadores precisam, porém, de um caminho IP alcançável por Radmin VPN, Tailscale ou LAN. O servidor independente para Windows/Linux está fora da linha ativa e não é produzido pelos workflows de build ou release.
+
+## Rede privada nativa do ScreenFlow (planejada)
+
+<sub><strong>Status: planejamento técnico para implementação futura. Os recursos desta seção ainda não fazem parte da versão estável disponível e não devem ser tratados como funcionalidades prontas.</strong></sub>
+
+> Uma primeira implementação (adaptador Wintun, serviço, tela, diagnóstico e tutorial; **sem** NAT traversal nem relay e **sem teste entre dois PCs reais**) está em desenvolvimento e ainda não foi publicada: veja [docs/REDE-PRIVADA.md](./docs/REDE-PRIVADA.md) para o que existe de verdade e o que falta. O que for descrito abaixo e não constar lá continua sendo planejamento.
+
+A evolução planejada é permitir que cada usuário crie ou entre em uma rede privada diretamente no ScreenFlow. O objetivo é aproximar a experiência de uma LAN virtual entre computadores em casas diferentes, sem obrigar os participantes a instalar Radmin VPN, Hamachi, Tailscale ou outro cliente de VPN de terceiros.
+
+### Experiência esperada
+
+1. O administrador abre **Rede privada** e seleciona **Criar rede**.
+2. O ScreenFlow cria a identidade criptográfica do dispositivo e da rede, configura o nó local e apresenta um convite compartilhável por link ou código/QR.
+3. O administrador envia o convite aos participantes.
+4. Um participante com uma versão compatível do ScreenFlow abre o link. Se o aplicativo estiver instalado, ele abre diretamente a tela de entrada; caso contrário, direciona para a página oficial de download.
+5. O participante confere o nome da rede e do administrador e solicita entrada. A entrada pode ser aprovada automaticamente conforme a política definida ou exigir aprovação manual do administrador.
+6. Depois da aprovação, o ScreenFlow negocia a conectividade, estabelece o túnel e mostra o estado real da conexão, o endereço virtual e os peers alcançáveis.
+
+O fluxo normal de convite e reconexão não deve solicitar UAC repetidamente. A primeira instalação ou atualização de um componente de driver/serviço de rede pode exigir confirmação administrativa do Windows.
+
+### Arquitetura pretendida
+
+```mermaid
+flowchart TB
+    subgraph A[Casa do administrador]
+      A1[ScreenFlow Desktop]
+      A2[Network Engine + serviço Windows]
+      A3[Adaptador virtual]
+      A1 --> A2 --> A3
+    end
+    subgraph B[Casa do participante 1]
+      B1[ScreenFlow Desktop]
+      B2[Network Engine + serviço Windows]
+      B3[Adaptador virtual]
+      B1 --> B2 --> B3
+    end
+    subgraph C[Casa do participante 2]
+      C1[ScreenFlow Desktop]
+      C2[Network Engine + serviço Windows]
+      C3[Adaptador virtual]
+      C1 --> C2 --> C3
+    end
+    A2 <-->|Conexão P2P criptografada| B2
+    A2 <-->|Conexão P2P criptografada| C2
+    B2 <-->|Conexão direta quando necessária| C2
+```
+
+A arquitetura deve separar:
+
+- **Interface e administração:** criar redes, gerar/revogar convites, aprovar participantes, definir permissões, visualizar dispositivos e diagnosticar conectividade.
+- **Network Engine:** descoberta de peers, negociação de caminhos, endereços virtuais, rotas específicas da rede ScreenFlow, reconexão e métricas.
+- **Serviço Windows:** operações privilegiadas estritamente necessárias, configuração do adaptador e aplicação/remoção segura das regras de rede.
+- **Adaptador virtual:** um adaptador TUN de camada 3, com Wintun como candidato técnico a validar, para transportar somente o tráfego destinado à rede privada do ScreenFlow.
+- **Plano de controle:** troca autenticada de convites, identidades, presença e candidatos de conexão. Pode usar bootstrap/descoberta distribuída; não deve ser confundido com retransmissão de mídia.
+- **Plano de dados:** vídeo, áudio, chat, voz e arquivos devem preferir conexões diretas entre os dispositivos autorizados. O computador do administrador não deve virar automaticamente um gargalo de retransmissão de todo o tráfego.
+
+Tecnologias candidatas para avaliação incluem IPv6, UDP, QUIC, ICE/STUN, NAT hole punching, UPnP IGD e mecanismos de descoberta P2P como libp2p/DHT. A escolha final deve considerar compatibilidade real com Windows, segurança, manutenção, licença, desempenho e capacidade de diagnóstico. Não adicionar dependências sem validar maturidade e compatibilidade.
+
+### Conexão direta, descoberta e contingência
+
+A ordem de tentativa pretendida é:
+
+1. IPv6 direto quando ambos os lados tiverem conectividade IPv6 global e regras de firewall compatíveis.
+2. IPv4 direto quando existir endereço público e caminho de entrada permitido.
+3. NAT traversal/hole punching por UDP quando os tipos de NAT/firewall permitirem.
+4. Mapeamento automático por UPnP IGD, NAT-PMP ou PCP somente com consentimento explícito, escopo mínimo e remoção da regra ao sair da rede ou desinstalar.
+5. Assistente de configuração manual do roteador quando os métodos automáticos falharem.
+6. Relay de contingência somente se for implementado e habilitado. O aplicativo deve indicar claramente **Direto** ou **Relay**; nunca mostrar uma conexão retransmitida como P2P direto.
+
+Nem toda combinação de CGNAT, NAT simétrico e firewall permite conexão direta. A interface deve explicar a causa provável e oferecer os próximos passos, sem prometer 100% de conexão direta. Quando não houver relay configurado e o NAT impedir a entrada, o aplicativo deve informar que a conexão direta não foi possível em vez de simular sucesso.
+
+O administrador pode ser o primeiro ponto de contato/bootstrapping da rede, mas a arquitetura não deve obrigar todo o tráfego entre participantes a passar por ele. A descoberta distribuída e a reconexão precisam prever IP dinâmico, mudança de rede, suspensão/retorno do Windows e indisponibilidade temporária do criador.
+
+### Convites, identidade e administração
+
+- Cada instalação deve criar e proteger uma identidade criptográfica própria; não usar apenas nome do computador ou endereço IP como identidade.
+- Convites devem ser assinados/autenticados, ter escopo para uma rede específica, suportar expiração, revogação e uso único ou limite de usos configurável.
+- O link deve conter somente os dados necessários para localizar e autenticar o convite; nunca expor senha administrativa, chave privada ou credencial permanente.
+- O participante deve conferir a identidade/nome do administrador e o nome da rede antes de aceitar.
+- O administrador deve poder aprovar/rejeitar solicitações, expulsar/remover membros, revogar convites, bloquear dispositivos e limitar permissões.
+- A rede deve mostrar quem está online, última atividade, versão do protocolo, tipo de caminho (IPv4/IPv6), latência, perda e estado **Direto/Relay/Offline**.
+- O primeiro objetivo de capacidade é suportar grupos pequenos e até 20 participantes, condicionado a testes de carga e limites reais de CPU, upload, NAT e número de conexões. Não criar automaticamente uma malha completa de todos contra todos se isso causar crescimento quadrático desnecessário; abrir conexões diretas sob demanda.
+- Participantes com versões ou protocolos incompatíveis devem receber aviso claro e orientação para atualizar antes de entrar.
+
+### Segurança e isolamento
+
+- Criptografia autenticada ponta a ponta e autenticação mútua dos peers; rotação/revogação de chaves quando um membro sair ou for removido.
+- Não confiar em endereços recebidos de convites sem validar assinatura, identidade e autorização.
+- Não instalar certificado raiz, não desativar firewall do Windows, não abrir DMZ e não habilitar acesso remoto do roteador.
+- Não alterar DNS padrão, gateway padrão ou rota de internet do participante. A rede deve usar **split tunnel**: somente o prefixo virtual privado do ScreenFlow passa pelo adaptador.
+- Por padrão, não expor toda a LAN doméstica de cada membro. O acesso deve ficar limitado aos peers e serviços autorizados da rede ScreenFlow.
+- Regras de firewall devem ser específicas por executável, protocolo, porta e perfil de rede, com menor privilégio. Registrar e remover regras criadas pelo aplicativo.
+- Driver/serviço devem ser assinados, atualizados por canal confiável e removidos corretamente no desinstalador. A instalação inicial pode pedir UAC; o serviço não pode executar comandos arbitrários enviados por peers.
+- O usuário deve poder desconectar, sair da rede, apagar credenciais locais e desinstalar o adaptador sem deixar rotas, regras ou interfaces órfãs.
+
+### Diagnóstico automático e roteadores
+
+A tela **Rede privada › Diagnóstico** deverá separar problemas do computador, do roteador e da operadora. Deve verificar adaptadores ativos, endereço IPv4 local, endereço IPv4 público observado, possível CGNAT, IPv6 global, prefixo delegado quando disponível, firewall do Windows, portas em uso, UPnP disponível, teste de conectividade UDP e resultado real de cada tentativa P2P. Endereços IP públicos não devem ser exibidos em logs compartilháveis sem mascaramento.
+
+A automação deve tentar primeiro métodos seguros e reversíveis. O ScreenFlow pode solicitar autorização para criar um mapeamento UDP específico por UPnP, mas deve mostrar a porta, o endereço LAN de destino e a duração antes de aplicar. Deve confirmar externamente se a porta ficou acessível e remover o mapeamento ao encerrar quando apropriado. Não presumir que UPnP está habilitado nem que o roteador aceita os pedidos.
+
+Se a conexão direta ainda não funcionar, o próprio aplicativo deverá abrir um **Assistente de configuração do roteador**, com tutorial em português, imagens/diagramas anotados, passos numerados e botão para copiar os valores exatos que precisam ser configurados. O tutorial deve se adaptar ao diagnóstico e ao modelo/fabricante informado pelo usuário.
+
+Para o cenário de referência do projeto, incluir orientação para **Claro Fibra com ZTE ZXHN F6600P**. O guia deverá explicar, sem inventar nomes de menus que variam por firmware:
+
+1. Como acessar a página local de administração do roteador e localizar o estado WAN/Internet.
+2. Como comparar o IPv4 WAN do roteador com o endereço IPv4 público observado externamente e identificar faixas privadas/CGNAT, sem pedir que o usuário publique o endereço completo.
+3. Como verificar se existe IPv6 global e prefixo delegado.
+4. Como reservar um endereço IPv4 local para o PC host por DHCP reservation, quando for necessário encaminhar uma porta.
+5. Como criar uma regra **UDP específica** para a porta indicada pelo ScreenFlow, apontando somente para o IP local reservado do PC host.
+6. Como aplicar uma regra de firewall IPv6 no roteador, quando o caminho escolhido for IPv6, sem fazer port forwarding IPv4 nesse cenário.
+7. Como testar novamente dentro do assistente e desfazer a regra se o teste falhar.
+8. O que fazer quando a WAN está em CGNAT: explicar que abrir portas no ZTE não atravessa o CGNAT da operadora; orientar a consultar a Claro sobre IPv4 público ou usar IPv6 funcional/NAT traversal/relay suportado.
+
+As imagens devem ser diagramas próprios ou capturas verificadas da interface correspondente ao firmware. Não fabricar screenshots do painel da Claro/ZTE nem afirmar que um menu existe em todas as versões. Quando o firmware não puder ser identificado, mostrar um tutorial genérico com aviso de variação de menus e caminho para o suporte oficial. Nunca recomendar DMZ, desativação geral do firewall ou exposição de RDP/SMB.
+
+### Instalação e experiência sem programas de terceiros
+
+O instalador do ScreenFlow deverá verificar os pré-requisitos, instalar o componente de rede assinado, registrar o serviço do Windows e solicitar UAC somente para as operações privilegiadas necessárias. O serviço deve iniciar com o Windows apenas quando configurado pelo usuário. O aplicativo precisa detectar instalação incompleta, driver ausente ou versão incompatível e oferecer reparo.
+
+Após a instalação e autorização inicial, criar rede, abrir convite, entrar, aprovar participantes, reconectar e desconectar devem ocorrer dentro do ScreenFlow, sem exigir que o usuário abra Radmin VPN, Hamachi ou Tailscale. A remoção do recurso também deve ser limpa e não afetar outras interfaces VPN instaladas.
+
+### Interface e critérios de qualidade
+
+A implementação deve preservar integralmente a identidade visual e a organização atual do ScreenFlow. A nova área deve reutilizar componentes, cores, tipografia, espaçamentos, estados, ícones e padrões existentes. Não redesenhar o aplicativo, não mover telas existentes e não alterar fluxos de transmissão, chat, voz, notificações ou atualização fora do necessário para a integração.
+
+A funcionalidade só poderá ser marcada como concluída depois de testes automatizados e testes reais entre pelo menos duas redes domésticas distintas, incluindo IPv4 público, IPv6, NAT moderado, CGNAT, mudança de IP, reinício do serviço, convite expirado/revogado, participante removido, falha de UPnP, firewall bloqueando UDP e retorno após suspensão do Windows. Testar também o caminho relay, se existir, e comprovar visualmente que a interface informa o tipo real de conexão.
+
+**Até a implementação e validação, os requisitos desta seção são planejamento e não alteram o funcionamento da versão estável.** Consulte a seção de instalação abaixo para o método que funciona hoje.
 
 ## Novidades da 1.8.0 (em revisão)
 
@@ -113,9 +242,9 @@ Compare o resultado com o conteúdo de `ScreenFlow-Setup-win-x64.exe.sha256`.
 
 ## Instalação e primeiro uso
 
-### 1. Conectar os computadores
+### 1. Conectar os computadores (método disponível atualmente)
 
-Instale o [Radmin VPN](https://www.radmin-vpn.com/) ou o [Tailscale](https://tailscale.com/) nos computadores e coloque todos na mesma rede. O ScreenFlow também funciona em uma LAN confiável, desde que as portas necessárias estejam acessíveis.
+Instale o [Radmin VPN](https://www.radmin-vpn.com/) ou o [Tailscale](https://tailscale.com/) nos computadores e coloque todos na mesma rede. O ScreenFlow também funciona em uma LAN confiável, desde que as portas necessárias estejam acessíveis. A rede privada nativa descrita acima ainda não está disponível nesta versão.
 
 ### 2. Instalar o ScreenFlow
 
@@ -177,7 +306,7 @@ O aplicativo reserva uma parte do upload medido e ajusta bitrate, FPS e resoluç
 
 O servidor embutido usa 47810 (TCP), 47811 (UDP) e 47812 (UDP) só no PC que é o servidor. Cada regra do firewall libera uma porta e só para o `ScreenFlow.exe`; veja [SEGURANCA.md](./docs/SEGURANCA.md) e [REDE.md](./docs/REDE.md).
 
-As portas do modo direto são configuradas pelo instalador. Caso sejam alteradas, os dois lados da conexão precisam usar os mesmos valores. Em Radmin VPN e Tailscale, os PCs precisam estar na mesma rede lógica.
+As portas do modo direto atual são configuradas pelo instalador. Caso sejam alteradas, os dois lados da conexão precisam usar os mesmos valores. Em Radmin VPN e Tailscale, os PCs precisam estar na mesma rede lógica. **As portas do futuro módulo de rede privada nativa ainda não estão definidas como portas de produção**; o Network Engine deverá apresentar as portas efetivamente usadas no diagnóstico e no assistente do roteador.
 
 ## Segurança e privacidade
 
@@ -196,6 +325,8 @@ As portas do modo direto são configuradas pelo instalador. Caso sejam alteradas
 Leia a documentação de [arquitetura](./docs/ARCHITECTURE.md) antes de alterar o protocolo ou expor portas em uma rede.
 
 ## Arquitetura e tecnologias
+
+A tabela abaixo descreve a arquitetura implementada na versão atual. A rede privada nativa descrita anteriormente é uma evolução planejada e deverá ser integrada sem quebrar os protocolos existentes.
 
 | Camada | Tecnologia | Responsabilidade |
 |---|---|---|
