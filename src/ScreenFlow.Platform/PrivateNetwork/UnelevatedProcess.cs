@@ -18,6 +18,7 @@ public static class UnelevatedProcess
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         if (!OpenProcessToken(GetCurrentProcess(), TokenDuplicate | TokenQuery | TokenAssignPrimary, out var current)) throw Fail("OpenProcessToken");
         IntPtr restricted = IntPtr.Zero;
+        var handles = new List<IntPtr>();
         var allocations = new List<IntPtr>();
         var notes = new System.Text.StringBuilder();
         try
@@ -38,15 +39,28 @@ public static class UnelevatedProcess
             Marshal.WriteIntPtr(disable, 0, administratorsSid);
             Marshal.WriteInt32(disable, IntPtr.Size, 0); // Attributes (ignorado em SidsToDisable)
 
-            // LUA_TOKEN: o jeito documentado de fazer o token "sem administrador" (grupos de administrador só para negar, sem privilégios).
-            if (!CreateRestrictedToken(current, DisableMaxPrivilege | LuaToken, 1, disable, 0, IntPtr.Zero, 0, IntPtr.Zero, out restricted)) throw Fail("CreateRestrictedToken");
+            // O token que o CreateRestrictedToken devolve não vem com TOKEN_ADJUST_DEFAULT (o CI mostrou "acesso negado" nos três SetTokenInformation).
+            // Então os ajustes (dono, DACL, integridade) são feitos numa CÓPIA do token, criada com um descritor de segurança que dá acesso total
+            // ao usuário, e só depois a cópia é restringida.
+            var descriptor = new System.Security.AccessControl.RawSecurityDescriptor($"D:(A;;GA;;;{user.Value})(A;;GA;;;SY)(A;;GA;;;BA)");
+            var descriptorBytes = new byte[descriptor.BinaryLength];
+            descriptor.GetBinaryForm(descriptorBytes, 0);
+            var attributes = new SecurityAttributes { Length = (uint)Marshal.SizeOf<SecurityAttributes>(), Descriptor = Alloc(descriptorBytes), InheritHandle = false };
+            IntPtr Duplicate(IntPtr source, string api)
+            {
+                if (!DuplicateTokenEx(source, MaximumAllowed, ref attributes, SecurityImpersonation, TokenPrimaryType, out var copy)) throw Fail(api, notes);
+                handles.Add(copy);
+                return copy;
+            }
+
+            var working = Duplicate(current, "DuplicateTokenEx(original)");
 
             // Dono e DACL padrão: com o grupo Administradores só para negar, o dono/DACL herdados deixam de servir para o próprio processo.
             // Não é erro fatal se falhar: quem decide é o CreateProcess, e a nota vai na mensagem.
             var ownerBuffer = Marshal.AllocHGlobal(IntPtr.Size);
             allocations.Add(ownerBuffer);
             Marshal.WriteIntPtr(ownerBuffer, Alloc(Bytes(user)));
-            if (!SetTokenInformation(restricted, TokenOwner, ownerBuffer, (uint)IntPtr.Size)) notes.Append($" [SetTokenInformation(dono): {new Win32Exception().Message}]");
+            if (!SetTokenInformation(working, TokenOwner, ownerBuffer, (uint)IntPtr.Size)) notes.Append($" [SetTokenInformation(dono): {new Win32Exception().Message}]");
 
             var acl = new System.Security.AccessControl.RawAcl(2, 2);
             acl.InsertAce(0, new System.Security.AccessControl.CommonAce(System.Security.AccessControl.AceFlags.None, System.Security.AccessControl.AceQualifier.AccessAllowed, GenericAll, user, false, null));
@@ -57,7 +71,7 @@ public static class UnelevatedProcess
             var daclBuffer = Marshal.AllocHGlobal(IntPtr.Size);
             allocations.Add(daclBuffer);
             Marshal.WriteIntPtr(daclBuffer, Alloc(aclBytes));
-            if (!SetTokenInformation(restricted, TokenDefaultDacl, daclBuffer, (uint)IntPtr.Size)) notes.Append($" [SetTokenInformation(DACL): {new Win32Exception().Message}]");
+            if (!SetTokenInformation(working, TokenDefaultDacl, daclBuffer, (uint)IntPtr.Size)) notes.Append($" [SetTokenInformation(DACL): {new Win32Exception().Message}]");
 
             // Nível de integridade médio, como o de um app aberto pelo usuário (o do runner é alto). O SID vem logo depois da estrutura, no mesmo bloco.
             var mediumBytes = Bytes(new SecurityIdentifier("S-1-16-8192"));
@@ -67,18 +81,26 @@ public static class UnelevatedProcess
             Marshal.Copy(mediumBytes, 0, label + structSize, mediumBytes.Length);
             Marshal.WriteIntPtr(label, 0, label + structSize);
             Marshal.WriteInt32(label, IntPtr.Size, SeGroupIntegrity);
-            if (!SetTokenInformation(restricted, TokenIntegrityLevel, label, (uint)(structSize + mediumBytes.Length))) throw Fail("SetTokenInformation(integridade)", notes);
+            if (!SetTokenInformation(working, TokenIntegrityLevel, label, (uint)(structSize + mediumBytes.Length))) throw Fail("SetTokenInformation(integridade)", notes);
+
+            // LUA_TOKEN: o jeito documentado de fazer o token "sem administrador" (grupos de administrador só para negar, sem privilégios).
+            if (!CreateRestrictedToken(working, DisableMaxPrivilege | LuaToken, 1, disable, 0, IntPtr.Zero, 0, IntPtr.Zero, out restricted)) throw Fail("CreateRestrictedToken", notes);
+            handles.Add(restricted);
+            // Uma última cópia com descritor conhecido, para a criação do processo ter o acesso de que precisa; se não der, vale o próprio restringido.
+            var launchToken = restricted;
+            if (DuplicateTokenEx(restricted, MaximumAllowed, ref attributes, SecurityImpersonation, TokenPrimaryType, out var final)) { handles.Add(final); launchToken = final; }
+            else notes.Append($" [DuplicateTokenEx(restringido): {new Win32Exception().Message}]");
 
             var startup = new StartupInfo { cb = (uint)Marshal.SizeOf<StartupInfo>() };
             var line = new System.Text.StringBuilder(commandLine);
             ProcessInformation info;
-            if (!CreateProcessAsUserW(restricted, null, line, IntPtr.Zero, IntPtr.Zero, false, CreateNoWindow | CreateUnicodeEnvironment, IntPtr.Zero, null, ref startup, out info))
+            if (!CreateProcessAsUserW(launchToken, null, line, IntPtr.Zero, IntPtr.Zero, false, CreateNoWindow | CreateUnicodeEnvironment, IntPtr.Zero, null, ref startup, out info))
             {
                 notes.Append($" [CreateProcessAsUser: {new Win32Exception().Message}]");
                 // Segunda via do Windows para o mesmo fim (serviço de logon secundário; pede SeImpersonate, que administradores têm).
                 startup = new StartupInfo { cb = (uint)Marshal.SizeOf<StartupInfo>() };
                 line = new System.Text.StringBuilder(commandLine);
-                if (!CreateProcessWithTokenW(restricted, 0, null, line, CreateNoWindow | CreateUnicodeEnvironment, IntPtr.Zero, null, ref startup, out info))
+                if (!CreateProcessWithTokenW(launchToken, 0, null, line, CreateNoWindow | CreateUnicodeEnvironment, IntPtr.Zero, null, ref startup, out info))
                     throw Fail("CreateProcessWithToken", notes);
                 notes.Append(" [funcionou com CreateProcessWithToken]");
             }
@@ -97,7 +119,7 @@ public static class UnelevatedProcess
         }
         finally
         {
-            if (restricted != IntPtr.Zero) CloseHandle(restricted);
+            foreach (var handle in handles) CloseHandle(handle);
             CloseHandle(current);
             foreach (var memory in allocations) Marshal.FreeHGlobal(memory);
         }
@@ -117,6 +139,9 @@ public static class UnelevatedProcess
     private const uint TokenQuery = 0x0008;
     private const uint DisableMaxPrivilege = 0x1;
     private const uint LuaToken = 0x4;
+    private const uint MaximumAllowed = 0x02000000;
+    private const int SecurityImpersonation = 2;
+    private const int TokenPrimaryType = 1;
     private const int GenericAll = 0x10000000;
     private const int TokenOwner = 4;
     private const int TokenDefaultDacl = 6;
@@ -136,6 +161,14 @@ public static class UnelevatedProcess
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct SecurityAttributes
+    {
+        public uint Length;
+        public IntPtr Descriptor;
+        public bool InheritHandle;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct ProcessInformation
     {
         public IntPtr hProcess, hThread;
@@ -151,6 +184,9 @@ public static class UnelevatedProcess
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool CreateRestrictedToken(IntPtr existing, uint flags, uint disableCount, IntPtr sidsToDisable, uint deleteCount, IntPtr privilegesToDelete,
         uint restrictCount, IntPtr sidsToRestrict, out IntPtr newToken);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool DuplicateTokenEx(IntPtr existing, uint access, ref SecurityAttributes attributes, int impersonationLevel, int tokenType, out IntPtr newToken);
 
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool SetTokenInformation(IntPtr token, int informationClass, IntPtr information, uint length);
