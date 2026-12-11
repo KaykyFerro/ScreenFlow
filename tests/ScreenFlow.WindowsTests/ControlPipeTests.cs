@@ -29,6 +29,17 @@ public sealed class ControlPipeTests
         => Assert.Equal(expected, ServiceSetup.IsPersonalSid(sid));
 
     [Fact]
+    public void The_service_name_is_the_one_the_installer_removes_on_uninstall()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "ScreenFlow.sln"))) directory = directory.Parent;
+        Assert.NotNull(directory);
+        var installer = File.ReadAllText(Path.Combine(directory!.FullName, "installer", "ScreenFlow.iss"));
+        Assert.Contains($"Services\\{ControlPipe.ServiceName}'", installer);
+        Assert.Contains($"sc delete {ControlPipe.ServiceName}", installer);
+    }
+
+    [Fact]
     public async Task The_acl_pipe_admits_the_listed_account_and_the_authorizer_reads_the_callers_sid()
     {
         var name = "sf-test-pipe-" + Guid.NewGuid().ToString("N")[..10];
