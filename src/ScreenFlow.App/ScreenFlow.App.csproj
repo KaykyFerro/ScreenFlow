@@ -18,6 +18,8 @@
     <Resource Include="Assets\screenflow.ico" />
     <Resource Include="Assets\emoji.txt" />
     <Resource Include="Assets\aurora.jpg" />
+    <!-- Ilustrações originais do guia da rede privada (as .svg ao lado são o código-fonte delas; scripts/make-guide-art.py). -->
+    <Resource Include="Assets\Guides\*.png" />
     <!-- Fonte Inter (SIL Open Font License), só com os caracteres latinos usados pelo app. -->
     <Resource Include="Assets\Fonts\*.otf" />
     <None Include="Assets\Fonts\OFL.txt" Link="licenses\Inter-OFL.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
@@ -27,6 +29,7 @@
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2792.45" />
     <ProjectReference Include="..\ScreenFlow.Core\ScreenFlow.Core.csproj" />
     <ProjectReference Include="..\ScreenFlow.Infrastructure\ScreenFlow.Infrastructure.csproj" />
+    <ProjectReference Include="..\ScreenFlow.Platform\ScreenFlow.Platform.csproj" />
   </ItemGroup>
   <!-- DLLs do FFmpeg (build LGPL) baixadas pelo CI em third_party/ffmpeg/bin. O app só usa avcodec, avutil, swscale e
        swresample (carregados sob demanda pelo FFmpeg.AutoGen); avformat, avfilter e avdevice ficam fora do instalador. -->
@@ -45,5 +48,15 @@
     <None Include="$(FFmpegBin)\..\SOURCE.txt" Link="ffmpeg\SOURCE.txt"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
           Condition="Exists('$(FFmpegBin)\..\SOURCE.txt')" />
+  </ItemGroup>
+  <!-- Wintun (driver de rede virtual da WireGuard LLC), baixado e conferido pelo scripts/fetch-wintun.ps1. A licença deixa
+       redistribuir a DLL só sem modificação, junto de quem a usa pela API de wintun.h, e com o LICENSE.txt ao lado. -->
+  <PropertyGroup>
+    <WintunDir>$(MSBuildThisFileDirectory)..\..\third_party\wintun</WintunDir>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('$(WintunDir)\bin\wintun.dll')">
+    <None Include="$(WintunDir)\bin\wintun.dll" Link="wintun\wintun.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(WintunDir)\LICENSE.txt" Link="wintun\LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(WintunDir)\SOURCE.txt" Link="wintun\SOURCE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -64,9 +64,10 @@ valores. A tabela completa das regras do firewall, com os nomes, está em [SEGUR
 
 ## O que não existe
 
-- **NAT traversal pela internet**: não há STUN, ICE, TURN nem servidor de sinalização no ScreenFlow. Sem Radmin, Tailscale ou
-  LAN (ou um servidor ScreenFlow seu alcançável por eles), dois PCs atrás de NATs diferentes não se conectam. Não há
-  encaminhamento de portas automático (UPnP).
+- **NAT traversal pela internet**: o app **ainda** não usa STUN, UPnP nem rede privada. Existe, no núcleo, a biblioteca da
+  [rede privada](REDE-PRIVADA.md) (túnel cifrado, convites, STUN, UPnP e diagnóstico, testados em Linux e no CI), mas sem
+  adaptador no Windows, tela nem hole punching ela não é alcançável pelo app. Sem Radmin, Tailscale ou LAN (ou um servidor
+  ScreenFlow seu alcançável por eles), dois PCs atrás de NATs diferentes continuam sem se conectar.
 - **Chamadas e salas fora de uma sala ou servidor em comum**: dependem de componentes externos que o projeto não tem
   ([CHAMADAS.md](CHAMADAS.md)).
 - **Servidor público na internet, com contas**: só descrito, no fim de [SERVIDOR.md](SERVIDOR.md).

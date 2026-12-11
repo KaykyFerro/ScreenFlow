@@ -40,6 +40,7 @@ public partial class MainWindow : Window
     private MonitorPage? _monitor;
     private SettingsPage? _settings;
     private UpdatesPage? _updates;
+    private PrivateNetworkPage? _privateNetwork;
     private ChatPage? _chat;
     private NetworkAdapterInfo? _radmin;
     private NetworkAdapterInfo? _tailscale;
@@ -156,6 +157,15 @@ public partial class MainWindow : Window
     public MonitorPage MonitorPage => _monitor ??= new MonitorPage(this);
     public SettingsPage SettingsPage => _settings ??= new SettingsPage(this);
     public UpdatesPage UpdatesPage => _updates ??= new UpdatesPage(this);
+    public PrivateNetworkPage PrivateNetworkPage => _privateNetwork ??= new PrivateNetworkPage(this);
+
+    /// <summary>Um link de convite da rede privada chegou: abre a tela dela com o convite preenchido (entrar é sempre um clique da pessoa).</summary>
+    public void ReceiveInvite(string token)
+    {
+        ShowFromTray();
+        Navigate(PrivateNetworkPage);
+        PrivateNetworkPage.ReceiveInvite(ScreenFlow.Core.PrivateNetwork.Invite.LinkPrefix + token);
+    }
     public ChatPage ChatPage => _chat ??= new ChatPage(this);
 
     public bool IsTransmitting => _transmit?.IsRunning == true;
@@ -194,7 +204,7 @@ public partial class MainWindow : Window
     public void Navigate(UserControl page)
     {
         // (1.7.1) Configurações, Atualizações, Monitoramento e Visão geral abrem na janela de configurações, como na prévia.
-        if (page is Pages.SettingsPage or Pages.UpdatesPage or Pages.MonitorPage or Pages.OverviewPage)
+        if (page is Pages.SettingsPage or Pages.UpdatesPage or Pages.MonitorPage or Pages.OverviewPage or Pages.PrivateNetworkPage)
         {
             ShowSettingsOverlay(page);
             return;
@@ -308,6 +318,7 @@ public partial class MainWindow : Window
         MarkSettingsNav(page switch
         {
             Pages.UpdatesPage => "updates",
+            Pages.PrivateNetworkPage => "privatenet",
             Pages.MonitorPage => "monitor",
             Pages.OverviewPage => "overview",
             // Abrir as Configurações sem aba marca o Perfil (o OpenSettings marca a aba certa logo depois).
@@ -367,6 +378,7 @@ public partial class MainWindow : Window
             // Status, atividade, atalhos globais e avisos ficam juntos na janela de presença (1.7.0).
             case "notifications" or "privacy": PresenceSettingsDialog.Show(this); break;
             case "updates": ShowSettingsOverlay(UpdatesPage); break;
+            case "privatenet": ShowSettingsOverlay(PrivateNetworkPage); break;
             case "monitor": ShowSettingsOverlay(MonitorPage); break;
             case "overview": ShowSettingsOverlay(OverviewPage); break;
             case "transmit": Navigate(TransmitPage); break;
@@ -560,6 +572,8 @@ public partial class MainWindow : Window
             else if (status?.NeedsLogin == true) await AppServices.Tailscale.ConnectAsync(this, unattended);
         }
         if (startup.InstallRadmin && !RadminSetup.IsInstalled()) await AppServices.RadminSetup.InstallAsync(this);
+        // Rede privada marcada no instalador: abre a tela dela. O serviço só é instalado quando a pessoa clica (o Windows pede a permissão).
+        if (startup.PrivateNetwork) Navigate(PrivateNetworkPage);
     }
 
     /// <summary>O instalador já libera as portas; se faltar alguma regra (portas mudadas, instalação antiga), avisa pelo sininho.</summary>

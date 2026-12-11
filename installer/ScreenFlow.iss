@@ -1,6 +1,6 @@
 ﻿#define MyAppName "ScreenFlow"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.8.0"
+  #define MyAppVersion "1.8.1"
 #endif
 #define MyAppPublisher "KaykyFerro"
 #define MyAppExeName "ScreenFlow.exe"
@@ -55,6 +55,9 @@ Name: "firewall"; Description: "Liberar as portas do ScreenFlow no Firewall do W
 ; (1.4.1) O ScreenFlow baixa do site oficial, confere a assinatura digital e instala quando abrir (o Windows pede permissão).
 Name: "tailscale"; Description: "Instalar o Tailscale junto: junta os PCs pela internet, sem abrir portas no roteador (cada pessoa entra na própria conta)"; GroupDescription: "VPN para juntar os PCs (opcional; baixada do site oficial e conferida):"; Flags: unchecked
 Name: "radmin"; Description: "Instalar o Radmin VPN junto: rede com nome e senha"; GroupDescription: "VPN para juntar os PCs (opcional; baixada do site oficial e conferida):"; Flags: unchecked
+; Rede privada: o instalador não instala o serviço (ele roda como SYSTEM e exige administrador). Marcar só abre a tela da rede privada no
+; primeiro uso; lá, um clique pede a permissão do Windows e instala o serviço em Arquivos de Programas.
+Name: "redeprivada"; Description: "Preparar a Rede privada do ScreenFlow (abre a tela dela depois; o serviço só é instalado quando você clicar em Ativar e o Windows pedir permissão)"; GroupDescription: "Rede privada (opcional):"; Flags: unchecked
 ; (1.7.5) Vem marcado: abrir o ScreenFlow junto com o Windows (só na bandeja). Dá para desligar aqui ou no Perfil, dentro do app.
 Name: "autostart"; Description: "Abrir o ScreenFlow junto com o Windows (fica só na bandeja; dá para desligar no Perfil)"; GroupDescription: "Início:"
 Name: "desktopicon"; Description: "Criar atalho na área de trabalho"; GroupDescription: "Atalhos adicionais:"; Flags: unchecked
@@ -75,6 +78,11 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; AppUserM
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
+; Links de convite da rede privada (screenflow://network/join/...). O Windows entrega o link inteiro como UM argumento; o app confere o formato
+; exato e ignora qualquer outra opção (DeepLink.Parse). Só a conta de quem instalou (HKCU); sai junto na desinstalação.
+Root: HKCU; Subkey: "Software\Classes\screenflow"; ValueType: string; ValueName: ""; ValueData: "URL:ScreenFlow"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\screenflow"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\screenflow\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Flags: uninsdeletekey
 ; Mesmo valor que o app grava (WindowsStartup): o app abre direto na bandeja. Atualização silenciosa não mexe (respeita o que a pessoa escolheu).
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "ScreenFlow"; ValueData: """{app}\{#MyAppExeName}"" --bandeja"; Tasks: autostart; Flags: uninsdeletevalue; Check: ShouldWriteAutostart
 
@@ -282,6 +290,7 @@ begin
   begin
     if WizardIsTaskSelected('tailscale') then Result := Result + ' --instalar-tailscale';
     if WizardIsTaskSelected('radmin') then Result := Result + ' --instalar-radmin';
+    if WizardIsTaskSelected('redeprivada') then Result := Result + ' --rede-privada';
   end;
   Result := Trim(Result);
 end;
@@ -311,10 +320,35 @@ begin
   end;
 end;
 
+{ O serviço da rede privada roda como SYSTEM em Arquivos de Programas e este desinstalador não é administrador: pede a permissão do
+  Windows (UAC) para o próprio ScreenFlow.exe, que ainda está no disco neste passo, remover o serviço, a regra de firewall e o adaptador.
+  Se a pessoa recusar (ou a desinstalação for silenciosa), o serviço fica e a mensagem diz como tirar. }
+procedure RemovePrivateNetworkService;
+var
+  ResultCode: Integer;
+begin
+  if not RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\ScreenFlowNetwork') then exit;
+  if UninstallSilent then
+  begin
+    Log('Rede privada: o serviço continua instalado (a desinstalação silenciosa não pede permissão de administrador).');
+    exit;
+  end;
+  if ShellExec('runas', ExpandConstant('{app}\{#MyAppExeName}'), '--remover-rede', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+    Log('Rede privada: serviço removido.')
+  else
+    MsgBox('O serviço da Rede privada continua instalado neste PC (a remoção não foi autorizada ou falhou).' + #13#10 +
+           'Para tirar depois, abra o Prompt de Comando como administrador e rode:' + #13#10 +
+           'sc stop ScreenFlowNetwork' + #13#10 + 'sc delete ScreenFlowNetwork' + #13#10 +
+           'e apague a pasta "C:\Program Files\ScreenFlow Network".', mbInformation, MB_OK);
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
+  begin
+    RemovePrivateNetworkService;
     RemoveFirewall;
+  end;
   { O valor que o app grava no Perfil também sai (senão o Windows tentaria abrir um ScreenFlow que não existe mais). }
   if CurUninstallStep = usPostUninstall then
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'ScreenFlow');

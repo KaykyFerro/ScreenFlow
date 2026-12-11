@@ -27,6 +27,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./scripts/fetch-ffmpeg.ps1
+      - name: Download Wintun (pinned hash and signature)
+        shell: pwsh
+        run: ./scripts/fetch-wintun.ps1
       - name: Restore
         run: dotnet restore ScreenFlow.sln
       # Falha só se algum pacote (direto ou transitivo) tiver vulnerabilidade conhecida. Problema de rede ao consultar o
@@ -41,10 +44,26 @@ jobs:
           }
       - name: Build Release
         run: dotnet build ScreenFlow.sln --configuration Release --no-restore
+      # A suíte leva cerca de 1 minuto. Se algum teste travar (pipe, serviço, adaptador), o --blame-hang mata o processo de teste depois
+      # de 5 minutos e diz QUAL teste estava rodando, em vez de segurar o CI por horas sem nenhuma pista.
       - name: Run automated tests
-        run: dotnet test ScreenFlow.sln --configuration Release --no-build --logger "trx;LogFileName=screenflow-tests.trx"
+        timeout-minutes: 25
+        run: dotnet test ScreenFlow.sln --configuration Release --no-build --blame-hang-timeout 5m --blame-hang-dump-type none --logger "trx;LogFileName=screenflow-tests.trx"
       - name: Publish self-contained Windows x64 app
         run: dotnet publish src/ScreenFlow.App/ScreenFlow.App.csproj --configuration Release --runtime win-x64 --self-contained true --output artifacts/publish
+      # O serviço da rede privada vai junto do app, na pasta "rede": a instalação elevada o copia para Arquivos de Programas
+      # (um serviço SYSTEM nunca roda de uma pasta que um usuário comum consegue alterar).
+      - name: Publish the private network service (single file)
+        run: dotnet publish src/ScreenFlow.NetworkService/ScreenFlow.NetworkService.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true --output artifacts/publish/rede
+      # A instalação do serviço confere a wintun.dll em rede\wintun (hash e assinatura). Se a publicação em arquivo único não a deixar
+      # lá, o erro aparece aqui, com a listagem, e não só depois no autoteste.
+      - name: Check the private network service payload
+        shell: pwsh
+        run: |
+          Get-ChildItem artifacts/publish/rede -Recurse | ForEach-Object { Write-Host ("{0,12}  {1}" -f $_.Length, $_.FullName.Substring((Resolve-Path artifacts/publish).Path.Length)) }
+          foreach ($file in @("ScreenFlow.NetworkService.exe", "wintun/wintun.dll", "wintun/LICENSE.txt")) {
+            if (-not (Test-Path (Join-Path artifacts/publish/rede $file))) { throw "Faltou artifacts/publish/rede/$file na publicação do serviço." }
+          }
       # O runner não tem placa de som. O VB-CABLE é uma placa de som virtual: com ela o Windows toca e captura som de
       # verdade, e o autoteste confere o som do PC separado por app. O Windows Server só carrega drivers com assinatura
       # antiga (de antes de 2015) ou certificados pela Microsoft, então vai o driver "win7" do pacote, de 2014. O devcon
@@ -120,9 +139,12 @@ jobs:
           if (-not $report) { throw "O comando de diagnóstico não gerou relatório." }
           Get-Content $report
           if (-not (Select-String -Path $report -Pattern "FFmpeg n?7\.")) { throw "FFmpeg não carregou no app publicado." }
-      - name: Self-test (music party, network room and PC sound per app)
+      - name: Self-test (music party, network room, PC sound per app and private network adapter)
         timeout-minutes: 20
         shell: pwsh
+        env:
+          # No runner (administrador, com a wintun.dll baixada acima) o adaptador virtual tem de funcionar: ausência é falha, não "pulado".
+          SCREENFLOW_REQUIRE_WINTUN: "1"
         run: |
           # Dois apps tocando fora do ScreenFlow para o teste do som do PC: 440 Hz no powershell.exe (o app que o teste
           # tira da transmissão) e 700 Hz no pwsh.exe (um app que continua nela e o único da festa com um app só). Sem

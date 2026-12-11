@@ -60,12 +60,28 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./scripts/fetch-ffmpeg.ps1
+      # A rede privada precisa da wintun.dll (hash e assinatura conferidos) e do serviço dentro da pasta "rede" do instalador.
+      - name: Download Wintun (pinned hash and signature)
+        if: steps.version.outputs.skip != 'true'
+        shell: pwsh
+        run: ./scripts/fetch-wintun.ps1
       - name: Test
         if: steps.version.outputs.skip != 'true'
         run: dotnet test tests/ScreenFlow.Tests --configuration Release
       - name: Publish
         if: steps.version.outputs.skip != 'true'
         run: dotnet publish src/ScreenFlow.App/ScreenFlow.App.csproj --configuration Release --runtime win-x64 --self-contained true --output artifacts/publish -p:Version=${{ steps.version.outputs.value }}
+      - name: Publish the private network service (single file)
+        if: steps.version.outputs.skip != 'true'
+        run: dotnet publish src/ScreenFlow.NetworkService/ScreenFlow.NetworkService.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true --output artifacts/publish/rede -p:Version=${{ steps.version.outputs.value }}
+      # Sem estes arquivos o instalador sairia sem a rede privada ("Ativar" falharia): melhor reprovar aqui do que lançar assim.
+      - name: Check the installer payload (app, service and Wintun)
+        if: steps.version.outputs.skip != 'true'
+        shell: pwsh
+        run: |
+          foreach ($file in @("ScreenFlow.exe", "wintun/wintun.dll", "wintun/LICENSE.txt", "rede/ScreenFlow.NetworkService.exe", "rede/wintun/wintun.dll", "rede/wintun/LICENSE.txt")) {
+            if (-not (Test-Path (Join-Path artifacts/publish $file))) { throw "Faltou artifacts/publish/$file no que vai para o instalador." }
+          }
       - name: Install Inno Setup
         if: steps.version.outputs.skip != 'true'
         run: choco install innosetup --yes --no-progress

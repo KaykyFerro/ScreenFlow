@@ -14,5 +14,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\ScreenFlow.Core\ScreenFlow.Core.csproj" />
     <ProjectReference Include="..\..\src\ScreenFlow.Infrastructure\ScreenFlow.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\ScreenFlow.Platform\ScreenFlow.Platform.csproj" />
   </ItemGroup>
 </Project>

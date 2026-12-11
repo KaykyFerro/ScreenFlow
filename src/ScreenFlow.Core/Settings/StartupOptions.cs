@@ -8,12 +8,14 @@ namespace ScreenFlow.Core.Settings;
 /// <c>--instalar-radmin</c>). Vem na linha de comando ou no arquivo <see cref="FileName"/> que o instalador deixa na pasta
 /// de dados (vale mesmo se a pessoa não abrir o app no fim da instalação). O que não for entendido fica de fora.
 /// </summary>
-public sealed record StartupOptions(ServerRole? Role = null, string? ServerAddress = null, bool InstallTailscale = false, bool InstallRadmin = false)
+public sealed record StartupOptions(ServerRole? Role = null, string? ServerAddress = null, bool InstallTailscale = false, bool InstallRadmin = false, bool PrivateNetwork = false)
 {
     public const string HostArgument = "--modo-servidor";
     public const string JoinArgument = "--entrar-servidor";
     public const string TailscaleArgument = "--instalar-tailscale";
     public const string RadminArgument = "--instalar-radmin";
+    /// <summary>Marcou "Rede privada" no instalador: o app abre a tela dela. Quem pede a permissão de administrador é o clique da pessoa, nunca este argumento.</summary>
+    public const string PrivateNetworkArgument = "--rede-privada";
 
     /// <summary>O arquivo que o instalador deixa na pasta de dados do ScreenFlow (o app lê uma vez e apaga).</summary>
     public const string FileName = "instalador.txt";
@@ -24,7 +26,7 @@ public sealed record StartupOptions(ServerRole? Role = null, string? ServerAddre
     public static StartupOptions None { get; } = new();
 
     /// <summary>Pediu alguma coisa.</summary>
-    public bool Any => Role is not null || InstallTailscale || InstallRadmin;
+    public bool Any => Role is not null || InstallTailscale || InstallRadmin || PrivateNetwork;
 
     public static StartupOptions Parse(IReadOnlyList<string> args)
     {
@@ -35,6 +37,7 @@ public sealed record StartupOptions(ServerRole? Role = null, string? ServerAddre
             if (arg.Equals(HostArgument, StringComparison.OrdinalIgnoreCase)) options = options with { Role = ServerRole.Host, ServerAddress = null };
             else if (arg.Equals(TailscaleArgument, StringComparison.OrdinalIgnoreCase)) options = options with { InstallTailscale = true };
             else if (arg.Equals(RadminArgument, StringComparison.OrdinalIgnoreCase)) options = options with { InstallRadmin = true };
+            else if (arg.Equals(PrivateNetworkArgument, StringComparison.OrdinalIgnoreCase)) options = options with { PrivateNetwork = true };
             else if (arg.Equals(JoinArgument, StringComparison.OrdinalIgnoreCase) && i + 1 < args.Count && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
             {
                 var address = args[++i].Trim();
@@ -55,7 +58,7 @@ public sealed record StartupOptions(ServerRole? Role = null, string? ServerAddre
 
     /// <summary>Junta dois pedidos: o papel de <paramref name="other"/> vale se ele tiver um; as instalações somam.</summary>
     public StartupOptions Merge(StartupOptions other)
-        => new(other.Role ?? Role, other.Role is not null ? other.ServerAddress : ServerAddress, InstallTailscale || other.InstallTailscale, InstallRadmin || other.InstallRadmin);
+        => new(other.Role ?? Role, other.Role is not null ? other.ServerAddress : ServerAddress, InstallTailscale || other.InstallTailscale, InstallRadmin || other.InstallRadmin, PrivateNetwork || other.PrivateNetwork);
 
     /// <summary>Guarda nas configurações o papel pedido (servidor ou entrar num servidor). true se mudou alguma coisa.</summary>
     public bool Apply(AppSettings settings)
