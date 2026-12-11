@@ -154,6 +154,17 @@ public enum GovernanceKind : byte
     Profile = 4,
     /// <summary>(1.7.0) Um emoji do servidor (chave: "emoji" e o número do lugar, de 1 a <see cref="SpaceEmojis.MaxPerServer"/>).</summary>
     Emoji = 5,
+    /// <summary>
+    /// (1.8.3) Um castigo por tempo decidido numa enquete de administração (chave: o id da pessoa, ":" e o número da ação):
+    /// microfone silenciado, chat proibido, fora da chamada de voz. Só vale com a prova da enquete.
+    /// </summary>
+    Decree = 6,
+}
+
+/// <summary>(1.8.3) Um castigo por tempo decidido por enquete: a ação, até quando vale (ms desde 1970) e a prova assinada dos votos.</summary>
+public sealed record SpaceDecree(AdminAction Action, long Until, byte[] Proof)
+{
+    public bool ActiveAt(DateTimeOffset now) => Until > now.ToUnixTimeMilliseconds();
 }
 
 /// <summary>(1.7.0) Um emoji do servidor: o lugar (o número que vai nas reações), o nome (":nome:" no chat) e a imagem.</summary>
@@ -421,13 +432,14 @@ public sealed class GovernanceEntry
     public string Id => _id ??= Convert.ToHexString(SHA256.HashData(ToBytes())).ToLowerInvariant();
 
     /// <summary>O id da pessoa (nos registros de cargos de uma pessoa e de expulsão).</summary>
-    public Guid? Target => Kind is GovernanceKind.Member or GovernanceKind.Sanction && Guid.TryParseExact(Key, "N", out var id) && id != Guid.Empty ? id : null;
+    public Guid? Target => Kind is GovernanceKind.Member or GovernanceKind.Sanction && Guid.TryParseExact(Key, "N", out var id) && id != Guid.Empty ? id
+        : Kind == GovernanceKind.Decree && DecreeKey.TryParse(Key, out var who, out _) ? who : null;
 
     /// <summary>A chave e o tipo têm o formato certo.</summary>
     public bool HasValidKey => Kind switch
     {
         GovernanceKind.Role => SpaceRole.IsValidId(Key),
-        GovernanceKind.Member or GovernanceKind.Sanction => Target is not null,
+        GovernanceKind.Member or GovernanceKind.Sanction or GovernanceKind.Decree => Target is not null,
         GovernanceKind.Profile => Key == ProfileKey,
         GovernanceKind.Emoji => SpaceEmojis.TrySlot(Key, out _),
         _ => false,
@@ -509,6 +521,22 @@ public sealed class GovernanceEntry
         var offset = 0;
         var entry = Read(data, ref offset);
         return entry is not null && offset == data.Length ? entry : null;
+    }
+}
+
+/// <summary>(1.8.3) A chave de um registro de castigo por enquete: a pessoa e a ação.</summary>
+public static class DecreeKey
+{
+    public static string Of(Guid target, AdminAction action) => target.ToString("N") + ":" + ((byte)action).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    public static bool TryParse(string key, out Guid target, out AdminAction action)
+    {
+        target = Guid.Empty;
+        action = 0;
+        if (key.Length < 34 || key[32] != ':' || !Guid.TryParseExact(key[..32], "N", out target) || target == Guid.Empty) return false;
+        if (!byte.TryParse(key.AsSpan(33), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) || !Enum.IsDefined((AdminAction)number)) return false;
+        action = (AdminAction)number;
+        return true;
     }
 }
 
@@ -619,6 +647,24 @@ public static class GovernancePayload
         return new SpaceSanction(until, CleanReason(reason), data.Slice(11 + reasonLength, proofLength).ToArray());
     }
 
+    public static byte[] Decree(SpaceDecree decree)
+    {
+        var data = new byte[1 + 8 + 2 + decree.Proof.Length];
+        data[0] = (byte)decree.Action;
+        BinaryPrimitives.WriteInt64BigEndian(data.AsSpan(1), decree.Until);
+        BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan(9), (ushort)decree.Proof.Length);
+        decree.Proof.CopyTo(data, 11);
+        return data;
+    }
+
+    public static SpaceDecree? ReadDecree(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 11 || !Enum.IsDefined((AdminAction)data[0])) return null;
+        var proofLength = BinaryPrimitives.ReadUInt16BigEndian(data[9..]);
+        if (data.Length != 11 + proofLength) return null;
+        return new SpaceDecree((AdminAction)data[0], BinaryPrimitives.ReadInt64BigEndian(data[1..]), data.Slice(11, proofLength).ToArray());
+    }
+
     public static byte[] Profile(SpaceProfile profile)
     {
         var name = Encoding.UTF8.GetBytes(RoomPacket.TrimToBytes(RoomSpace.CleanName(profile.Name), RoomSpace.MaxNameLength * 4));
@@ -706,11 +752,13 @@ public sealed class SpaceGovernanceState
 {
     private static readonly IReadOnlyList<string> NoRoles = [];
     private static readonly IReadOnlyDictionary<int, SpaceEmoji> NoEmojis = new Dictionary<int, SpaceEmoji>();
+    private static readonly IReadOnlyDictionary<(Guid, AdminAction), SpaceDecree> NoDecrees = new Dictionary<(Guid, AdminAction), SpaceDecree>();
 
     internal SpaceGovernanceState(SpaceCharter? charter, IReadOnlyDictionary<string, SpaceRole> roles,
         IReadOnlyDictionary<Guid, MemberGrant> members, IReadOnlyDictionary<Guid, SpaceSanction> sanctions, SpaceProfile? profile,
-        IReadOnlyDictionary<int, SpaceEmoji>? emojis = null)
+        IReadOnlyDictionary<int, SpaceEmoji>? emojis = null, IReadOnlyDictionary<(Guid, AdminAction), SpaceDecree>? decrees = null)
     {
+        Decrees = decrees ?? NoDecrees;
         Emojis = emojis ?? NoEmojis;
         Charter = charter;
         Roles = roles;
@@ -756,6 +804,25 @@ public sealed class SpaceGovernanceState
 
     /// <summary>(1.7.0) Os emojis do servidor, pelo número do lugar (de 1 a <see cref="SpaceEmojis.MaxPerServer"/>).</summary>
     public IReadOnlyDictionary<int, SpaceEmoji> Emojis { get; }
+
+    /// <summary>(1.8.3) Os castigos por tempo decididos em enquete (o último de cada pessoa e ação, inclusive os que já acabaram).</summary>
+    public IReadOnlyDictionary<(Guid Member, AdminAction Action), SpaceDecree> Decrees { get; }
+
+    /// <summary>A pessoa está sob este castigo agora (o dono nunca).</summary>
+    public bool IsUnder(Guid member, AdminAction action, DateTimeOffset now)
+        => !IsOwner(member) && Decrees.TryGetValue((member, action), out var decree) && decree.ActiveAt(now);
+
+    /// <summary>O microfone dela está silenciado pelo servidor (silenciada ou fora da chamada).</summary>
+    public bool IsVoiceMuted(Guid member, DateTimeOffset now) => IsUnder(member, AdminAction.MuteVoice, now) || IsUnder(member, AdminAction.VoiceTimeout, now);
+
+    /// <summary>Ela não pode entrar na chamada de voz.</summary>
+    public bool IsVoiceBanned(Guid member, DateTimeOffset now) => IsUnder(member, AdminAction.VoiceTimeout, now);
+
+    /// <summary>Ela não pode mandar mensagens (proibida de escrever ou sem o chat).</summary>
+    public bool IsChatMuted(Guid member, DateTimeOffset now) => IsUnder(member, AdminAction.MuteChat, now) || IsUnder(member, AdminAction.BanChat, now);
+
+    /// <summary>Ela não vê o chat do servidor.</summary>
+    public bool IsChatBanned(Guid member, DateTimeOffset now) => IsUnder(member, AdminAction.BanChat, now);
 
     /// <summary>O emoji do servidor com este nome (sem os dois pontos), ou null.</summary>
     public SpaceEmoji? EmojiNamed(string? name)
@@ -1118,6 +1185,7 @@ public sealed class SpaceGovernance
     {
         if (!entry.HasValidKey || entry.Version <= 0 || entry.Version > (now + MaxClockSkew).ToUnixTimeMilliseconds()) return false;
         if (_charters.Count == 0) return false;
+        if (entry.Kind == GovernanceKind.Decree) return AdminPolls.ValidateDecree(_tag, entry, _state);
         if (entry.Kind == GovernanceKind.Sanction && GovernancePayload.ReadSanction(entry.Payload) is { Proof.Length: > 0 } sanction)
             return PollProofValidator is { } validator && SafeValidate(validator, entry, sanction, _state);
         var key = _state.KeyOf(entry.Author);
@@ -1225,6 +1293,36 @@ public sealed class SpaceGovernance
         return Sign(signer, self, GovernanceKind.Sanction, member.ToString("N"), payload, now, out problem);
     }
 
+    /// <summary>
+    /// (1.8.3) Assina a ação de uma enquete de administração que passou (quem abriu a enquete assina) e a guarda. Expulsar vira
+    /// uma expulsão com a prova dos votos; silenciar voz, proibir chat e tirar da voz viram um castigo por tempo
+    /// (<see cref="GovernanceKind.Decree"/>). A troca de dono é outra coisa: <see cref="TransferByPoll"/>.
+    /// </summary>
+    public GovernanceEntry? ApplyPoll(SpaceSigner signer, Guid self, AdminPoll poll, DateTimeOffset now, out string? problem)
+    {
+        problem = null;
+        if (poll.Initiator != self) { problem = "Só quem abriu a enquete assina o resultado."; return null; }
+        if (poll.Spec.Action == AdminAction.TransferOwner) { problem = "A troca de dono tem o próprio caminho."; return null; }
+        if (AdminPolls.BuildProof(poll) is not { } proof) { problem = "A enquete ainda não passou."; return null; }
+        GovernanceEntry entry;
+        lock (_gate)
+        {
+            if (_charters.Count == 0) { problem = "Este servidor ainda não tem dono."; return null; }
+            if (_state.KeyOf(self) is not { } bound || !bound.AsSpan().SequenceEqual(signer.PublicKey)) { problem = "Você não pode assinar isto neste servidor."; return null; }
+            var kind = poll.Spec.Action == AdminAction.Kick ? GovernanceKind.Sanction : GovernanceKind.Decree;
+            var key = kind == GovernanceKind.Sanction ? poll.Spec.Target.ToString("N") : DecreeKey.Of(poll.Spec.Target, poll.Spec.Action);
+            var latest = _entries.TryGetValue((kind, key), out var byAuthor) && byAuthor.Count > 0 ? byAuthor.Values.Max(e => e.Version) : 0;
+            var version = Math.Max(Math.Max(now.ToUnixTimeMilliseconds(), poll.Started), latest + 1);
+            var until = version + (long)poll.Spec.Duration.TotalMilliseconds;
+            var payload = kind == GovernanceKind.Sanction
+                ? GovernancePayload.Sanction(new SpaceSanction(until, "Enquete de administração", proof))
+                : GovernancePayload.Decree(new SpaceDecree(poll.Spec.Action, until, proof));
+            entry = GovernanceEntry.Create(_tag, signer, kind, key, version, self, payload);
+        }
+        if (Merge([entry], now) == 0) { problem = "A prova da enquete não foi aceita."; return null; }
+        return entry;
+    }
+
     /// <summary>Muda o nome, a foto e a cor do servidor (iguais para todo mundo).</summary>
     public GovernanceEntry? SetProfile(SpaceSigner signer, Guid self, SpaceProfile profile, DateTimeOffset now, out string? problem)
         => Sign(signer, self, GovernanceKind.Profile, GovernanceEntry.ProfileKey, GovernancePayload.Profile(profile), now, out problem);
@@ -1295,9 +1393,15 @@ public sealed class SpaceGovernance
         var state = Build(charter, chosen);
         var ordered = all.OrderBy(e => e, Comparer<GovernanceEntry>.Create(Compare)).ToList();
         var polls = new List<(GovernanceEntry Entry, SpaceSanction Sanction)>();
+        var decrees = new List<GovernanceEntry>();
         var byAuthor = new Dictionary<Guid, List<GovernanceEntry>>();
         foreach (var entry in ordered)
         {
+            if (entry.Kind == GovernanceKind.Decree)
+            {
+                decrees.Add(entry);
+                continue;
+            }
             if (entry.Kind == GovernanceKind.Sanction && GovernancePayload.ReadSanction(entry.Payload) is { Proof.Length: > 0 } sanction)
             {
                 polls.Add((entry, sanction));
@@ -1341,6 +1445,15 @@ public sealed class SpaceGovernance
                 if (chosen.TryGetValue((GovernanceKind.Sanction, entry.Key), out var current) && OverridesPoll(current, sanction)) continue;
                 if (SafeValidate(validator, entry, sanction, snapshot)) Choose(chosen, entry);
             }
+            state = Build(charter, chosen);
+        }
+
+        // 4) (1.8.3) Castigos por tempo decididos em enquete: cada PC confere a prova com os cargos como estão agora.
+        if (decrees.Count > 0)
+        {
+            var snapshot = state;
+            foreach (var entry in decrees)
+                if (AdminPolls.ValidateDecree(_tag, entry, snapshot)) Choose(chosen, entry);
             state = Build(charter, chosen);
         }
         return state;
@@ -1454,6 +1567,8 @@ public sealed class SpaceGovernance
             case GovernanceKind.Emoji:
                 if (GovernancePayload.ReadEmoji(entry.Payload) is null) return "Emoji inválido.";
                 return isOwner || permissions.HasFlag(SpacePermission.ManageEmojis) ? null : "Você não pode mexer nos emojis do servidor.";
+            case GovernanceKind.Decree:
+                return "Castigo por enquete só vale com a prova da enquete.";
             default:
                 return "Registro desconhecido.";
         }
@@ -1466,6 +1581,7 @@ public sealed class SpaceGovernance
         var sanctions = new Dictionary<Guid, SpaceSanction>();
         SpaceProfile? profile = null;
         var emojis = new Dictionary<int, SpaceEmoji>();
+        var decrees = new Dictionary<(Guid, AdminAction), SpaceDecree>();
         var custom = 0;
         foreach (var entry in chosen.Values.Where(e => e.Kind == GovernanceKind.Role).OrderBy(e => e.Version).ThenBy(e => e.Key, StringComparer.Ordinal))
         {
@@ -1493,6 +1609,9 @@ public sealed class SpaceGovernance
                 case GovernanceKind.Profile when GovernancePayload.ReadProfile(entry.Payload) is { } read:
                     profile = read;
                     break;
+                case GovernanceKind.Decree when DecreeKey.TryParse(entry.Key, out var who, out var action) && GovernancePayload.ReadDecree(entry.Payload) is { } decree:
+                    decrees[(who, action)] = decree;
+                    break;
             }
         }
         // (1.7.0) Emojis na ordem dos lugares; um nome repetido fica só no primeiro lugar (igual em todo PC).
@@ -1502,7 +1621,7 @@ public sealed class SpaceGovernance
             if (!SpaceEmojis.TrySlot(entry.Key, out var slot) || GovernancePayload.ReadEmoji(entry.Payload) is not { Deleted: false, Icon: { } icon } emoji) continue;
             if (names.Add(emoji.Name)) emojis[slot] = new SpaceEmoji(slot, emoji.Name, icon);
         }
-        return new SpaceGovernanceState(charter, roles, members, sanctions, profile, emojis);
+        return new SpaceGovernanceState(charter, roles, members, sanctions, profile, emojis, decrees);
     }
 
     // ───────────────────────── Guardar ─────────────────────────

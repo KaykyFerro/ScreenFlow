@@ -258,3 +258,146 @@ public sealed class AdminPollTests : IDisposable
         Assert.Equal(2, poll!.Voters);
     }
 }
+
+/// <summary>(1.8.3) A ação aprovada vira registro assinado do servidor e vale em qualquer PC.</summary>
+public sealed class AdminPollGovernanceTests : IDisposable
+{
+    private static readonly byte[] Tag = Enumerable.Range(1, RoomKeys.TagBytes).Select(i => (byte)i).ToArray();
+    private static readonly DateTimeOffset T0 = new(2026, 12, 11, 20, 0, 0, TimeSpan.Zero);
+
+    private readonly Dictionary<Guid, SpaceSigner> _signers = [];
+    private readonly Guid _owner = Guid.NewGuid();
+    private readonly List<Guid> _members = [];
+    private readonly SpaceGovernance _origin;
+
+    public AdminPollGovernanceTests()
+    {
+        _origin = Create();
+        Assert.NotNull(_origin.Claim(Signer(_owner), _owner, T0, out _));
+        for (var i = 0; i < 6; i++)
+        {
+            var id = Guid.NewGuid();
+            Assert.NotNull(_origin.SetMemberRoles(Signer(_owner), _owner, id, Signer(id).PublicKey, [], T0, out _));
+            _members.Add(id);
+        }
+    }
+
+    public void Dispose() { foreach (var s in _signers.Values) s.Dispose(); }
+
+    private SpaceSigner Signer(Guid id) => _signers.TryGetValue(id, out var s) ? s : _signers[id] = SpaceSigner.Create();
+
+    private static SpaceGovernance Create() => new(Tag) { PollProofValidator = KickPolls.CreateValidator(Tag) };
+
+    /// <summary>Um PC de outra pessoa que só recebe o que o servidor mandou (certidão e registros).</summary>
+    private SpaceGovernance Other()
+    {
+        var other = Create();
+        Assert.True(other.MergeCharters(_origin.Charters));
+        other.Merge(_origin.Entries, T0.AddSeconds(30));
+        return other;
+    }
+
+    private AdminPoll Passed(AdminAction action, int seconds = 600)
+    {
+        var who = _members[0];
+        var spec = new AdminActionSpec(action, _members[1], AdminPolls.NeedsDuration(action) ? seconds : 0);
+        var id = Guid.NewGuid();
+        var started = T0.ToUnixTimeMilliseconds();
+        var poll = new AdminPoll(id, spec, who, started, AdminPolls.EligibleVoterCount(_origin.State, spec), T0) { Owner = _owner };
+        foreach (var voter in new[] { who, _owner, _members[2] })
+            poll.Add(voter, AdminPolls.SignVote(Signer(voter), Tag, poll, voter, true));
+        Assert.True(poll.Passed);
+        return poll;
+    }
+
+    [Theory]
+    [InlineData(AdminAction.MuteVoice)]
+    [InlineData(AdminAction.MuteChat)]
+    [InlineData(AdminAction.BanChat)]
+    [InlineData(AdminAction.VoiceTimeout)]
+    public void ADecreeFromAPassedPollAppliesOnEveryPc(AdminAction action)
+    {
+        var poll = Passed(action);
+        var entry = _origin.ApplyPoll(Signer(poll.Initiator), poll.Initiator, poll, T0.AddSeconds(20), out var problem);
+        Assert.NotNull(entry);
+        Assert.Null(problem);
+        var other = Other();
+        var when = T0.AddSeconds(30);
+        Assert.True(other.State.IsUnder(_members[1], action, when));
+        Assert.True(_origin.State.IsUnder(_members[1], action, when));
+        Assert.False(other.State.IsUnder(_members[1], action, T0.AddSeconds(20 + 601)), "acaba no prazo");
+        Assert.False(other.State.IsUnder(_members[2], action, when), "só vale para o alvo");
+        Assert.False(other.State.IsUnder(_owner, action, when));
+        Assert.Equal(action is AdminAction.MuteVoice or AdminAction.VoiceTimeout, other.State.IsVoiceMuted(_members[1], when));
+        Assert.Equal(action is AdminAction.MuteChat or AdminAction.BanChat, other.State.IsChatMuted(_members[1], when));
+        Assert.Equal(action == AdminAction.BanChat, other.State.IsChatBanned(_members[1], when));
+        Assert.Equal(action == AdminAction.VoiceTimeout, other.State.IsVoiceBanned(_members[1], when));
+    }
+
+    [Fact]
+    public void ADecreeSurvivesSavingAndReloading()
+    {
+        var poll = Passed(AdminAction.MuteVoice);
+        Assert.NotNull(_origin.ApplyPoll(Signer(poll.Initiator), poll.Initiator, poll, T0.AddSeconds(20), out _));
+        var reloaded = new SpaceGovernance(Tag, _origin.Export()) { PollProofValidator = KickPolls.CreateValidator(Tag) };
+        Assert.True(reloaded.State.IsVoiceMuted(_members[1], T0.AddSeconds(30)));
+    }
+
+    [Fact]
+    public void AKickFromAPollBecomesAnExpulsionWithProofThatOthersAccept()
+    {
+        var poll = Passed(AdminAction.Kick, 900);
+        var entry = _origin.ApplyPoll(Signer(poll.Initiator), poll.Initiator, poll, T0.AddSeconds(20), out var problem);
+        Assert.NotNull(entry);
+        Assert.Null(problem);
+        var other = Other();
+        Assert.True(other.State.IsExcluded(_members[1], T0.AddSeconds(60)));
+        Assert.False(other.State.IsExcluded(_members[1], T0.AddSeconds(20 + 901)));
+        Assert.False(other.State.IsExcluded(_members[2], T0.AddSeconds(60)));
+    }
+
+    [Fact]
+    public void ForgedDecreesAreIgnored()
+    {
+        var poll = Passed(AdminAction.MuteVoice);
+        var good = _origin.ApplyPoll(Signer(poll.Initiator), poll.Initiator, poll, T0.AddSeconds(20), out _)!;
+        var stranger = Create();
+        Assert.True(stranger.MergeCharters(_origin.Charters));
+        stranger.Merge(_origin.Entries.Where(e => e.Kind != GovernanceKind.Decree), T0.AddSeconds(30));
+        var proof = GovernancePayload.ReadDecree(good.Payload)!.Proof;
+
+        // O mesmo castigo contra outra pessoa com a prova da primeira.
+        var other = _members[3];
+        var wrongTarget = GovernanceEntry.Create(Tag, Signer(poll.Initiator), GovernanceKind.Decree, DecreeKey.Of(other, AdminAction.MuteVoice), good.Version + 1, poll.Initiator,
+            GovernancePayload.Decree(new SpaceDecree(AdminAction.MuteVoice, good.Version + 1 + 600_000, proof)));
+        Assert.Equal(0, stranger.Merge([wrongTarget], T0.AddSeconds(40)));
+        // Duração maior do que os votos autorizaram.
+        var longer = GovernanceEntry.Create(Tag, Signer(poll.Initiator), GovernanceKind.Decree, good.Key, good.Version + 1, poll.Initiator,
+            GovernancePayload.Decree(new SpaceDecree(AdminAction.MuteVoice, good.Version + 1 + 7_200_000, proof)));
+        Assert.Equal(0, stranger.Merge([longer], T0.AddSeconds(40)));
+        // Ação trocada.
+        var swapped = GovernanceEntry.Create(Tag, Signer(poll.Initiator), GovernanceKind.Decree, DecreeKey.Of(_members[1], AdminAction.BanChat), good.Version + 1, poll.Initiator,
+            GovernancePayload.Decree(new SpaceDecree(AdminAction.BanChat, good.Version + 1 + 600_000, proof)));
+        Assert.Equal(0, stranger.Merge([swapped], T0.AddSeconds(40)));
+        // Sem prova: nem o dono assina castigo por fora da enquete.
+        var noProof = GovernanceEntry.Create(Tag, Signer(_owner), GovernanceKind.Decree, good.Key, good.Version + 1, _owner,
+            GovernancePayload.Decree(new SpaceDecree(AdminAction.MuteVoice, good.Version + 1 + 600_000, [])));
+        Assert.Equal(0, stranger.Merge([noProof], T0.AddSeconds(40)));
+        Assert.False(stranger.State.IsVoiceMuted(_members[1], T0.AddSeconds(50)));
+        // E o verdadeiro entra.
+        Assert.Equal(1, stranger.Merge([good], T0.AddSeconds(50)));
+        Assert.True(stranger.State.IsVoiceMuted(_members[1], T0.AddSeconds(60)));
+    }
+
+    [Fact]
+    public void OnlyTheInitiatorSignsAndOnlyAPassedPollIsApplied()
+    {
+        var poll = Passed(AdminAction.MuteVoice);
+        Assert.Null(_origin.ApplyPoll(Signer(_members[2]), _members[2], poll, T0.AddSeconds(20), out var notYours));
+        Assert.NotNull(notYours);
+        var thin = new AdminPoll(Guid.NewGuid(), new AdminActionSpec(AdminAction.MuteVoice, _members[1], 300), _members[0], T0.ToUnixTimeMilliseconds(), 6, T0) { Owner = _owner };
+        thin.Add(_members[0], AdminPolls.SignVote(Signer(_members[0]), Tag, thin, _members[0], true));
+        Assert.Null(_origin.ApplyPoll(Signer(_members[0]), _members[0], thin, T0.AddSeconds(20), out var notPassed));
+        Assert.NotNull(notPassed);
+    }
+}

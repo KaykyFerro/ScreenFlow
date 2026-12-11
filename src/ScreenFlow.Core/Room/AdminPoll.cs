@@ -188,6 +188,9 @@ public static class AdminPolls
     public static bool Passes(int yesPoints, int totalPoints, bool ownerYes, int voters)
         => voters >= MinVoters && (yesPoints * 2 > totalPoints || (yesPoints * 2 == totalPoints && ownerYes));
 
+    /// <summary>Veja <see cref="AdminPollEntries.ValidateDecree"/>.</summary>
+    public static bool ValidateDecree(ReadOnlySpan<byte> tag, GovernanceEntry entry, SpaceGovernanceState state) => AdminPollEntries.ValidateDecree(tag, entry, state);
+
     /// <summary>A ação vale por um tempo?</summary>
     public static bool NeedsDuration(AdminAction action) => action != AdminAction.TransferOwner;
 
@@ -365,6 +368,36 @@ public static class AdminPolls
             points += PointsOf(voter, owner);
         }
         return authorKey is not null && Passes(points, TotalPoints(eligible), ownerYes, count) && authorSigned(authorKey);
+    }
+}
+
+public static class AdminPollEntries
+{
+    /// <summary>
+    /// Um castigo por tempo (silenciar a voz, proibir o chat, tirar da voz) decidido por enquete: o registro confere a prova,
+    /// vale pela duração pedida (e nunca mais que ela) e é do mesmo alvo e da mesma ação da prova.
+    /// </summary>
+    public static bool ValidateDecree(ReadOnlySpan<byte> tag, GovernanceEntry entry, SpaceGovernanceState state)
+    {
+        if (entry.Kind != GovernanceKind.Decree || !DecreeKey.TryParse(entry.Key, out var target, out var action)
+            || GovernancePayload.ReadDecree(entry.Payload) is not { } decree) return false;
+        if (decree.Action != action || action is AdminAction.TransferOwner or AdminAction.Kick) return false;
+        var length = decree.Until - entry.Version;
+        if (length <= 0 || length > (long)AdminPolls.MaxDuration.TotalMilliseconds + 1000) return false;
+        var tagCopy = tag.ToArray();
+        if (!AdminPolls.VerifyProof(tagCopy, decree.Proof, entry.Author, entry.Version, state, key => entry.VerifyWith(tagCopy, key), out var spec)) return false;
+        return spec.Action == action && spec.Target == target && length <= (long)spec.Duration.TotalMilliseconds + 1000;
+    }
+
+    /// <summary>Uma expulsão por enquete de administração (a prova começa com "A1"): vale pela duração pedida.</summary>
+    public static bool ValidateKick(ReadOnlySpan<byte> tag, GovernanceEntry entry, SpaceSanction sanction, SpaceGovernanceState state)
+    {
+        if (entry.Kind != GovernanceKind.Sanction || entry.Target is not { } target || sanction.Lifted || sanction.IsPermanent) return false;
+        var length = sanction.Until - entry.Version;
+        if (length <= 0) return false;
+        var tagCopy = tag.ToArray();
+        if (!AdminPolls.VerifyProof(tagCopy, sanction.Proof, entry.Author, entry.Version, state, key => entry.VerifyWith(tagCopy, key), out var spec)) return false;
+        return spec.Action == AdminAction.Kick && spec.Target == target && length <= (long)spec.Duration.TotalMilliseconds + 1000;
     }
 }
 
