@@ -133,7 +133,7 @@ public partial class PrivateNetworkPage : UserControl, IShellPage
         var key = string.Join('|', s.Role, s.Connection, s.Path, s.Paused, s.PortMapped, s.Port, s.OwnAddress,
             string.Join(',', s.Members.Select(m => $"{m.Id}:{m.State}:{m.Path}:{m.Permissions}:{m.Address}:{(int?)m.RttMs}:{m.BytesIn / 1024}:{m.BytesOut / 1024}")),
             string.Join(',', s.Invites.Select(i => $"{i.Id}:{i.Uses}:{i.Revoked}:{i.Valid}")),
-            string.Join(',', s.RemotePeers.Select(p => $"{p.Name}:{p.Online}:{p.Address}")), s.Notice);
+            string.Join(',', s.RemotePeers.Select(p => $"{p.Name}:{p.Online}:{p.Address}")), s.Notice, s.HostAddress);
         if (key == _renderedKey) return;
         _renderedKey = key;
 
@@ -141,6 +141,7 @@ public partial class PrivateNetworkPage : UserControl, IShellPage
         AddFact("Estado", ConnectionText(s));
         AddFact("Caminho", PathText(s.Path), s.Path == PathKind.None ? Amber : Green);
         if (s.OwnAddress is not null) AddFact("Seu endereço na rede", s.OwnAddress);
+        if (!host && s.HostAddress is not null) AddFact("Endereço do anfitrião", s.HostAddress + "  (use este endereço para chegar no PC dele: servidor, sala, transmissão)");
         if (s.Prefix is not null) AddFact("Faixa da rede", s.Prefix + "  (só esta faixa passa pelo túnel; a sua internet não muda)");
         if (host && s.Port != 0) AddFact("Porta UDP", s.Port + (s.PortMapped ? "  (mapeada no roteador por UPnP, confirmada)" : "  (sem mapeamento confirmado no roteador)"));
         if (s.HostFingerprint is not null) AddFact("Impressão digital do anfitrião", s.HostFingerprint);

@@ -55,8 +55,11 @@ public sealed class ControlPipeTests
         var connecting = client.ConnectAsync(5000, limit.Token);
         await server.WaitForConnectionAsync(limit.Token);
         await connecting;
+        // O pipe do Windows não tem buffer de entrada: a escrita só termina quando o outro lado lê. Por isso a leitura do servidor
+        // começa antes da escrita do cliente (escrever e só depois ler travava o teste, e antes dos limites, travava o CI).
+        var reading = ControlCodec.ReadAsync<ControlRequest>(server, limit.Token);
         await ControlCodec.WriteAsync(client, new ControlRequest { Op = ControlOp.Ping }, limit.Token);
-        Assert.NotNull(await ControlCodec.ReadAsync<ControlRequest>(server, limit.Token)); // a personificação só vale depois de ler
+        Assert.NotNull(await reading); // a personificação só vale depois de ler
 
         Assert.True(authorize(server));
         Assert.False(reject(server));

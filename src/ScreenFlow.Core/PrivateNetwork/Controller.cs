@@ -55,7 +55,9 @@ public sealed record NetworkSnapshot(
     IReadOnlyList<MemberView> Members,
     IReadOnlyList<InviteView> Invites,
     IReadOnlyList<RemotePeerView> RemotePeers,
-    string? Notice = null)
+    string? Notice = null,
+    /// <summary>O endereço do anfitrião dentro da rede virtual: é ele que os outros recursos do ScreenFlow (servidor, sala, transmissão) usam para chegar no anfitrião.</summary>
+    string? HostAddress = null)
 {
     public static NetworkSnapshot Idle { get; } = new(NetworkRole.None, null, null, null, null, ConnectionState.Stopped, PathKind.None, null, 0, 0, false, 0, false, [], [], []);
 }
@@ -440,14 +442,16 @@ public sealed class NetworkController : IAsyncDisposable
                 p.Path, p.RttMs, p.LastSeen, p.BytesIn, p.BytesOut, p.Permissions)).ToList();
             var invites = host.Invites.List().Select(i => new InviteView(i.Id, i.Created, i.Expires, i.MaxUses, i.Uses, i.Revoked, i.RequiresApproval, i.IsValid(_time.GetUtcNow()))).ToList();
             return new NetworkSnapshot(NetworkRole.Host, host.NetworkName, prefix.ToString(), Ipv4Prefix.ToIPAddress(host.Leases.HostAddress).ToString(), host.HostFingerprint,
-                ConnectionState.Connected, PathKind.None, null, 0, 0, host.Paused, _hostSettings?.Port ?? 0, _mapped is not null, members, invites, []);
+                ConnectionState.Connected, PathKind.None, null, 0, 0, host.Paused, _hostSettings?.Port ?? 0, _mapped is not null, members, invites, [],
+                HostAddress: Ipv4Prefix.ToIPAddress(host.Leases.HostAddress).ToString());
         }
         if (_guest is { } guest)
         {
             var lease = guest.Lease;
             return new NetworkSnapshot(NetworkRole.Guest, guest.Invite?.NetworkName, lease?.Prefix?.ToString(), lease is null ? null : Ipv4Prefix.ToIPAddress(lease.LeaseAddress).ToString(),
                 guest.HostFingerprint, guest.State, guest.Path, guest.RttMs, guest.BytesIn, guest.BytesOut, false, 0, false, [], [],
-                guest.RemotePeers.Select(p => new RemotePeerView(p.Name, p.Online, Ipv4Prefix.ToIPAddress(p.Address).ToString())).ToList());
+                guest.RemotePeers.Select(p => new RemotePeerView(p.Name, p.Online, Ipv4Prefix.ToIPAddress(p.Address).ToString())).ToList(),
+                HostAddress: lease is { HostAddress: not 0 } ? Ipv4Prefix.ToIPAddress(lease.HostAddress).ToString() : null);
         }
         return _notice is null ? NetworkSnapshot.Idle : NetworkSnapshot.Idle with { Notice = _notice };
     }

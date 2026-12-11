@@ -131,12 +131,27 @@ public static class ConnectivityProbe
         };
         lines.AddRange(report.Evidence.Select(e => $"- [{CertaintyText(e.Certainty)}] {e.Reason}"));
         lines.Add("");
-        lines.Add("Próximas ações recomendadas: " + (report.Actions.Count == 0 ? "nenhuma" : string.Join(", ", report.Actions)));
+        lines.Add("Próximas ações recomendadas:");
+        lines.AddRange((report.Actions.Count == 0 ? [NextAction.None] : report.Actions).Select(a => "- " + ActionText(a)));
         if (guideName is not null) lines.Add("Guia escolhido: " + guideName);
         lines.Add($"Porta UDP: {result.Context.UdpPort}");
         lines.Add("Nenhum IP completo, senha ou chave está neste arquivo.");
         return string.Join(Environment.NewLine, lines);
     }
+
+    /// <summary>A ação recomendada em português. Abrir porta nunca aparece como solução para CGNAT (o diagnóstico nem recomenda isso nesse caso).</summary>
+    public static string ActionText(NextAction action) => action switch
+    {
+        NextAction.CheckWindowsFirewall => "Conferir a regra do Firewall do Windows (só para o ScreenFlow, UDP).",
+        NextAction.EnableUpnp => "Ativar o UPnP no modem (opcional): o ScreenFlow abre só a porta dele e remove ao encerrar.",
+        NextAction.ReserveLocalAddress => "Reservar o IP deste PC no modem (reserva DHCP).",
+        NextAction.ForwardUdpPort => "Encaminhar a porta UDP do ScreenFlow no modem (só uma regra, sem DMZ).",
+        NextAction.AskIspForPublicIpv4OrIpv6 => "Pedir à operadora um IPv4 público ou IPv6. Abrir porta no modem não resolve CGNAT.",
+        NextAction.AllowIpv6InFirewall => "Liberar a porta UDP do ScreenFlow no firewall IPv6 do modem, sem desligá-lo.",
+        NextAction.CheckModemWanAddress => "Conferir o endereço WAN na página do modem e comparar com o endereço público.",
+        NextAction.UseRelayIfAvailable => "Só um relay resolveria, e este ScreenFlow ainda não tem relay.",
+        _ => "Nada a fazer: este PC tem como receber conexões.",
+    };
 
     public static string CertaintyText(Certainty certainty) => certainty switch
     {

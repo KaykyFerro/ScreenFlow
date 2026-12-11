@@ -18,6 +18,8 @@
     <Resource Include="Assets\screenflow.ico" />
     <Resource Include="Assets\emoji.txt" />
     <Resource Include="Assets\aurora.jpg" />
+    <!-- Ilustrações originais do guia da rede privada (as .svg ao lado são o código-fonte delas; scripts/make-guide-art.py). -->
+    <Resource Include="Assets\Guides\*.png" />
     <!-- Fonte Inter (SIL Open Font License), só com os caracteres latinos usados pelo app. -->
     <Resource Include="Assets\Fonts\*.otf" />
     <None Include="Assets\Fonts\OFL.txt" Link="licenses\Inter-OFL.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
