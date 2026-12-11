@@ -132,15 +132,22 @@ public sealed class TurnAllocation : IDisposable
                 channel = (ushort)_nextChannel++;
             }
         }
+        // O servidor pode mandar ChannelData logo que aceita o pedido, antes de a resposta chegar aqui: o canal já fica conhecido
+        // para a entrada (a saída só passa a usá-lo depois da confirmação).
+        var known = _peers.ContainsKey((ushort)channel);
+        _peers[channel] = peer;
         var response = await RequestAsync(StunMethod.ChannelBind, b =>
         {
             Span<byte> number = stackalloc byte[4];
             BinaryPrimitives.WriteUInt16BigEndian(number, channel);
             b.Add(StunAttribute.ChannelNumber, number).AddXorAddress(StunAttribute.XorPeerAddress, peer);
         }, cancellation).ConfigureAwait(false);
-        if (response?.Class != StunClass.Success) return false;
+        if (response?.Class != StunClass.Success)
+        {
+            if (!known) _peers.TryRemove(channel, out _);
+            return false;
+        }
         _channels[peer] = channel;
-        _peers[channel] = peer;
         _permissions[peer.Address] = DateTimeOffset.UtcNow;
         return true;
     }

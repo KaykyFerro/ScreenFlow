@@ -57,10 +57,32 @@ public sealed record NetworkSnapshot(
     IReadOnlyList<RemotePeerView> RemotePeers,
     string? Notice = null,
     /// <summary>O endereço do anfitrião dentro da rede virtual: é ele que os outros recursos do ScreenFlow (servidor, sala, transmissão) usam para chegar no anfitrião.</summary>
-    string? HostAddress = null)
+    string? HostAddress = null,
+    /// <summary>O estado do P2P (sinalização, ICE, NAT, caminho). null = sem P2P configurado.</summary>
+    P2PView? P2P = null)
 {
     public static NetworkSnapshot Idle { get; } = new(NetworkRole.None, null, null, null, null, ConnectionState.Stopped, PathKind.None, null, 0, 0, false, 0, false, [], [], []);
 }
+
+/// <summary>
+/// O P2P para a tela. Caminho e NAT vêm do que foi medido (ICE e STUN no socket do túnel), nunca de suposição: relay aparece como
+/// relay. Server é só o nome do servidor de sinalização (sem caminho nem credencial).
+/// </summary>
+public sealed record P2PView(
+    string? Server,
+    bool SignalingOnline,
+    string Status,
+    Ice.P2PStage Stage,
+    PathKind Path,
+    Ice.NatBehavior Ipv4Nat,
+    Ice.NatBehavior Ipv6Nat,
+    int Sessions,
+    int ConnectedSessions,
+    int Relays,
+    IReadOnlyList<string> Problems,
+    double? RttMs,
+    double? JitterMs,
+    double? LossPercent);
 
 public enum ControllerError { None, Busy, NoIdentity, PrefixUnavailable, DeviceFailed, InvalidInvite, NotHosting, NotFound, InviteLimit, Failed }
 
@@ -92,9 +114,17 @@ public sealed class NetworkController : IAsyncDisposable
     private IDisposable? _autosave;
     private HostSettings? _hostSettings;
     private IPEndPoint? _mapped;
+    private Ice.P2PHost? _hostP2P;
 
     private NetworkGuest? _guest;
     private IPacketDevice? _guestDevice;
+    private Ice.P2PGuest? _guestP2P;
+
+    /// <summary>Como o P2P junta endereços e quais STUN usa de reserva (os mesmos públicos do diagnóstico). Os testes trocam.</summary>
+    public Ice.IceSettings IceSettings { get; init; } = new()
+    {
+        FallbackStun = Stun.DefaultServers.Select(s => s.Split(':')).Select(p => (p[0], int.Parse(p[1], System.Globalization.CultureInfo.InvariantCulture))).ToList(),
+    };
 
     public NetworkController(INetworkPlatform platform, NetworkStore store, TimeProvider? time = null)
     {
@@ -114,7 +144,9 @@ public sealed class NetworkController : IAsyncDisposable
     /// <summary>Abre a rede. <paramref name="prefix"/> null = escolhe um livre dentro de 10.0.0.0/8 (sem colidir com redes do PC e do Radmin/Tailscale).</summary>
     /// <param name="publicAddress">O IPv4 público que a pessoa informou (porta encaminhada no modem): entra no convite depois dos endereços já conhecidos.</param>
     /// <param name="useUpnp">Pedir ao roteador (UPnP) para abrir a porta UDP. Desligado por padrão: abrir porta no roteador é uma escolha da pessoa.</param>
-    public async Task<ControllerResult> StartHostAsync(string? name, Ipv4Prefix? prefix, int port, CancellationToken cancellation, bool useUpnp = false, System.Net.IPAddress? publicAddress = null)
+    /// <param name="rendezvous">Servidor de sinalização do P2P (wss://): null = o salvo; "" = desligar o P2P.</param>
+    public async Task<ControllerResult> StartHostAsync(string? name, Ipv4Prefix? prefix, int port, CancellationToken cancellation, bool useUpnp = false, System.Net.IPAddress? publicAddress = null,
+        string? rendezvous = null)
     {
         await _gate.WaitAsync(cancellation).ConfigureAwait(false);
         try
@@ -137,7 +169,11 @@ public sealed class NetworkController : IAsyncDisposable
             IPacketDevice? device = null;
             try
             {
-                transport = OpenPreferredTransport(wantedPort);
+                // O mesmo socket leva o túnel, o STUN, as verificações do ICE e o TURN (o NAT vê uma porta só).
+                transport = new Ice.IceTransport(OpenPreferredTransport(wantedPort));
+                var mux = (Ice.IceTransport)transport;
+                var rendezvousUrl = rendezvous is null ? settings?.Rendezvous : rendezvous.Length == 0 ? null : rendezvous;
+                if (rendezvousUrl is not null && !Invite.IsValidRendezvous(rendezvousUrl)) rendezvousUrl = null;
                 var leases = new LeaseTable(finalPrefix);
                 device = _platform.OpenDevice(finalPrefix, leases.HostAddress, NetProtocol.DefaultMtu);
                 var members = new MemberBook(leases);
@@ -150,10 +186,18 @@ public sealed class NetworkController : IAsyncDisposable
                 var host = new NetworkHost(new HostOptions
                 {
                     Signer = signer, Transport = transport, Device = device, NetworkName = cleanName, NetworkId = networkId, Leases = leases,
-                    Members = members, Invites = invites, Time = _time,
+                    Members = members, Invites = invites, Time = _time, Paths = mux,
                     Candidates = () => CandidateGatherer.WithManualPublic(_platform.InviteEndpoints(actualPort, mapped, finalPrefix), publicAddress, actualPort),
+                    Rendezvous = () => rendezvousUrl,
                 });
-                _hostSettings = new HostSettings(cleanName, networkId, finalPrefix, actualPort, settings?.Created ?? _time.GetUtcNow());
+                if (rendezvousUrl is not null)
+                {
+                    var iceSettings = IceSettings with { OwnPrefix = () => finalPrefix };
+                    _hostP2P = new Ice.P2PHost(mux, signer, decoded => AuthorizeOffer(members, invites, decoded), iceSettings, new Uri(rendezvousUrl));
+                    _hostP2P.Changed += RaiseChanged;
+                    _hostP2P.Start();
+                }
+                _hostSettings = new HostSettings(cleanName, networkId, finalPrefix, actualPort, settings?.Created ?? _time.GetUtcNow(), rendezvousUrl);
                 _store.SaveHostSettings(_hostSettings);
                 _autosave = _store.AutoSave(invites, members);
                 host.PeersChanged += RaiseChanged;
@@ -165,6 +209,12 @@ public sealed class NetworkController : IAsyncDisposable
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
+                if (_hostP2P is { } started)
+                {
+                    _hostP2P = null;
+                    started.Changed -= RaiseChanged;
+                    await started.DisposeAsync().ConfigureAwait(false);
+                }
                 return ControllerResult.Fail(ControllerError.DeviceFailed, e.Message);
             }
             finally
@@ -219,8 +269,23 @@ public sealed class NetworkController : IAsyncDisposable
         finally { _gate.Release(); }
     }
 
+    /// <summary>Quem pode pedir um caminho P2P: um membro ativo (pela chave) ou quem tem um convite válido (pelo HMAC do segredo).</summary>
+    private bool AuthorizeOffer(MemberBook members, InviteBook invites, Ice.IceSignal.Decoded decoded)
+    {
+        var member = members.Find(decoded.Signal.SenderKey);
+        if (member is { State: MemberState.Revoked }) return false;
+        if (member is { State: MemberState.Active or MemberState.Pending }) return true;
+        return decoded.Signal.InviteId is { } id && decoded.Mac is { } mac && invites.VerifyOfferMac(id, decoded.MacCoveredBody, mac, _time.GetUtcNow());
+    }
+
     private async Task TearDownHostAsync()
     {
+        if (_hostP2P is { } p2p)
+        {
+            _hostP2P = null;
+            p2p.Changed -= RaiseChanged;
+            await p2p.DisposeAsync().ConfigureAwait(false);
+        }
         var host = _host;
         _host = null;
         if (host is not null)
@@ -307,12 +372,15 @@ public sealed class NetworkController : IAsyncDisposable
             try { signer = Identity(); }
             catch (IdentityUnreadableException e) { return new JoinResult(false, JoinOutcomeKind.Refused, e.Message); }
 
-            var transport = _platform.OpenTransport(0);
+            var mux = new Ice.IceTransport(_platform.OpenTransport(0));
+            var transport = mux;
             IPacketDevice? device = null;
+            var p2p = new Ice.P2PGuest(mux, signer, IceSettings);
+            p2p.Changed += RaiseChanged;
             var guest = new NetworkGuest(new GuestOptions
             {
                 Signer = signer, Transport = transport, DeviceName = Environment.MachineName, Time = _time,
-                LocalNetworks = _platform.LocalNetworks,
+                LocalNetworks = _platform.LocalNetworks, Paths = mux, PreferredEndpoints = p2p.FindAsync,
                 CreateDevice = decision => device = _platform.OpenDevice(decision.Prefix ?? throw new InvalidOperationException("Resposta sem prefixo."), decision.LeaseAddress, decision.Mtu),
             });
             var approvalSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -332,6 +400,7 @@ public sealed class NetworkController : IAsyncDisposable
             {
                 _guest = guest;
                 _guestDevice = device;
+                _guestP2P = p2p;
                 _joinCancel = joinCancel;
                 _joinWatcher = FinishJoinAsync(guest, connect, joinCancel);
                 RaiseChanged();
@@ -351,16 +420,24 @@ public sealed class NetworkController : IAsyncDisposable
             {
                 _guest = guest;
                 _guestDevice = device;
+                _guestP2P = p2p;
                 _joinCancel = joinCancel;
                 RaiseChanged();
                 return new JoinResult(true, JoinOutcomeKind.Connected, "Conectado.");
             }
             guest.Changed -= Watch;
+            p2p.Changed -= RaiseChanged;
+            var failedP2P = p2p.Report;
             await guest.DisposeAsync().ConfigureAwait(false);
+            await p2p.DisposeAsync().ConfigureAwait(false);
             transport.Dispose();
             device?.Dispose();
             joinCancel.Dispose();
-            return new JoinResult(false, outcome.Kind, JoinMessage(outcome));
+            var message = JoinMessage(outcome);
+            // Explica em que etapa o P2P parou (sinalização, resposta do host, NAT, relay), sem esconder a falha.
+            if (outcome.Kind == JoinOutcomeKind.Unreachable && failedP2P.Stage == Ice.P2PStage.Failed) message += " P2P: " + failedP2P.Text;
+            _notice = outcome.Kind == JoinOutcomeKind.Unreachable && failedP2P.Stage == Ice.P2PStage.Failed ? message : _notice;
+            return new JoinResult(false, outcome.Kind, message);
         }
         finally { _gate.Release(); }
     }
@@ -431,6 +508,12 @@ public sealed class NetworkController : IAsyncDisposable
         }
         _guestDevice?.Dispose();
         _guestDevice = null;
+        if (_guestP2P is { } p2p)
+        {
+            _guestP2P = null;
+            p2p.Changed -= RaiseChanged;
+            await p2p.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     // ───────────────────────── estado ─────────────────────────
@@ -445,7 +528,7 @@ public sealed class NetworkController : IAsyncDisposable
             var invites = host.Invites.List().Select(i => new InviteView(i.Id, i.Created, i.Expires, i.MaxUses, i.Uses, i.Revoked, i.RequiresApproval, i.IsValid(_time.GetUtcNow()))).ToList();
             return new NetworkSnapshot(NetworkRole.Host, host.NetworkName, prefix.ToString(), Ipv4Prefix.ToIPAddress(host.Leases.HostAddress).ToString(), host.HostFingerprint,
                 ConnectionState.Connected, PathKind.None, null, 0, 0, host.Paused, _hostSettings?.Port ?? 0, _mapped is not null, members, invites, [],
-                HostAddress: Ipv4Prefix.ToIPAddress(host.Leases.HostAddress).ToString());
+                HostAddress: Ipv4Prefix.ToIPAddress(host.Leases.HostAddress).ToString(), P2P: HostP2PView());
         }
         if (_guest is { } guest)
         {
@@ -453,10 +536,29 @@ public sealed class NetworkController : IAsyncDisposable
             return new NetworkSnapshot(NetworkRole.Guest, guest.Invite?.NetworkName, lease?.Prefix?.ToString(), lease is null ? null : Ipv4Prefix.ToIPAddress(lease.LeaseAddress).ToString(),
                 guest.HostFingerprint, guest.State, guest.Path, guest.RttMs, guest.BytesIn, guest.BytesOut, false, 0, false, [], [],
                 guest.RemotePeers.Select(p => new RemotePeerView(p.Name, p.Online, Ipv4Prefix.ToIPAddress(p.Address).ToString())).ToList(),
-                HostAddress: lease is { HostAddress: not 0 } ? Ipv4Prefix.ToIPAddress(lease.HostAddress).ToString() : null);
+                HostAddress: lease is { HostAddress: not 0 } ? Ipv4Prefix.ToIPAddress(lease.HostAddress).ToString() : null, P2P: GuestP2PView(guest));
         }
         return _notice is null ? NetworkSnapshot.Idle : NetworkSnapshot.Idle with { Notice = _notice };
     }
+
+    private P2PView? HostP2PView()
+    {
+        if (_hostP2P is not { } p2p || _hostSettings?.Rendezvous is not { } url) return null;
+        return new P2PView(ServerName(url), p2p.SignalingOnline, p2p.Status, p2p.SignalingOnline ? Ice.P2PStage.Connected : Ice.P2PStage.Signaling,
+            PathKind.None, Ice.NatBehavior.Unknown, Ice.NatBehavior.Unknown, p2p.Sessions, p2p.ConnectedSessions, 0, [], null, null, null);
+    }
+
+    private P2PView? GuestP2PView(NetworkGuest guest)
+    {
+        if (_guestP2P is not { } p2p) return null;
+        var report = p2p.Report;
+        if (report.Stage == Ice.P2PStage.Idle) return null;
+        return new P2PView(guest.Invite?.Rendezvous is { } url ? ServerName(url) : null, report.Signaling == Rendezvous.RendezvousFailure.None && report.Stage != Ice.P2PStage.NoRendezvous,
+            report.Text, report.Stage, report.Path, report.Ipv4Nat, report.Ipv6Nat, 0, 0, report.Relays, report.Problems ?? [],
+            report.Metrics?.RttMs, report.Metrics?.JitterMs, report.Metrics?.LossPercent);
+    }
+
+    private static string? ServerName(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : null;
 
     private void RaiseChanged() => Changed?.Invoke();
 
