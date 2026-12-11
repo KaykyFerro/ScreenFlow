@@ -15,6 +15,7 @@ public partial class MainWindow
 {
     /// <summary>Pedido pendente por pessoa → id do aviso na central.</summary>
     private readonly Dictionary<Guid, string> _remoteNotices = [];
+    private int _remoteNoticeSeq;
 
     private void InitCriticalNotices()
     {
@@ -27,7 +28,8 @@ public partial class MainWindow
     {
         if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(() => OnRemoteControlRequest(request)); return; }
         if (_cleanedUp) return;
-        var requestId = $"{request.ViewerId:N}-{request.At.ToUnixTimeMilliseconds()}";
+        // Cada pedido (inclusive o mesmo viewer pedindo de novo) é um aviso próprio no sininho.
+        var requestId = $"{request.ViewerId:N}-{request.At.ToUnixTimeMilliseconds()}-{++_remoteNoticeSeq}";
         if (_remoteNotices.Remove(request.ViewerId, out var previous)) Notifications.ResolveRemoteControlRequest(RemoteRequestIdOf(previous), "Substituído por um pedido novo.");
         var who = request.IdentityVerified ? "identidade conferida" : "nome não conferido";
         var where = request.Address is { Length: > 0 } address ? $", de {address}" : string.Empty;
