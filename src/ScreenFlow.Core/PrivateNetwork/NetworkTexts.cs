@@ -73,4 +73,14 @@ public static class NetworkTexts
             return $"{port}  (mapeada por {Protocol(mapping.Protocol)} para a porta externa {mapping.ExternalPort}, confirmada pelo roteador; WAN público; alcance de fora ainda não comprovado)";
         return $"{port}  (o roteador confirmou o mapeamento por {Protocol(mapping.Protocol)}, mas o WAN dele é {Wan(mapping.Wan)}: ninguém de fora chega por essa porta, então o mapeamento foi desfeito)";
     }
+
+    /// <summary>A linha "alcance de fora" do anfitrião: só "comprovado" quando um convidado autenticado chegou direto da internet.</summary>
+    public static string InboundReach(IReadOnlyList<MemberView> members)
+    {
+        var online = members.Where(m => m.State == PeerState.Online).ToList();
+        if (online.Any(m => m.FromInternet)) return "conexão direta de fora comprovada: um convidado autenticado chegou da internet sem relay";
+        if (online.Any(m => IsRelay(m.Path))) return "não comprovado: quem está de fora chegou pelo relay";
+        if (online.Count > 0) return "não comprovado: os convidados conectados estão na mesma rede local ou num túnel (Radmin/Tailscale)";
+        return "não comprovado: nenhum convidado de fora conectou ainda";
+    }
 }

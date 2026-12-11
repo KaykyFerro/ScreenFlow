@@ -26,7 +26,7 @@ public enum PeerState { Offline, WaitingApproval, Online, Revoked }
 /// <summary>Um membro como a tela do host mostra: estado, endereço, caminho e latência medidos de verdade (null = N/D).</summary>
 public sealed record PeerStatus(
     string Id, string Name, string Fingerprint, PeerState State, uint Address, PathKind Path, double? RttMs,
-    DateTimeOffset? LastSeen, long BytesIn, long BytesOut, MemberPermissions Permissions);
+    DateTimeOffset? LastSeen, long BytesIn, long BytesOut, MemberPermissions Permissions, bool FromInternet = false);
 
 public enum ConnectionState { Stopped, Connecting, WaitingApproval, Connected, Reconnecting, Refused, Closed }
 

@@ -185,6 +185,7 @@ public static class ConnectivityProbe
         yield return s.Role == NetworkRole.Host ? "Rede aberta neste PC (anfitrião):" : "Conexão a uma rede (convidado):";
         if (s.Role == NetworkRole.Guest) yield return $"- Caminho medido: {NetworkTexts.Path(s.Path)}" + (s.RttMs is { } rtt ? $", latência {rtt:0.#} ms" : "");
         if (s.Role == NetworkRole.Host && s.Port != 0) yield return "- Porta UDP: " + NetworkTexts.PortMapping(s.Port, s.Mapping);
+        if (s.Role == NetworkRole.Host) yield return "- Alcance de fora: " + NetworkTexts.InboundReach(s.Members);
         foreach (var m in s.Members.Where(m => m.State == PeerState.Online)) yield return $"- Convidado conectado: {NetworkTexts.Path(m.Path)}" + (m.RttMs is { } r ? $", {r:0.#} ms" : "");
         if (s.P2P is not { } p)
         {

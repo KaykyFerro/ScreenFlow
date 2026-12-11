@@ -129,42 +129,55 @@ public sealed class NetworkGuest : IAsyncDisposable
 
     private async Task<JoinOutcome> TryJoinOnce(Invite invite, InviteCredential? credential, CancellationToken cancellation)
     {
-        IReadOnlyList<IPEndPoint> preferred = [];
-        if (_o.PreferredEndpoints is { } find)
-        {
-            try { preferred = await find(invite, cancellation).ConfigureAwait(false); }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception exception) { Log.Warn($"Rede privada: o P2P falhou ({exception.GetType().Name}); tentando os endereços do convite."); }
-        }
-        var endpoints = preferred.Concat(OrderEndpoints(invite.Endpoints)).Distinct().ToList();
-        if (endpoints.Count == 0) return new JoinOutcome(JoinOutcomeKind.Unreachable, Detail: "O convite não tem endereço de contato.");
+        // O P2P (sinalização + ICE) corre em paralelo com os endereços do convite (LAN, IPv6, Radmin, Tailscale, porta mapeada): um
+        // P2P lento ou fora do ar não pode atrasar um caminho que já funciona. É UMA rodada só: o primeiro host que responder com a
+        // assinatura certa vence, e só ele recebe o pedido de entrada (o convite não é gasto duas vezes).
+        var p2p = _o.PreferredEndpoints is { } find ? FindSafely(find, invite, cancellation) : Task.FromResult<IReadOnlyList<IPEndPoint>>([]);
+        var direct = OrderEndpoints(invite.Endpoints).Distinct().ToList();
+        if (direct.Count == 0 && p2p.IsCompleted && p2p.Result.Count == 0)
+            return new JoinOutcome(JoinOutcomeKind.Unreachable, Detail: "O convite não tem endereço de contato.");
         var started = new List<Attempt>();
         try
         {
-            // Tenta cada endereço com um pequeno intervalo; o primeiro que responder (com a assinatura certa) vence.
             using var round = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-            round.CancelAfter(_o.HandshakeTimeout);
             var replied = new TaskCompletionSource<Attempt>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var senders = Task.Run(async () =>
+            var tried = new HashSet<IPEndPoint>();
+            var sentAny = false;
+            async Task SendTo(IEnumerable<IPEndPoint> endpoints)
             {
                 foreach (var endpoint in endpoints)
                 {
-                    if (round.IsCancellationRequested) return;
+                    if (round.IsCancellationRequested || replied.Task.IsCompleted) return;
+                    if (!tried.Add(endpoint)) continue;
                     var initiator = new HandshakeInitiator(_o.Signer, invite.HostKey, NewIndex(), _o.DeviceName, credential);
                     var attempt = new Attempt { Initiator = initiator, Endpoint = endpoint };
                     lock (started) started.Add(attempt);
                     _attempts[initiator.LocalIndex] = attempt;
                     _o.Transport.Send(initiator.CreateHello(), endpoint);
+                    sentAny = true;
                     _ = attempt.Reply.Task.ContinueWith(t => { if (t.IsCompletedSuccessfully) replied.TrySetResult(attempt); }, TaskScheduler.Default);
-                    try { await Task.Delay(_o.EndpointStagger, round.Token).ConfigureAwait(false); }
-                    catch (OperationCanceledException) { return; }
+                    await Task.Delay(_o.EndpointStagger, round.Token).ConfigureAwait(false);
                 }
+            }
+            var senders = Task.Run(async () =>
+            {
+                try
+                {
+                    await SendTo(direct).ConfigureAwait(false);
+                    // O caminho do ICE entra assim que existir (a rota no transporte já está pronta); a rodada dura até ele chegar
+                    // e mais o tempo de handshake.
+                    var found = await p2p.WaitAsync(round.Token).ConfigureAwait(false);
+                    await SendTo(found).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { }
+                finally { try { round.CancelAfter(_o.HandshakeTimeout); } catch (ObjectDisposedException) { } }
             }, CancellationToken.None);
             Attempt winner;
             try { winner = await replied.Task.WaitAsync(round.Token).ConfigureAwait(false); }
             catch (OperationCanceledException)
             {
                 cancellation.ThrowIfCancellationRequested();
+                if (!sentAny) return new JoinOutcome(JoinOutcomeKind.Unreachable, Detail: "O convite não tem endereço de contato e o P2P não achou caminho.");
                 return IncompatibleHint ?? new JoinOutcome(JoinOutcomeKind.Unreachable, Detail: "O host não respondeu.");
             }
             round.Token.ThrowIfCancellationRequested();
@@ -201,6 +214,17 @@ public sealed class NetworkGuest : IAsyncDisposable
     }
 
     private JoinOutcome? IncompatibleHint;
+
+    private static async Task<IReadOnlyList<IPEndPoint>> FindSafely(Func<Invite, CancellationToken, Task<IReadOnlyList<IPEndPoint>>> find, Invite invite, CancellationToken cancellation)
+    {
+        try { return await find(invite, cancellation).ConfigureAwait(false); }
+        catch (OperationCanceledException) { return []; }
+        catch (Exception exception)
+        {
+            Log.Warn($"Rede privada: o P2P falhou ({exception.GetType().Name}); seguindo com os endereços do convite.");
+            return [];
+        }
+    }
 
     private async Task<JoinOutcome> Establish(JoinDecision decision, TunnelSession session, IPEndPoint via, CancellationToken cancellation)
     {

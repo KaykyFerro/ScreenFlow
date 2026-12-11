@@ -162,7 +162,7 @@ public partial class PrivateNetworkPage : UserControl, IShellPage
 
         // Reconstruir as listas só quando mudam: recriar botões a cada segundo engole o clique.
         var key = string.Join('|', s.Role, s.Connection, s.Path, s.Paused, s.PortMapped, s.Port, s.OwnAddress, s.Mapping, P2PKey(s.P2P),
-            string.Join(',', s.Members.Select(m => $"{m.Id}:{m.State}:{m.Path}:{m.Permissions}:{m.Address}:{(int?)m.RttMs}:{m.BytesIn / 1024}:{m.BytesOut / 1024}")),
+            string.Join(',', s.Members.Select(m => $"{m.Id}:{m.State}:{m.Path}:{m.FromInternet}:{m.Permissions}:{m.Address}:{(int?)m.RttMs}:{m.BytesIn / 1024}:{m.BytesOut / 1024}")),
             string.Join(',', s.Invites.Select(i => $"{i.Id}:{i.Uses}:{i.Revoked}:{i.Valid}")),
             string.Join(',', s.RemotePeers.Select(p => $"{p.Name}:{p.Online}:{p.Address}")), s.Notice, s.HostAddress);
         if (key == _renderedKey) return;
@@ -176,6 +176,7 @@ public partial class PrivateNetworkPage : UserControl, IShellPage
         if (s.Prefix is not null) AddFact("Faixa da rede", s.Prefix + "  (só esta faixa passa pelo túnel; a sua internet não muda)");
         if (host && s.Port != 0) AddFact("Porta UDP", NetworkTexts.PortMapping(s.Port, s.Mapping),
             s.Mapping is { Confirmed: true, Wan: WanKind.Public } ? Green : s.Mapping is { Requested: true } ? Amber : null);
+        if (host) AddFact("Alcance de fora", NetworkTexts.InboundReach(s.Members), s.Members.Any(m => m.State == PeerState.Online && m.FromInternet) ? Green : Gray);
         RenderP2P(s, host);
         if (s.HostFingerprint is not null) AddFact("Impressão digital do anfitrião", s.HostFingerprint);
         if (s.RttMs is { } rtt) AddFact("Latência", $"{rtt:0.#} ms");

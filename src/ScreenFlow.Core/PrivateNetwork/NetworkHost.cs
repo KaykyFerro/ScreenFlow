@@ -135,7 +135,8 @@ public sealed class NetworkHost : IAsyncDisposable
                 _ => online ? PeerState.Online : PeerState.Offline,
             };
             result.Add(new PeerStatus(member.Id, member.Name, member.Fingerprint, state, member.Lease, online ? link!.Path : PathKind.None,
-                online ? link!.RttMs : null, link?.LastSeen ?? (member.State == MemberState.Pending ? member.LastSeen : null), link?.BytesIn ?? 0, link?.BytesOut ?? 0, member.Permissions));
+                online ? link!.RttMs : null, link?.LastSeen ?? (member.State == MemberState.Pending ? member.LastSeen : null), link?.BytesIn ?? 0, link?.BytesOut ?? 0, member.Permissions,
+                FromInternet: online && link!.DirectFromInternet));
         }
         return result;
     }

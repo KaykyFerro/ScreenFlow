@@ -11,6 +11,7 @@ internal sealed class FakePlatform : INetworkPlatform
     public List<SwitchableTransport> Transports { get; } = [];
     public List<Ipv4Prefix> Local { get; } = [];
     public IPEndPoint? Mapped { get; set; }
+    public PortMappingStatus MappingStatus { get; set; } = PortMappingStatus.NotTried;
     public bool FailDevice { get; set; }
     public (Ipv4Prefix Prefix, uint Address, int Mtu)? LastDevice { get; private set; }
 
@@ -96,6 +97,30 @@ public sealed class ControllerTests : IDisposable
         Assert.True((await host.StartHostAsync("A", null, 0, CancellationToken.None, useUpnp: true)).Ok);
         Assert.True(host.Snapshot().PortMapped);
         Assert.Equal(1, platform.MapAttempts);
+    }
+
+    [Fact]
+    public async Task A_mapping_that_stops_renewing_is_no_longer_reported_as_mapped()
+    {
+        var external = new IPEndPoint(IPAddress.Parse("203.0.113.5"), 45000);
+        var platform = new FakePlatform
+        {
+            Mapped = external,
+            MappingStatus = new PortMappingStatus(MappingProtocol.Pcp, true, true, external.Address, external.Port, WanKind.Public, 7200, null),
+        };
+        await using var host = Make("host-drift", platform, 24);
+        Assert.True((await host.StartHostAsync("A", null, 0, CancellationToken.None, useUpnp: true)).Ok);
+        var before = host.Snapshot();
+        Assert.True(before.PortMapped);
+        Assert.True(before.Mapping!.Confirmed);
+        Assert.False(before.Mapping.InternetPeerProven);
+
+        // A renovação falhou (o roteador reiniciou, o PCP foi desligado...): a tela não pode continuar dizendo "mapeada".
+        platform.MappingStatus = platform.MappingStatus with { Confirmed = false, ExternalPort = 0, Detail = "A renovação do mapeamento falhou." };
+        var after = host.Snapshot();
+        Assert.False(after.PortMapped);
+        Assert.False(after.Mapping!.Confirmed);
+        Assert.Contains("NÃO confirmado", NetworkTexts.PortMapping(after.Port, after.Mapping));
     }
 
     [Fact]

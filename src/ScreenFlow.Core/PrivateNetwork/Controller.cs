@@ -34,18 +34,21 @@ public interface INetworkPlatform
 
 /// <summary>
 /// O mapeamento de porta para a tela, sem IP completo: pedido x confirmado pelo roteador, WAN público x compartilhado (CGNAT) x privado,
-/// e DirectPeerSeen = algum membro autenticado está num caminho direto. Isso NÃO comprova que a porta mapeada recebe da internet
-/// (o membro pode estar na mesma LAN ou ter furado o NAT pelo ICE); a tela não pode dizer "porta aberta" por causa dele.
+/// e InternetPeerProven = algum convidado autenticado chegou DIRETO de um endereço da internet (não LAN, Radmin, Tailscale nem relay).
+/// Isso comprova que a conexão direta de fora funciona, mas não que foi pela porta mapeada (o ICE também fura NAT): a tela diz
+/// "conexão direta de fora comprovada", nunca "porta aberta".
 /// </summary>
-public sealed record PortMappingView(MappingProtocol Protocol, bool Requested, bool Confirmed, string? ExternalMasked, int ExternalPort, WanKind Wan, bool DirectPeerSeen, string? Detail)
+public sealed record PortMappingView(MappingProtocol Protocol, bool Requested, bool Confirmed, string? ExternalMasked, int ExternalPort, WanKind Wan, bool InternetPeerProven, string? Detail)
 {
-    public static PortMappingView From(PortMappingStatus status, bool directPeerSeen) => new(status.Protocol, status.Requested, status.Confirmed,
-        status.ExternalAddress is null ? null : Privacy.Mask(status.ExternalAddress), status.ExternalPort, status.Wan, directPeerSeen, status.Detail);
+    public static PortMappingView From(PortMappingStatus status, bool internetPeerProven) => new(status.Protocol, status.Requested, status.Confirmed,
+        status.ExternalAddress is null ? null : Privacy.Mask(status.ExternalAddress), status.ExternalPort, status.Wan, internetPeerProven, status.Detail);
 }
 
 public sealed record MemberView(
     string Id, string Name, string Fingerprint, PeerState State, string Address, PathKind Path, double? RttMs,
-    DateTimeOffset? LastSeen, long BytesIn, long BytesOut, MemberPermissions Permissions);
+    DateTimeOffset? LastSeen, long BytesIn, long BytesOut, MemberPermissions Permissions,
+    /// <summary>Conectado direto de um endereço da internet (não LAN, Radmin, Tailscale nem relay): comprova que o P2P direto funciona.</summary>
+    bool FromInternet = false);
 
 public sealed record InviteView(string Id, DateTimeOffset Created, DateTimeOffset Expires, int MaxUses, int Uses, bool Revoked, bool RequiresApproval, bool Valid);
 
@@ -198,12 +201,11 @@ public sealed class NetworkController : IAsyncDisposable
                 _store.LoadInto(members);
                 var actualPort = transport.LocalEndPoint.Port;
                 _mapped = useUpnp ? await _platform.MapPortAsync(actualPort, cancellation).ConfigureAwait(false) : null;
-                var mapped = _mapped;
                 var host = new NetworkHost(new HostOptions
                 {
                     Signer = signer, Transport = transport, Device = device, NetworkName = cleanName, NetworkId = networkId, Leases = leases,
                     Members = members, Invites = invites, Time = _time, Paths = mux,
-                    Candidates = () => CandidateGatherer.WithManualPublic(_platform.InviteEndpoints(actualPort, mapped, finalPrefix), publicAddress, actualPort),
+                    Candidates = () => CandidateGatherer.WithManualPublic(_platform.InviteEndpoints(actualPort, CurrentMapped(), finalPrefix), publicAddress, actualPort),
                     Rendezvous = () => rendezvousUrl,
                 });
                 if (rendezvousUrl is not null)
@@ -540,13 +542,13 @@ public sealed class NetworkController : IAsyncDisposable
         {
             var prefix = host.Leases.Prefix;
             var members = host.Peers().Select(p => new MemberView(p.Id, p.Name, p.Fingerprint, p.State, p.Address == 0 ? "-" : Ipv4Prefix.ToIPAddress(p.Address).ToString(),
-                p.Path, p.RttMs, p.LastSeen, p.BytesIn, p.BytesOut, p.Permissions)).ToList();
+                p.Path, p.RttMs, p.LastSeen, p.BytesIn, p.BytesOut, p.Permissions, p.FromInternet)).ToList();
             var invites = host.Invites.List().Select(i => new InviteView(i.Id, i.Created, i.Expires, i.MaxUses, i.Uses, i.Revoked, i.RequiresApproval, i.IsValid(_time.GetUtcNow()))).ToList();
             return new NetworkSnapshot(NetworkRole.Host, host.NetworkName, prefix.ToString(), Ipv4Prefix.ToIPAddress(host.Leases.HostAddress).ToString(), host.HostFingerprint,
-                ConnectionState.Connected, PathKind.None, null, 0, 0, host.Paused, _hostSettings?.Port ?? 0, _mapped is not null, members, invites, [],
+                ConnectionState.Connected, PathKind.None, null, 0, 0, host.Paused, _hostSettings?.Port ?? 0, CurrentMapped() is not null, members, invites, [],
                 HostAddress: Ipv4Prefix.ToIPAddress(host.Leases.HostAddress).ToString(), P2P: HostP2PView(),
                 Mapping: _platform.MappingStatus is { Requested: true } mapping
-                    ? PortMappingView.From(mapping, members.Any(m => m.State == PeerState.Online && m.Path is PathKind.Ipv4Direct or PathKind.Ipv6Direct))
+                    ? PortMappingView.From(mapping, members.Any(m => m.State == PeerState.Online && m.FromInternet))
                     : null);
         }
         if (_guest is { } guest)
@@ -558,6 +560,18 @@ public sealed class NetworkController : IAsyncDisposable
                 HostAddress: lease is { HostAddress: not 0 } ? Ipv4Prefix.ToIPAddress(lease.HostAddress).ToString() : null, P2P: GuestP2PView(guest));
         }
         return _notice is null ? NetworkSnapshot.Idle : NetworkSnapshot.Idle with { Notice = _notice };
+    }
+
+    /// <summary>
+    /// O endereço mapeado que vale AGORA: depois de uma renovação que falhou ou de o roteador trocar a porta, o valor do início
+    /// não serve mais (nem para o convite, nem para a tela). Plataformas que não informam o estado ficam com o valor do início.
+    /// </summary>
+    private IPEndPoint? CurrentMapped()
+    {
+        if (_mapped is null) return null;
+        var status = _platform.MappingStatus;
+        if (!status.Requested) return _mapped;
+        return status.Announceable ? new IPEndPoint(status.ExternalAddress!, status.ExternalPort) : null;
     }
 
     private P2PView? HostP2PView()

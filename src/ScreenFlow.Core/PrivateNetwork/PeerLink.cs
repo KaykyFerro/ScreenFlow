@@ -42,6 +42,9 @@ internal sealed class PeerLink
         : _paths is not null ? _paths.Classify(Endpoint)
         : Endpoint.AddressFamily == AddressFamily.InterNetworkV6 && !Endpoint.Address.IsIPv4MappedToIPv6 ? PathKind.Ipv6Direct : PathKind.Ipv4Direct;
 
+    /// <summary>Par autenticado num caminho direto vindo de um endereço da internet (nem LAN, nem Radmin/Tailscale, nem relay).</summary>
+    public bool DirectFromInternet => Path is PathKind.Ipv4Direct or PathKind.Ipv6Direct && Connectivity.IsInternetAddress(Endpoint.Address);
+
     public double? RttMs => Interlocked.Read(ref _rttTicks) is var t and >= 0 ? t * 1000.0 / Stopwatch.Frequency : null;
     public long BytesIn => Interlocked.Read(ref _bytesIn);
     public long BytesOut => Interlocked.Read(ref _bytesOut);

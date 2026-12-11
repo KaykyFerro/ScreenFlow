@@ -69,4 +69,25 @@ public sealed class NetworkTextsTests
         Assert.Equal(PathKind.RelayIpv4, back.P2P!.Path);
         Assert.Equal(["um problema"], back.P2P.Problems);
     }
+
+    [Theory]
+    [InlineData("203.0.113.9", true)]
+    [InlineData("2804:14c:5a:1::10", true)]
+    [InlineData("26.12.34.56", false)]      // Radmin VPN
+    [InlineData("100.101.102.103", false)]  // Tailscale / CGNAT
+    [InlineData("fd7a:115c:a1e0::1", false)] // Tailscale IPv6 (ULA)
+    [InlineData("192.168.1.20", false)]
+    [InlineData("fe80::1", false)]
+    public void Internet_address_excludes_lan_and_overlay_vpns(string address, bool expected)
+        => Assert.Equal(expected, Connectivity.IsInternetAddress(IPAddress.Parse(address)));
+
+    [Fact]
+    public void Inbound_reach_is_only_proven_by_a_direct_peer_from_the_internet()
+    {
+        static MemberView M(PathKind path, bool internet) => new("m", "x", "f", PeerState.Online, "10.0.0.2", path, 10, null, 0, 0, MemberPermissions.ReachHost, internet);
+        Assert.StartsWith("não comprovado: nenhum", NetworkTexts.InboundReach([]));
+        Assert.Contains("mesma rede local", NetworkTexts.InboundReach([M(PathKind.Ipv4Direct, false)]));
+        Assert.Contains("relay", NetworkTexts.InboundReach([M(PathKind.RelayIpv4, false)]));
+        Assert.StartsWith("conexão direta de fora comprovada", NetworkTexts.InboundReach([M(PathKind.Ipv6Direct, true)]));
+    }
 }
