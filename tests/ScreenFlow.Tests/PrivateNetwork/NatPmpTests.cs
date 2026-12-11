@@ -214,3 +214,37 @@ public sealed class NatPmpTests
         Assert.True(mapper.Status.Confirmed);
     }
 }
+
+public sealed class ProbeNatPmpTests
+{
+    [Fact]
+    public async Task Probe_reads_the_wan_by_nat_pmp_without_mapping_anything()
+    {
+        var gateway = new FakeGateway { Wan = IPAddress.Parse("100.72.10.20") };
+        var wan = await ConnectivityProbe.ReadNatPmpWanAsync(gateway.Exchange, CancellationToken.None);
+        Assert.Equal(IPAddress.Parse("100.72.10.20"), wan);
+        Assert.Empty(gateway.Mappings);
+        Assert.All(gateway.Requests, r => Assert.Equal(new byte[] { 0, 0 }, r));
+    }
+
+    [Fact]
+    public async Task Silent_gateway_gives_no_wan()
+        => Assert.Null(await ConnectivityProbe.ReadNatPmpWanAsync(new FakeGateway { Silent = true }.Exchange, CancellationToken.None));
+
+    [Fact]
+    public void Export_says_which_p2p_stage_failed_without_full_addresses()
+    {
+        var snapshot = NetworkSnapshot.Idle with
+        {
+            Role = NetworkRole.Guest,
+            Path = PathKind.None,
+            P2P = new P2PView("sinal.exemplo", true, "Nenhum par de candidatos respondeu (UDP bloqueado?).", ScreenFlow.Core.PrivateNetwork.Ice.P2PStage.Failed, PathKind.None,
+                ScreenFlow.Core.PrivateNetwork.Ice.NatBehavior.EndpointDependent, ScreenFlow.Core.PrivateNetwork.Ice.NatBehavior.Unknown, 0, 0, 0, ["O servidor TURN recusou a credencial."], null, null, null),
+        };
+        var lines = string.Join("\n", ConnectivityProbe.NetworkSection(snapshot));
+        Assert.Contains("Etapa do P2P: falhou", lines);
+        Assert.Contains("NAT simétrico", lines);
+        Assert.Contains("TURN recusou", lines);
+        Assert.Contains("sem caminho confirmado", lines);
+    }
+}

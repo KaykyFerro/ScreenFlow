@@ -73,8 +73,9 @@ public static class RouterGuides
             "O ScreenFlow só confirma o alcance por IPv6 depois de um teste vindo de fora.", "ipv6", [NextAction.AllowIpv6InFirewall],
             [new GuideValue("IPv6 deste computador", "{ipv6}", true), new GuideValue("Porta UDP", "{port}")]),
         new("relay", "Sem conexão direta possível",
-            "Quando o NAT não permite conexão direta, só um relay (um servidor intermediário) resolveria. Este ScreenFlow ainda não inclui relay: peça à operadora um IPv4 público ou IPv6.",
-            null, "Mostrar um relay como se fosse conexão direta enganaria quem usa.", null, [NextAction.UseRelayIfAvailable], []),
+            "Quando o NAT não permite conexão direta, o P2P do ScreenFlow usa um relay TURN, se houver um servidor de sinalização configurado no anfitrião (campo \"Servidor de sinalização\" ao criar a rede; como subir um está em docs/REDE-PRIVADA.md). "
+            + "Os dados continuam cifrados de ponta a ponta e o relay só é usado se nenhum caminho direto (IPv6, porta mapeada, NAT furado) funcionar. Para dispensar o relay, peça à operadora um IPv4 público ou libere o IPv6.",
+            null, "A tela mostra \"pelo relay\", nunca \"direto\", quando o tráfego passa pelo relay.", null, [NextAction.UseRelayIfAvailable], []),
         new("testar", "Testar novamente",
             "Depois de cada alteração, use \"Testar novamente\". O ScreenFlow repete o diagnóstico e só considera pronto quando o host está realmente alcançável. A regra aparecer no modem não prova nada.",
             null, null, "testar", [], []),
