@@ -26,7 +26,9 @@ public sealed partial class NetworkRoom
     public void PublishCharters()
     {
         if (Governance is not { } governance || governance.Charters is not { Count: > 0 } chain) return;
-        SendToMany(RoomPacket.GovernanceCharterChain(SelfId, chain), _peers.All().ToList());
+        var peers = _peers.All().ToList();
+        SendToMany(RoomPacket.GovernanceCharterChain(SelfId, chain), peers);
+        foreach (var step in RoomPacket.GovernanceCharterSteps(SelfId, chain)) SendToMany(step, peers);
     }
 
     /// <summary>Manda registros novos (feitos aqui) para todo mundo do servidor, na hora.</summary>
@@ -44,6 +46,7 @@ public sealed partial class NetworkRoom
         var chain = governance.Charters;
         if (chain.Count == 0) return; // sem dono não há o que mandar: registros sem certidão não valem
         var packets = new List<byte[]> { RoomPacket.GovernanceCharterChain(SelfId, chain) };
+        packets.AddRange(RoomPacket.GovernanceCharterSteps(SelfId, chain));
         packets.AddRange(RoomPacket.GovernanceEntryBatch(SelfId, governance.Entries));
         if (only is not null)
         {
@@ -58,7 +61,11 @@ public sealed partial class NetworkRoom
     {
         if (Governance is not { } governance || _peers.Find(sender) is null || !_governanceLimit.TryTake(sender, now)) return;
         if (!RoomPacket.TryReadGovernance(body, out var charters, out var entries)) return;
-        if (charters.Count > 0 && governance.MergeCharters(charters)) Log.Info("Servidor por rede: certidão do dono recebida.");
+        if (charters.Count == 1 && charters[0].Epoch > 0)
+        {
+            if (governance.MergeCharterStep(charters[0])) Log.Info("Servidor por rede: troca de dono recebida.");
+        }
+        else if (charters.Count > 0 && governance.MergeCharters(charters)) Log.Info("Servidor por rede: certidão do dono recebida.");
         if (entries.Count > 0)
         {
             var accepted = governance.Merge(entries, now);

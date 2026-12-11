@@ -304,14 +304,24 @@ public sealed class SpaceCharter
 {
     public const int WireBytes = 16 + SpaceSigner.PublicKeyBytes + 8 + 4 + SpaceSigner.SignatureBytes;
 
-    public SpaceCharter(Guid owner, byte[] ownerKey, long created, int epoch, byte[] signature)
+    public SpaceCharter(Guid owner, byte[] ownerKey, long created, int epoch, byte[] signature, byte[]? proof = null)
     {
         Owner = owner;
         OwnerKey = ownerKey;
         Created = created;
         Epoch = epoch;
         Signature = signature;
+        Proof = proof ?? [];
     }
+
+    /// <summary>
+    /// (1.8.3) Vazio nas certidões de sempre (assinadas pelo dono anterior). Numa troca de dono decidida por enquete, é a prova
+    /// dos votos e a assinatura é de quem abriu a enquete (veja <see cref="SpaceGovernance.TransferByPoll"/>).
+    /// </summary>
+    public byte[] Proof { get; }
+
+    /// <summary>Tamanho em bytes de <see cref="ToBytes"/> (com a prova, se houver).</summary>
+    public int WireLength => WireBytes + (Proof.Length > 0 ? 2 + Proof.Length : 0);
 
     public Guid Owner { get; }
     public byte[] OwnerKey { get; }
@@ -323,19 +333,32 @@ public sealed class SpaceCharter
 
     public bool SameAs(SpaceCharter other)
         => Owner == other.Owner && Created == other.Created && Epoch == other.Epoch && OwnerKey.AsSpan().SequenceEqual(other.OwnerKey)
-           && Signature.AsSpan().SequenceEqual(other.Signature);
+           && Signature.AsSpan().SequenceEqual(other.Signature) && Proof.AsSpan().SequenceEqual(other.Proof);
 
-    internal static byte[] SignedData(ReadOnlySpan<byte> tag, Guid owner, ReadOnlySpan<byte> ownerKey, long created, int epoch)
+    internal static byte[] SignedData(ReadOnlySpan<byte> tag, Guid owner, ReadOnlySpan<byte> ownerKey, long created, int epoch, ReadOnlySpan<byte> proof = default)
     {
-        var data = new byte[10 + tag.Length + 16 + ownerKey.Length + 12];
+        // Sem prova os bytes são os mesmos de sempre; com prova, o resumo dela entra no que se assina.
+        var data = new byte[10 + tag.Length + 16 + ownerKey.Length + 12 + (proof.IsEmpty ? 0 : 32)];
         "SFCHARTER1"u8.CopyTo(data);
         var offset = 10;
         tag.CopyTo(data.AsSpan(offset)); offset += tag.Length;
         owner.TryWriteBytes(data.AsSpan(offset, 16), bigEndian: true, out _); offset += 16;
         ownerKey.CopyTo(data.AsSpan(offset)); offset += ownerKey.Length;
         BinaryPrimitives.WriteInt64BigEndian(data.AsSpan(offset), created); offset += 8;
-        BinaryPrimitives.WriteInt32BigEndian(data.AsSpan(offset), epoch);
+        BinaryPrimitives.WriteInt32BigEndian(data.AsSpan(offset), epoch); offset += 4;
+        if (!proof.IsEmpty) SHA256.HashData(proof, data.AsSpan(offset, 32));
         return data;
+    }
+
+    /// <summary>
+    /// (1.8.3) A certidão de uma troca de dono decidida por enquete: <paramref name="initiator"/> (quem abriu a enquete) assina
+    /// com a prova dos votos no lugar da assinatura do dono anterior.
+    /// </summary>
+    public static SpaceCharter TransferByProof(ReadOnlySpan<byte> tag, SpaceCharter previous, SpaceSigner initiator, Guid newOwner, byte[] newOwnerKey, byte[] proof, DateTimeOffset now, long notBefore)
+    {
+        var created = Math.Max(Math.Max(now.ToUnixTimeMilliseconds(), notBefore), previous.Created + 1);
+        var epoch = previous.Epoch + 1;
+        return new SpaceCharter(newOwner, newOwnerKey, created, epoch, initiator.Sign(SignedData(tag, newOwner, newOwnerKey, created, epoch, proof)), proof);
     }
 
     /// <summary>A certidão da geração 0: <paramref name="signer"/> é o dono.</summary>
@@ -363,6 +386,7 @@ public sealed class SpaceCharter
         for (var i = 0; i < chain.Count; i++)
         {
             var charter = chain[i];
+            if (charter.Proof.Length > 0) return false; // troca por enquete só se confere com o estado do servidor (SpaceGovernance)
             if (charter.Epoch != i || charter.Owner == Guid.Empty || !SpaceSigner.IsValidPublicKey(charter.OwnerKey) || charter.Created <= 0) return false;
             var signer = i == 0 ? charter.OwnerKey : chain[i - 1].OwnerKey;
             if (i > 0 && charter.Created <= chain[i - 1].Created) return false;
@@ -382,20 +406,34 @@ public sealed class SpaceCharter
 
     public byte[] ToBytes()
     {
-        var bytes = new byte[WireBytes];
+        var bytes = new byte[WireLength];
         Write(bytes);
+        if (Proof.Length > 0)
+        {
+            BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(WireBytes), (ushort)Proof.Length);
+            Proof.CopyTo(bytes, WireBytes + 2);
+        }
         return bytes;
     }
 
     public static SpaceCharter? Read(ReadOnlySpan<byte> data)
     {
-        if (data.Length != WireBytes) return null;
+        if (data.Length < WireBytes) return null;
+        byte[] proof = [];
+        if (data.Length > WireBytes)
+        {
+            if (data.Length < WireBytes + 3) return null;
+            var length = BinaryPrimitives.ReadUInt16BigEndian(data[WireBytes..]);
+            if (length == 0 || length > GovernanceEntry.MaxPayloadBytes || data.Length != WireBytes + 2 + length) return null;
+            proof = data.Slice(WireBytes + 2, length).ToArray();
+            data = data[..WireBytes];
+        }
         var owner = new Guid(data[..16], bigEndian: true);
         var key = data.Slice(16, SpaceSigner.PublicKeyBytes).ToArray();
         var created = BinaryPrimitives.ReadInt64BigEndian(data[(16 + SpaceSigner.PublicKeyBytes)..]);
         var epoch = BinaryPrimitives.ReadInt32BigEndian(data[(24 + SpaceSigner.PublicKeyBytes)..]);
         var signature = data[(28 + SpaceSigner.PublicKeyBytes)..].ToArray();
-        return owner == Guid.Empty || !SpaceSigner.IsValidPublicKey(key) || epoch < 0 ? null : new SpaceCharter(owner, key, created, epoch, signature);
+        return owner == Guid.Empty || !SpaceSigner.IsValidPublicKey(key) || epoch < 0 ? null : new SpaceCharter(owner, key, created, epoch, signature, proof);
     }
 }
 
@@ -950,7 +988,11 @@ public sealed class SpaceGovernance
         var chain = new List<SpaceCharter>();
         foreach (var text in data.Charters)
             if (Decode(text) is { } bytes && SpaceCharter.Read(bytes) is { } charter) chain.Add(charter);
-        if (SpaceCharter.IsValidChain(_tag, chain) && (ExpectedOwner is null || ExpectedOwner.Matches(chain[0]))) _charters.AddRange(chain);
+        // As certidões de sempre conferem sozinhas; as seguintes (e as trocas por enquete) dependem dos registros guardados.
+        var plain = chain.TakeWhile(c => c.Proof.Length == 0).ToList();
+        var rest = chain.Skip(plain.Count).ToList();
+        if (SpaceCharter.IsValidChain(_tag, plain) && (ExpectedOwner is null || ExpectedOwner.Matches(chain[0]))) _charters.AddRange(plain);
+        else rest.Clear();
         var entries = data.Entries.Select(Decode).OfType<byte[]>().Select(b => GovernanceEntry.FromBytes(b)).OfType<GovernanceEntry>().ToList();
         lock (_gate)
         {
@@ -958,6 +1000,8 @@ public sealed class SpaceGovernance
             // Guardados: entram sem o filtro de quem pode mandar agora (o cálculo decide o que vale).
             foreach (var entry in entries) Store(entry);
             Recompute();
+            foreach (var next in rest)
+                if (!TryExtend(next)) break;
         }
     }
 
@@ -1084,6 +1128,70 @@ public sealed class SpaceGovernance
     public void DismissConflict()
     {
         lock (_gate) _conflict = null;
+    }
+
+    /// <summary>
+    /// (1.8.3) Uma geração da corrente que chegou sozinha (as que vêm depois de uma troca por enquete não cabem na corrente
+    /// inteira). Entra só se continua a nossa e se confere: assinatura do dono anterior, ou a prova da enquete olhando o
+    /// servidor como está. true quando entrou.
+    /// </summary>
+    public bool MergeCharterStep(SpaceCharter next)
+    {
+        lock (_gate)
+        {
+            if (!TryExtend(next)) return false;
+        }
+        Changed?.Invoke();
+        bool waiting;
+        lock (_gate) waiting = _waiting.Count > 0;
+        if (waiting) Merge([], DateTimeOffset.UtcNow);
+        return true;
+    }
+
+    /// <summary>Acrescenta a geração seguinte da corrente, se ela confere (chamar com o lock).</summary>
+    private bool TryExtend(SpaceCharter next)
+    {
+        if (_charters.Count == 0 || _charters.Count >= MaxCharterChain) return false;
+        var previous = _charters[^1];
+        if (next.Epoch != previous.Epoch + 1 || next.Created <= previous.Created || next.Owner == Guid.Empty || !SpaceSigner.IsValidPublicKey(next.OwnerKey)) return false;
+        if (next.Proof.Length == 0)
+        {
+            if (!SpaceSigner.Verify(previous.OwnerKey, SpaceCharter.SignedData(_tag, next.Owner, next.OwnerKey, next.Created, next.Epoch), next.Signature)) return false;
+        }
+        else
+        {
+            if (AdminPolls.ProofAuthor(next.Proof) is not { } author) return false;
+            var tag = _tag;
+            if (!AdminPolls.VerifyProof(tag, next.Proof, author, next.Created, _state,
+                    key => SpaceSigner.Verify(key, SpaceCharter.SignedData(tag, next.Owner, next.OwnerKey, next.Created, next.Epoch, next.Proof), next.Signature), out var spec)) return false;
+            if (spec.Action != AdminAction.TransferOwner || spec.Target != next.Owner || _state.KeyOf(next.Owner) is not { } known || !known.AsSpan().SequenceEqual(next.OwnerKey)) return false;
+        }
+        _charters.Add(next);
+        Recompute();
+        return true;
+    }
+
+    /// <summary>
+    /// (1.8.3) Passa o servidor para a pessoa escolhida numa enquete que passou (mesmo que o dono tenha votado contra). Quem
+    /// abriu a enquete assina a certidão nova com a prova dos votos; todo PC confere a prova antes de aceitar.
+    /// </summary>
+    public SpaceCharter? TransferByPoll(SpaceSigner signer, Guid self, AdminPoll poll, DateTimeOffset now, out string? problem)
+    {
+        problem = null;
+        if (poll.Initiator != self || poll.Spec.Action != AdminAction.TransferOwner) { problem = "Só quem abriu a enquete de troca de dono assina o resultado."; return null; }
+        if (AdminPolls.BuildProof(poll) is not { } proof) { problem = "A enquete ainda não passou."; return null; }
+        SpaceCharter next;
+        lock (_gate)
+        {
+            if (_charters.Count == 0) { problem = "Este servidor ainda não tem dono."; return null; }
+            if (_charters.Count >= MaxCharterChain) { problem = "Este servidor já foi transferido vezes demais."; return null; }
+            if (_state.KeyOf(self) is not { } bound || !bound.AsSpan().SequenceEqual(signer.PublicKey)) { problem = "Você não pode assinar isto neste servidor."; return null; }
+            if (_state.KeyOf(poll.Spec.Target) is not { } newKey) { problem = "Essa pessoa ainda não tem chave de assinatura neste servidor."; return null; }
+            next = SpaceCharter.TransferByProof(_tag, _charters[^1], signer, poll.Spec.Target, newKey, proof, now, poll.Started);
+            if (!TryExtend(next)) { problem = "A prova da enquete não foi aceita."; return null; }
+        }
+        Changed?.Invoke();
+        return next;
     }
 
     /// <summary>Este PC vira o dono (só se o servidor ainda não tem). A certidão volta para ser mandada a todos.</summary>

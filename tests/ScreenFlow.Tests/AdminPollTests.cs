@@ -400,4 +400,119 @@ public sealed class AdminPollGovernanceTests : IDisposable
         Assert.Null(_origin.ApplyPoll(Signer(_members[0]), _members[0], thin, T0.AddSeconds(20), out var notPassed));
         Assert.NotNull(notPassed);
     }
+
+    // ───────────────────────── Troca de dono por enquete ─────────────────────────
+
+    private AdminPoll PassedTransfer()
+    {
+        var who = _members[0];
+        var spec = new AdminActionSpec(AdminAction.TransferOwner, _members[1], 0);
+        var poll = new AdminPoll(Guid.NewGuid(), spec, who, T0.ToUnixTimeMilliseconds(), AdminPolls.EligibleVoterCount(_origin.State, spec), T0) { Owner = _owner };
+        // O dono vota contra (2 pontos) e os seis membros a favor (6 pontos de 8): a maioria vence o dono.
+        poll.Add(_owner, AdminPolls.SignVote(Signer(_owner), Tag, poll, _owner, false));
+        foreach (var voter in _members) poll.Add(voter, AdminPolls.SignVote(Signer(voter), Tag, poll, voter, true));
+        Assert.True(poll.Passed);
+        return poll;
+    }
+
+    [Fact]
+    public void AMajorityCanPassTheServerToSomeoneEvenIfTheOwnerVotedNo()
+    {
+        var poll = PassedTransfer();
+        var charter = _origin.TransferByPoll(Signer(poll.Initiator), poll.Initiator, poll, T0.AddSeconds(30), out var problem);
+        Assert.NotNull(charter);
+        Assert.Null(problem);
+        Assert.Equal(_members[1], _origin.State.Owner);
+        Assert.Equal(1, charter!.Epoch);
+        Assert.NotEmpty(charter.Proof);
+
+        // Outro PC recebe só a corrente de sempre (geração 0) e depois o pacote da troca.
+        var other = Create();
+        Assert.True(other.MergeCharters(_origin.Charters.Take(1).ToList()));
+        other.Merge(_origin.Entries, T0.AddSeconds(40));
+        Assert.Equal(_owner, other.State.Owner);
+        var packets = RoomPacket.GovernanceCharterSteps(_owner, _origin.Charters);
+        Assert.Single(packets);
+        Assert.True(RoomPacket.TryReadGovernance(packets[0].AsSpan(RoomPacket.HeaderSize), out var read, out _));
+        Assert.True(other.MergeCharterStep(read[0]));
+        Assert.Equal(_members[1], other.State.Owner);
+
+        // Guardar e abrir de novo mantém.
+        var reloaded = new SpaceGovernance(Tag, _origin.Export()) { PollProofValidator = KickPolls.CreateValidator(Tag) };
+        Assert.Equal(_members[1], reloaded.State.Owner);
+        Assert.Equal(2, reloaded.Charters.Count);
+    }
+
+    [Fact]
+    public void ForgedPollTransfersAreRefused()
+    {
+        var poll = PassedTransfer();
+        var real = SpaceCharter.TransferByProof(Tag, _origin.Charter!, Signer(poll.Initiator), _members[1], Signer(_members[1]).PublicKey, AdminPolls.BuildProof(poll)!, T0.AddSeconds(30), poll.Started);
+        var other = Create();
+        other.MergeCharters(_origin.Charters.Take(1).ToList());
+        other.Merge(_origin.Entries, T0.AddSeconds(40));
+
+        // Outro dono com a prova da enquete de outra pessoa.
+        var wrongOwner = SpaceCharter.TransferByProof(Tag, _origin.Charter!, Signer(poll.Initiator), _members[2], Signer(_members[2]).PublicKey, real.Proof, T0.AddSeconds(30), poll.Started);
+        Assert.False(other.MergeCharterStep(wrongOwner));
+        // Prova adulterada.
+        var bad = (byte[])real.Proof.Clone();
+        bad[^3] ^= 1;
+        Assert.False(other.MergeCharterStep(new SpaceCharter(real.Owner, real.OwnerKey, real.Created, real.Epoch, real.Signature, bad)));
+        // Assinatura de quem não abriu a enquete.
+        var impostor = SpaceCharter.TransferByProof(Tag, _origin.Charter!, Signer(_members[3]), _members[1], Signer(_members[1]).PublicKey, real.Proof, T0.AddSeconds(30), poll.Started);
+        Assert.False(other.MergeCharterStep(impostor));
+        // Chave de dono que não é a registrada para essa pessoa.
+        var wrongKey = SpaceCharter.TransferByProof(Tag, _origin.Charter!, Signer(poll.Initiator), _members[1], Signer(_members[4]).PublicKey, real.Proof, T0.AddSeconds(30), poll.Started);
+        Assert.False(other.MergeCharterStep(wrongKey));
+        // Sem prova e sem assinatura do dono.
+        var fake = new SpaceCharter(_members[1], Signer(_members[1]).PublicKey, real.Created, 1, new byte[64]);
+        Assert.False(other.MergeCharterStep(fake));
+        Assert.Equal(_owner, other.State.Owner);
+        // A verdadeira entra.
+        Assert.True(other.MergeCharterStep(real));
+        Assert.Equal(_members[1], other.State.Owner);
+    }
+
+    [Fact]
+    public void ANormalTransferStillWorksBeforeAndAfterAPollTransfer()
+    {
+        var other = Create();
+        Assert.NotNull(_origin.Transfer(Signer(_owner), _owner, _members[5], Signer(_members[5]).PublicKey, T0.AddSeconds(10), out var problem));
+        Assert.Null(problem);
+        Assert.Equal(_members[5], _origin.State.Owner);
+        Assert.True(other.MergeCharters(_origin.Charters));
+        Assert.Equal(_members[5], other.State.Owner);
+        // O novo dono registra de novo as chaves (o que o dono anterior assinou deixa de valer, como sempre).
+        foreach (var id in _members.Where(m => m != _members[5]).Append(_owner))
+            Assert.NotNull(_origin.SetMemberRoles(Signer(_members[5]), _members[5], id, Signer(id).PublicKey, [], T0.AddSeconds(20), out _));
+
+        // Depois de uma troca por enquete, o novo dono ainda pode passar o servidor adiante com a própria assinatura.
+        var poll = PassedTransferFor(_origin, _members[5]);
+        Assert.NotNull(_origin.TransferByPoll(Signer(poll.Initiator), poll.Initiator, poll, T0.AddSeconds(60), out var pollProblem));
+        Assert.Null(pollProblem);
+        var newOwner = _origin.State.Owner!.Value;
+        Assert.NotNull(_origin.Transfer(Signer(newOwner), newOwner, _members[3], Signer(_members[3]).PublicKey, T0.AddSeconds(90), out var again));
+        Assert.Null(again);
+        Assert.Equal(_members[3], _origin.State.Owner);
+        Assert.Equal(4, _origin.Charters.Count);
+
+        var reloaded = new SpaceGovernance(Tag, _origin.Export());
+        Assert.Equal(_members[3], reloaded.State.Owner);
+    }
+
+    /// <summary>Uma enquete de troca de dono num servidor cujo dono (agora) é <paramref name="currentOwner"/>.</summary>
+    private AdminPoll PassedTransferFor(SpaceGovernance governance, Guid currentOwner)
+    {
+        var state = governance.State;
+        var voters = _members.Concat([_owner]).Where(m => m != currentOwner && state.KeyOf(m) is not null).ToList();
+        var target = voters.First(v => v != _members[3] && v != _members[0]);
+        var spec = new AdminActionSpec(AdminAction.TransferOwner, target, 0);
+        var poll = new AdminPoll(Guid.NewGuid(), spec, voters[0], T0.AddSeconds(50).ToUnixTimeMilliseconds(), AdminPolls.EligibleVoterCount(state, spec), T0.AddSeconds(50)) { Owner = currentOwner };
+        poll.Add(voters[0], AdminPolls.SignVote(Signer(voters[0]), Tag, poll, voters[0], true));
+        foreach (var voter in voters.Skip(1).Append(currentOwner).Where(v => state.KeyOf(v) is not null))
+            poll.Add(voter, AdminPolls.SignVote(Signer(voter), Tag, poll, voter, true));
+        Assert.True(poll.Passed);
+        return poll;
+    }
 }

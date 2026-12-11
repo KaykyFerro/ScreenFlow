@@ -327,6 +327,10 @@ public static class AdminPolls
         return proof;
     }
 
+    /// <summary>Quem abriu a enquete (o primeiro voto da prova), ou null se a prova não tem o formato.</summary>
+    public static Guid? ProofAuthor(byte[] proof)
+        => proof.Length >= ProofHeaderBytes + VoteBytes && proof[0] == 'A' && proof[1] == '1' ? new Guid(proof.AsSpan(ProofHeaderBytes, 16), bigEndian: true) : null;
+
     /// <summary>O pedido que a prova diz (sem conferir mais nada), ou null se a prova não é de uma enquete de administração.</summary>
     public static AdminActionSpec? SpecOf(byte[] proof)
         => proof.Length >= ProofHeaderBytes && proof[0] == 'A' && proof[1] == '1' ? AdminActionSpec.Read(proof.AsSpan(28, AdminActionSpec.WireBytes)) : null;
