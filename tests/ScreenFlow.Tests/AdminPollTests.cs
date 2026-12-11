@@ -1,146 +1,260 @@
+using System.Text;
 using ScreenFlow.Core.Room;
 using Xunit;
 
 namespace ScreenFlow.Tests;
 
-/// <summary>(1.8.3) Enquetes de administração: peso do dono, prazo de 1 minuto, empate pelo lado do dono e validação das ações.</summary>
-public sealed class AdminPollTests
+/// <summary>(1.8.3) Enquetes de administração: pontos 2/1, maioria dos pontos de quem pode votar, empate pelo dono, prova conferível por qualquer PC.</summary>
+public sealed class AdminPollTests : IDisposable
 {
-    private static readonly Guid Owner = Guid.NewGuid(), Ana = Guid.NewGuid(), Bia = Guid.NewGuid(), Caio = Guid.NewGuid(), Dani = Guid.NewGuid();
-    private static readonly Guid[] Members = [Owner, Ana, Bia, Caio, Dani];
+    private static readonly byte[] Tag = Enumerable.Range(1, RoomKeys.TagBytes).Select(i => (byte)i).ToArray();
     private static readonly DateTimeOffset T0 = new(2026, 12, 11, 20, 0, 0, TimeSpan.Zero);
-    private static readonly AdminActionSpec MuteCaio = new(AdminAction.MuteVoice, Caio, TimeSpan.FromMinutes(5));
 
-    private static AdminPoll Open(AdminActionSpec? spec = null, Guid? initiator = null)
+    private readonly Dictionary<Guid, SpaceSigner> _signers = [];
+    private readonly Guid _owner = Guid.NewGuid();
+    private readonly List<Guid> _members = [];
+    private readonly SpaceGovernance _governance;
+
+    public AdminPollTests()
     {
-        var book = new AdminPollBook();
-        var poll = book.Start(Guid.NewGuid(), spec ?? MuteCaio, initiator ?? Ana, Owner, Members, T0, out var problem);
+        var ownerSigner = Signer(_owner);
+        _governance = new SpaceGovernance(Tag);
+        Assert.NotNull(_governance.Claim(ownerSigner, _owner, T0, out var problem));
         Assert.Null(problem);
-        return Assert.IsType<AdminPoll>(poll);
+        for (var i = 0; i < 6; i++) AddMember();
+    }
+
+    public void Dispose() { foreach (var signer in _signers.Values) signer.Dispose(); }
+
+    private SpaceSigner Signer(Guid id) => _signers.TryGetValue(id, out var s) ? s : _signers[id] = SpaceSigner.Create();
+
+    private Guid AddMember()
+    {
+        var id = Guid.NewGuid();
+        Assert.NotNull(_governance.SetMemberRoles(Signer(_owner), _owner, id, Signer(id).PublicKey, [], T0, out var problem));
+        Assert.Null(problem);
+        _members.Add(id);
+        return id;
+    }
+
+    private SpaceGovernanceState State => _governance.State;
+
+    private AdminPoll Open(AdminAction action, Guid? target = null, int seconds = 300, Guid? initiator = null, int? eligible = null, SpaceGovernanceState? state = null)
+    {
+        var who = initiator ?? _members[0];
+        var spec = new AdminActionSpec(action, target ?? _members[1], AdminPolls.NeedsDuration(action) ? seconds : 0);
+        var snapshot = state ?? State;
+        var count = eligible ?? AdminPolls.EligibleVoterCount(snapshot, spec);
+        var id = Guid.NewGuid();
+        var started = T0.ToUnixTimeMilliseconds();
+        var vote = new AdminVote(true, Signer(who).Sign(AdminPolls.VoteData(Tag, id, spec, started, who, true)));
+        var poll = new AdminPoll(id, spec, who, started, count, T0) { Owner = _owner };
+        poll.Add(who, vote);
+        return poll;
+    }
+
+    private void Cast(AdminPoll poll, Guid voter, bool yes)
+        => Assert.True(poll.Add(voter, AdminPolls.SignVote(Signer(voter), Tag, poll, voter, yes)));
+
+    [Fact]
+    public void TheOwnersVoteIsWorthTwoAndTheTotalCountsEveryoneWhoCouldVote()
+    {
+        var poll = Open(AdminAction.MuteVoice);                   // alvo _members[1] não vota: 6 membros - 1 + dono = 6
+        Assert.Equal(6, poll.Eligible);
+        Assert.Equal(7, poll.TotalPoints);                        // 6 pessoas + 1 ponto extra do dono
+        Assert.Equal(1, poll.YesPoints);
+        Cast(poll, _owner, true);
+        Assert.Equal(3, poll.YesPoints);
+        Assert.False(poll.Passed);                                // 3 de 7: precisa de mais de 3,5
+        Cast(poll, _members[2], true);
+        Assert.True(poll.Passed);                                 // 4 de 7
     }
 
     [Fact]
-    public void TheInitiatorVotesYesAndTheWindowIsOneMinute()
+    public void ANoVoteNeverBlocksAProvableMajority()
     {
-        var poll = Open();
-        Assert.Equal(true, poll.VoteOf(Ana));
-        Assert.Equal(TimeSpan.FromMinutes(1), AdminPolls.Window);
-        Assert.Equal(AdminPollOutcome.Open, poll.Result(Owner, T0.AddSeconds(59)).Outcome);
-        Assert.NotEqual(AdminPollOutcome.Open, poll.Result(Owner, T0.AddSeconds(60)).Outcome);
+        var poll = Open(AdminAction.BanChat);
+        Cast(poll, _members[2], true);
+        Cast(poll, _members[3], false);
+        Cast(poll, _members[4], true);
+        Cast(poll, _members[5], true);                            // sim: 4 pontos de 7 (os "não" nem entram)
+        Assert.True(poll.Passed);
+        Assert.NotNull(AdminPolls.BuildProof(poll));
     }
 
     [Fact]
-    public void TheOwnersVoteIsWorthTwoPoints()
+    public void AnExactTieIsWonByTheOwnersYesAndOnlyByIt()
     {
-        var poll = Open();
-        Assert.True(poll.Vote(Owner, false, Owner, T0.AddSeconds(5)));
-        Assert.True(poll.Vote(Bia, true, Owner, T0.AddSeconds(6)));
-        var result = poll.Result(Owner, T0.AddSeconds(61));
-        // sim: Ana + Bia = 2 pontos; não: dono = 2 pontos. Empate, e o dono votou não.
-        Assert.Equal((2, 2), (result.YesPoints, result.NoPoints));
-        Assert.Equal(AdminPollOutcome.Rejected, result.Outcome);
+        // Total par: 7 pessoas que votam (6 membros + dono, alvo fora = 6... ajusta com mais um membro).
+        AddMember();
+        var poll = Open(AdminAction.MuteChat);                    // 7 membros - alvo + dono = 7 pessoas, total 8
+        Assert.Equal(8, poll.TotalPoints);
+        Cast(poll, _members[2], true);
+        Cast(poll, _members[3], true);                            // 3 de 8
+        Assert.False(poll.Passed);
+        Cast(poll, _owner, true);                                 // 5 de 8: já é maioria
+        Assert.True(poll.Passed);
+
+        var tie = Open(AdminAction.MuteChat);
+        Cast(tie, _members[2], true);
+        Cast(tie, _members[3], true);
+        Cast(tie, _members[4], true);                             // 4 de 8: empate, o dono não votou
+        Assert.False(tie.Passed);
+        Cast(tie, _owner, false);
+        Assert.False(tie.Passed);
+        Assert.Equal(AdminPollOutcome.Open, tie.OutcomeAt(T0.AddSeconds(5)));      // ainda dá para vir mais "sim"
+        Assert.Equal(AdminPollOutcome.Expired, tie.OutcomeAt(T0.AddSeconds(61)));  // e no fim do prazo não mudou nada
+
+        var ownerTie = Open(AdminAction.MuteChat);               // sim: iniciador (1) + dono (2) + 1 = 4 de 8
+        Cast(ownerTie, _owner, true);
+        Cast(ownerTie, _members[2], true);
+        Assert.True(ownerTie.Passed);
     }
 
     [Fact]
-    public void ATieGoesToTheSideTheOwnerIsOn()
+    public void NoOneDecidesAlone()
     {
-        var poll = Open();
-        poll.Vote(Owner, true, Owner, T0.AddSeconds(5));       // sim: 1 + 2 = 3
-        poll.Vote(Bia, false, Owner, T0.AddSeconds(6));
-        poll.Vote(Dani, false, Owner, T0.AddSeconds(7));       // não: 2... mais um para empatar
-        poll.Vote(Caio, true, Owner, T0.AddSeconds(8)); // o alvo não vota
-        var result = poll.Result(Owner, T0.AddSeconds(61));
-        Assert.Equal(3, result.YesPoints);
-        Assert.Equal(2, result.NoPoints);
-        Assert.Equal(AdminPollOutcome.Passed, result.Outcome);
+        var small = new SpaceGovernance(Tag);
+        small.Claim(Signer(_owner), _owner, T0, out _);
+        var a = Guid.NewGuid();
+        small.SetMemberRoles(Signer(_owner), _owner, a, Signer(a).PublicKey, [], T0, out _);
+        var target = Guid.NewGuid();
+        small.SetMemberRoles(Signer(_owner), _owner, target, Signer(target).PublicKey, [], T0, out _);
+        // Só o membro e o dono podem votar (o alvo fica de fora): 2 pessoas, 3 pontos.
+        Assert.Equal(2, AdminPolls.EligibleVoterCount(small.State, new AdminActionSpec(AdminAction.MuteVoice, target, 300)));
+        var poll = Open(AdminAction.MuteVoice, target, initiator: a, state: small.State);
+        Assert.False(poll.Passed, "um voto só (1 de 3 pontos, 1 votante) não passa");
+        Cast(poll, _owner, true);
+        Assert.True(poll.Passed);
     }
 
     [Fact]
-    public void ExactTieFollowsTheOwnerAndWithoutTheOwnerVoteItIsRejected()
+    public void RejectedWhenEvenAllMissingYesVotesWouldNotBeEnough()
     {
-        var poll = Open();                                      // Ana: sim
-        poll.Vote(Bia, false, Owner, T0.AddSeconds(5));         // 1 x 1
-        var noOwner = poll.Result(Owner, T0.AddSeconds(61));
-        Assert.Equal((1, 1, AdminPollOutcome.Rejected), (noOwner.YesPoints, noOwner.NoPoints, noOwner.Outcome));
-        Assert.Contains("dono", noOwner.Reason);
-
-        var tied = Open(new AdminActionSpec(AdminAction.TransferOwner, Bia));
-        tied.Vote(Dani, false, Owner, T0.AddSeconds(2));
-        tied.Vote(Caio, false, Owner, T0.AddSeconds(3));        // sim 1 (Ana), não 2
-        tied.Vote(Owner, true, Owner, T0.AddSeconds(4));        // sim 3, não 2
-        Assert.Equal(AdminPollOutcome.Passed, tied.Result(Owner, T0.AddSeconds(61)).Outcome);
-        var ownerNo = Open();
-        ownerNo.Vote(Bia, true, Owner, T0.AddSeconds(2));       // sim 2 (Ana, Bia)
-        ownerNo.Vote(Owner, false, Owner, T0.AddSeconds(3));    // não 2
-        var r = ownerNo.Result(Owner, T0.AddSeconds(61));
-        Assert.Equal((2, 2, AdminPollOutcome.Rejected), (r.YesPoints, r.NoPoints, r.Outcome));
-        Assert.Contains("lado do dono", r.Reason);
+        var poll = Open(AdminAction.MuteVoice);
+        Cast(poll, _owner, false);                                // dono disse não: 2 pontos fora
+        Cast(poll, _members[2], false);
+        Cast(poll, _members[3], false);                           // 4 pontos não de 7: não dá mais
+        Assert.Equal(AdminPollOutcome.Rejected, poll.OutcomeAt(T0.AddSeconds(10)));
+        Assert.Equal(AdminPollOutcome.Open, Open(AdminAction.MuteVoice).OutcomeAt(T0.AddSeconds(10)));
+        Assert.Equal(AdminPollOutcome.Expired, Open(AdminAction.MuteVoice).OutcomeAt(T0.AddSeconds(61)));
     }
 
     [Fact]
-    public void TooFewVotesIsNoQuorumAndAFullHouseClosesEarly()
+    public void AValidProofIsAcceptedByAnyPcAndIgnoresMissingNoVotes()
     {
-        var poll = Open();                                      // só Ana
-        Assert.Equal(AdminPollOutcome.NoQuorum, poll.Result(Owner, T0.AddSeconds(61)).Outcome);
-        // Todos os que podem votar (o alvo não) votaram: acaba antes do prazo.
-        poll.Vote(Owner, true, Owner, T0.AddSeconds(1));
-        poll.Vote(Bia, true, Owner, T0.AddSeconds(2));
-        Assert.Equal(AdminPollOutcome.Open, poll.Result(Owner, T0.AddSeconds(3)).Outcome);
-        poll.Vote(Dani, false, Owner, T0.AddSeconds(4));
-        Assert.Equal(AdminPollOutcome.Passed, poll.Result(Owner, T0.AddSeconds(5)).Outcome);
-        Assert.False(poll.Vote(Caio, false, Owner, T0.AddSeconds(6)), "o alvo não vota e a enquete já acabou");
+        var poll = Open(AdminAction.VoiceTimeout);
+        Cast(poll, _owner, true);
+        Cast(poll, _members[2], true);
+        Cast(poll, _members[3], false);                           // o "não" fica fora da prova
+        var proof = AdminPolls.BuildProof(poll)!;
+        Assert.NotNull(proof);
+        var signer = Signer(poll.Initiator);
+        var version = T0.ToUnixTimeMilliseconds() + 20_000;
+        Assert.True(AdminPolls.VerifyProof(Tag, proof, poll.Initiator, version, State, key => key.AsSpan().SequenceEqual(signer.PublicKey), out var spec));
+        Assert.Equal(poll.Spec, spec);
     }
 
     [Fact]
-    public void VotesAreOncePerPersonAndNotAfterTheDeadline()
+    public void ForgedOrAlteredProofsAreRefused()
     {
-        var poll = Open();
-        Assert.False(poll.Vote(Ana, false, Owner, T0.AddSeconds(2)));
-        Assert.False(poll.Vote(Caio, true, Owner, T0.AddSeconds(2)));
-        Assert.False(poll.Vote(Guid.NewGuid(), true, Owner, T0.AddSeconds(2)));
-        Assert.False(poll.Vote(Bia, true, Owner, T0.AddSeconds(61)));
-    }
+        var poll = Open(AdminAction.MuteVoice);
+        Cast(poll, _owner, true);
+        Cast(poll, _members[2], true);
+        var proof = AdminPolls.BuildProof(poll)!;
+        var signer = Signer(poll.Initiator);
+        bool Check(byte[] p, long? at = null, Guid? author = null, SpaceGovernanceState? state = null)
+            => AdminPolls.VerifyProof(Tag, p, author ?? poll.Initiator, at ?? T0.ToUnixTimeMilliseconds() + 5000, state ?? State, k => k.AsSpan().SequenceEqual(signer.PublicKey), out _);
+        Assert.True(Check(proof));
 
-    [Theory]
-    [InlineData(AdminAction.MuteVoice, null, 5, null, "Escolha uma pessoa.")]
-    [InlineData(AdminAction.LockChannel, null, 5, "x", "Esta ação não tem texto.")]
-    [InlineData(AdminAction.RenameServer, null, null, "", "Falta o texto (até 64 caracteres).")]
-    [InlineData(AdminAction.SlowMode, null, 0, null, "A duração tem de ficar entre 1 minuto e 24 horas.")]
-    [InlineData(AdminAction.BanChat, "caio", 2000, null, "A duração tem de ficar entre 1 minuto e 24 horas.")]
-    [InlineData(AdminAction.PinMessage, "caio", null, "id", "Esta ação não tem pessoa como alvo.")]
-    public void MalformedRequestsAreRefused(AdminAction action, string? who, int? minutes, string? text, string expected)
-    {
-        var target = who == "caio" ? Caio : (Guid?)null;
-        var spec = new AdminActionSpec(action, target, minutes is { } m ? TimeSpan.FromMinutes(m) : null, text);
-        Assert.Equal(expected, AdminPolls.Validate(spec, Ana, Owner, Members));
+        // Troca do alvo: as assinaturas dos votos eram de outro pedido.
+        var other = (byte[])proof.Clone();
+        _members[3].TryWriteBytes(other.AsSpan(28 + 1, 16), bigEndian: true, out _);
+        Assert.False(Check(other));
+        // Duração mudada.
+        var longer = (byte[])proof.Clone();
+        longer[28 + 1 + 16 + 3] ^= 0x7F;
+        Assert.False(Check(longer));
+        // Assinatura adulterada.
+        var bad = (byte[])proof.Clone();
+        bad[^1] ^= 1;
+        Assert.False(Check(bad));
+        // Voto repetido (mesmo votante duas vezes) não soma pontos.
+        var voteBytes = 16 + SpaceSigner.SignatureBytes;
+        var dup = proof[..^voteBytes].Concat(proof.AsSpan(proof.Length - 2 * voteBytes, voteBytes).ToArray()).ToArray();
+        Assert.False(Check(dup));
+        // Prova velha demais, ou assinada antes de abrir.
+        Assert.False(Check(proof, T0.ToUnixTimeMilliseconds() + (long)AdminPolls.SignWindow.TotalMilliseconds + 1));
+        Assert.False(Check(proof, T0.ToUnixTimeMilliseconds() - 1));
+        // Outro autor (não foi quem abriu).
+        Assert.False(Check(proof, author: _members[2]));
+        // Votos a menos do que bastam.
+        var thin = Open(AdminAction.MuteVoice);
+        Cast(thin, _owner, true);                                 // 3 de 7: não passa
+        Assert.Null(AdminPolls.BuildProof(thin));
+        // Etiqueta de outro servidor.
+        Assert.False(AdminPolls.VerifyProof(Enumerable.Repeat((byte)9, RoomKeys.TagBytes).ToArray(), proof, poll.Initiator, T0.ToUnixTimeMilliseconds() + 5000, State, _ => true, out _));
     }
 
     [Fact]
-    public void TheOwnerCannotBeTargetedByPunishmentsButCanBeGivenTheServerAway()
+    public void AProofFailsWhenTheElectorateDoesNotMatch()
     {
-        Assert.NotNull(AdminPolls.Validate(new AdminActionSpec(AdminAction.Kick, Owner, TimeSpan.FromHours(1)), Ana, Owner, Members));
-        Assert.NotNull(AdminPolls.Validate(new AdminActionSpec(AdminAction.TransferOwner, Owner), Ana, Owner, Members));
-        Assert.Null(AdminPolls.Validate(new AdminActionSpec(AdminAction.TransferOwner, Bia), Ana, Owner, Members));
-        Assert.NotNull(AdminPolls.Validate(new AdminActionSpec(AdminAction.MuteVoice, Ana, TimeSpan.FromMinutes(5)), Ana, Owner, Members));
-        Assert.NotNull(AdminPolls.Validate(new AdminActionSpec(AdminAction.MuteVoice, Guid.NewGuid(), TimeSpan.FromMinutes(5)), Ana, Owner, Members));
+        var poll = Open(AdminAction.MuteVoice, eligible: 3);      // diz 3 eleitores, mas o servidor tem 6
+        Cast(poll, _owner, true);
+        var proof = AdminPolls.BuildProof(poll)!;
+        Assert.NotNull(proof);
+        var signer = Signer(poll.Initiator);
+        Assert.False(AdminPolls.VerifyProof(Tag, proof, poll.Initiator, T0.ToUnixTimeMilliseconds() + 1000, State, k => k.AsSpan().SequenceEqual(signer.PublicKey), out _));
     }
 
     [Fact]
-    public void TheBookEnforcesCooldownDuplicatesAndTheOpenLimit()
+    public void RulesAboutWhoCanBeTheTarget()
+    {
+        var me = _members[0];
+        Assert.Null(AdminPolls.CanStart(State, me, new AdminActionSpec(AdminAction.MuteVoice, _members[1], 300)));
+        Assert.NotNull(AdminPolls.CanStart(State, me, new AdminActionSpec(AdminAction.MuteVoice, _owner, 300)));          // dono
+        Assert.NotNull(AdminPolls.CanStart(State, me, new AdminActionSpec(AdminAction.Kick, me, 300)));                    // a si mesmo
+        Assert.Null(AdminPolls.CanStart(State, me, new AdminActionSpec(AdminAction.MuteVoice, Guid.NewGuid(), 300)));      // quem ainda não tem chave pode ser alvo (só não vota)
+        Assert.NotNull(AdminPolls.CanStart(State, me, new AdminActionSpec(AdminAction.TransferOwner, Guid.NewGuid(), 0))); // mas só recebe o servidor quem tem chave
+        Assert.NotNull(AdminPolls.CanStart(State, me, new AdminActionSpec(AdminAction.MuteVoice, _members[1], 10)));       // curto
+        Assert.NotNull(AdminPolls.CanStart(State, me, new AdminActionSpec(AdminAction.Kick, _members[1], 90000)));         // longo
+        Assert.NotNull(AdminPolls.CanStart(State, me, new AdminActionSpec(AdminAction.TransferOwner, _owner, 0)));        // já é dono
+        Assert.NotNull(AdminPolls.CanStart(State, me, new AdminActionSpec(AdminAction.TransferOwner, _members[1], 300))); // sem duração
+        Assert.Null(AdminPolls.CanStart(State, me, new AdminActionSpec(AdminAction.TransferOwner, _members[1], 0)));
+        Assert.NotNull(AdminPolls.CanStart(State, Guid.NewGuid(), new AdminActionSpec(AdminAction.MuteVoice, _members[1], 300))); // desconhecido
+    }
+
+    [Fact]
+    public void ABookKeepsOnlyValidSignedPollsWithCooldownAndLimits()
     {
         var book = new AdminPollBook();
-        Assert.NotNull(book.Start(Guid.NewGuid(), MuteCaio, Ana, Owner, Members, T0, out _));
-        Assert.Null(book.Start(Guid.NewGuid(), new AdminActionSpec(AdminAction.BanChat, Caio, TimeSpan.FromMinutes(5)), Ana, Owner, Members, T0.AddSeconds(5), out var cooldown));
-        Assert.Contains("Espere", cooldown);
-        Assert.Null(book.Start(Guid.NewGuid(), MuteCaio, Bia, Owner, Members, T0.AddSeconds(5), out var same));
+        var me = _members[0];
+        var spec = new AdminActionSpec(AdminAction.MuteVoice, _members[1], 300);
+        var eligible = AdminPolls.EligibleVoterCount(State, spec);
+        var started = T0.ToUnixTimeMilliseconds();
+        AdminVote Sign(Guid id, AdminActionSpec s, Guid who, bool yes = true) => new(yes, Signer(who).Sign(AdminPolls.VoteData(Tag, id, s, started, who, yes)));
+
+        var id = Guid.NewGuid();
+        Assert.Null(book.Start(State, Tag, me, id, spec, started, eligible, new AdminVote(true, new byte[64]), T0, out var forged));
+        Assert.Equal("O voto de quem abriu não confere.", forged);
+        var poll = book.Start(State, Tag, me, id, spec, started, eligible, Sign(id, spec, me), T0, out var problem);
+        Assert.NotNull(poll);
+        Assert.Null(problem);
+
+        var banId = Guid.NewGuid();
+        var ban = spec with { Action = AdminAction.BanChat };
+        Assert.Null(book.Start(State, Tag, me, banId, ban, started, eligible, Sign(banId, ban, me), T0.AddSeconds(5), out var cooldown));
+        Assert.StartsWith("Espere", cooldown);
+        var twin = Guid.NewGuid();
+        Assert.Null(book.Start(State, Tag, _members[2], twin, spec, started, eligible, Sign(twin, spec, _members[2]), T0.AddSeconds(5), out var same));
         Assert.Contains("igual", same);
-        var kinds = new[] { AdminAction.BanChat, AdminAction.MuteChat, AdminAction.VoiceTimeout };
-        var starters = new[] { Bia, Caio, Dani };
-        for (var i = 0; i < kinds.Length; i++)
-            Assert.NotNull(book.Start(Guid.NewGuid(), new AdminActionSpec(kinds[i], Ana == starters[i] ? Bia : Ana, TimeSpan.FromMinutes(5)), starters[i], Owner, Members, T0.AddSeconds(10 + i), out _));
-        Assert.Null(book.Start(Guid.NewGuid(), new AdminActionSpec(AdminAction.SlowMode, null, TimeSpan.FromMinutes(5)), Owner, Owner, Members, T0.AddSeconds(20), out var tooMany));
-        Assert.Contains("demais", tooMany);
-        // Passado o prazo, abre outra.
-        Assert.NotNull(book.Start(Guid.NewGuid(), new AdminActionSpec(AdminAction.SlowMode, null, TimeSpan.FromMinutes(5)), Owner, Owner, Members, T0.AddSeconds(70), out _));
+
+        // Votos: assinatura trocada, repetido e quem não pode votar (o alvo).
+        Assert.False(book.Vote(State, Tag, id, _members[3], started, new AdminVote(true, new byte[64]), T0.AddSeconds(2)));
+        Assert.False(book.Vote(State, Tag, id, _members[1], started, Sign(id, spec, _members[1]), T0.AddSeconds(2)));
+        Assert.True(book.Vote(State, Tag, id, _members[3], started, Sign(id, spec, _members[3]), T0.AddSeconds(2)));
+        Assert.False(book.Vote(State, Tag, id, _members[3], started, Sign(id, spec, _members[3]), T0.AddSeconds(3)));
+        Assert.False(book.Vote(State, Tag, id, _members[4], started, Sign(id, spec, _members[4]), T0.AddSeconds(61)));
+        Assert.Equal(2, poll!.Voters);
     }
 }
