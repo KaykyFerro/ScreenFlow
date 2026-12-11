@@ -1,0 +1,73 @@
+using System.IO.Pipes;
+using System.Security.Principal;
+using ScreenFlow.Core.PrivateNetwork;
+using ScreenFlow.Platform.PrivateNetwork;
+using Xunit;
+
+namespace ScreenFlow.WindowsTests;
+
+/// <summary>(Rede privada) O pipe de comando do serviço com a ACL e a conferência de conta do Windows de verdade.</summary>
+public sealed class ControlPipeTests
+{
+    private static string CurrentSid()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        return identity.User!.Value;
+    }
+
+    [Theory]
+    [InlineData("S-1-5-21-1111111111-2222222222-3333333333-1001", true)]
+    [InlineData("S-1-12-1-1234567890-123456789-1234567890-123456789", true)]
+    [InlineData("S-1-1-0", false)]                 // Todos
+    [InlineData("S-1-5-11", false)]                // Usuários autenticados
+    [InlineData("S-1-5-32-545", false)]            // Usuários
+    [InlineData("S-1-5-18", false)]                // SYSTEM (já tem acesso por regra própria)
+    [InlineData("", false)]
+    [InlineData("não é um SID", false)]
+    [InlineData("S-1-5-21-abc", false)]
+    public void Only_personal_accounts_can_be_authorized(string sid, bool expected)
+        => Assert.Equal(expected, ServiceSetup.IsPersonalSid(sid));
+
+    [Fact]
+    public async Task The_acl_pipe_admits_the_listed_account_and_the_authorizer_reads_the_callers_sid()
+    {
+        var name = "sf-test-pipe-" + Guid.NewGuid().ToString("N")[..10];
+        var sid = CurrentSid();
+        var factory = new ControlPipe.Factory([sid]);
+        using var server = factory.Create(name);
+        var authorize = ControlPipe.Authorizer([sid]);
+        var reject = ControlPipe.Authorizer(["S-1-5-21-1-2-3-1001"]);
+
+        using var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+        var connecting = client.ConnectAsync(5000);
+        await server.WaitForConnectionAsync();
+        await connecting;
+        await ControlCodec.WriteAsync(client, new ControlRequest { Op = ControlOp.Ping }, CancellationToken.None);
+        Assert.NotNull(await ControlCodec.ReadAsync<ControlRequest>(server, CancellationToken.None)); // a personificação só vale depois de ler
+
+        Assert.True(authorize(server));
+        Assert.False(reject(server));
+    }
+
+    [Fact]
+    public void A_second_server_cannot_take_the_pipe_name_that_the_service_already_owns()
+    {
+        var name = "sf-test-pipe-" + Guid.NewGuid().ToString("N")[..10];
+        var factory = new ControlPipe.Factory([CurrentSid()]);
+        using var first = factory.Create(name);                       // a primeira instância usa FirstPipeInstance
+        var intruder = new ControlPipe.Factory([CurrentSid()]);
+        Assert.ThrowsAny<Exception>(() => intruder.Create(name).Dispose()); // outro processo (outra fábrica) não divide o nome
+    }
+
+    [Fact]
+    public void Without_a_service_installed_the_state_is_not_installed_and_nobody_is_trusted_as_the_server()
+    {
+        Assert.Equal(InstalledState.NotInstalled, ServiceSetup.Query());
+        Assert.Null(ControlPipe.ServiceImagePath());
+        var name = "sf-test-pipe-" + Guid.NewGuid().ToString("N")[..10];
+        using var server = new ControlPipe.Factory([CurrentSid()]).Create(name);
+        using var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+        client.Connect(3000);
+        Assert.False(ControlPipe.VerifyServer(client)); // um processo qualquer no lugar do serviço não é aceito
+    }
+}

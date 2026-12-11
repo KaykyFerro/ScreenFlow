@@ -48,6 +48,10 @@ jobs:
         run: dotnet test ScreenFlow.sln --configuration Release --no-build --logger "trx;LogFileName=screenflow-tests.trx"
       - name: Publish self-contained Windows x64 app
         run: dotnet publish src/ScreenFlow.App/ScreenFlow.App.csproj --configuration Release --runtime win-x64 --self-contained true --output artifacts/publish
+      # O serviço da rede privada vai junto do app, na pasta "rede": a instalação elevada o copia para Arquivos de Programas
+      # (um serviço SYSTEM nunca roda de uma pasta que um usuário comum consegue alterar).
+      - name: Publish the private network service (single file)
+        run: dotnet publish src/ScreenFlow.NetworkService/ScreenFlow.NetworkService.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true --output artifacts/publish/rede
       # O runner não tem placa de som. O VB-CABLE é uma placa de som virtual: com ela o Windows toca e captura som de
       # verdade, e o autoteste confere o som do PC separado por app. O Windows Server só carrega drivers com assinatura
       # antiga (de antes de 2015) ou certificados pela Microsoft, então vai o driver "win7" do pacote, de 2014. O devcon

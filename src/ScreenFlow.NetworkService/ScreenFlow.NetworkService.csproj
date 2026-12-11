@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- O serviço do Windows da rede privada: roda como SYSTEM, cria o adaptador Wintun e mantém os túneis. Só depende do Core
+       e do projeto Platform (nada de captura, FFmpeg ou interface). Publicado como um arquivo só, autocontido, e levado pela
+       instalação elevada para Arquivos de Programas. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <AssemblyName>ScreenFlow.NetworkService</AssemblyName>
+    <RootNamespace>ScreenFlow.NetworkService</RootNamespace>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ScreenFlow.Core\ScreenFlow.Core.csproj" />
+    <ProjectReference Include="..\ScreenFlow.Platform\ScreenFlow.Platform.csproj" />
+  </ItemGroup>
+  <!-- A wintun.dll (conferida pelo scripts/fetch-wintun.ps1) vai em "wintun\" ao lado do serviço, com a licença. -->
+  <PropertyGroup>
+    <WintunDir>$(MSBuildThisFileDirectory)..\..\third_party\wintun</WintunDir>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('$(WintunDir)\bin\wintun.dll')">
+    <None Include="$(WintunDir)\bin\wintun.dll" Link="wintun\wintun.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(WintunDir)\LICENSE.txt" Link="wintun\LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(WintunDir)\SOURCE.txt" Link="wintun\SOURCE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

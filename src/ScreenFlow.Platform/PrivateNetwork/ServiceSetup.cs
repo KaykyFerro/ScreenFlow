@@ -98,8 +98,9 @@ public static class ServiceSetup
             Run("sc.exe", ["description", ControlPipe.ServiceName, "Rede privada do ScreenFlow: cria o adaptador virtual e mantém os túneis cifrados com os convidados."], log);
             // Se cair, volta sozinho (5 s, 5 s, 30 s); o contador zera depois de 1 dia sem falha.
             Run("sc.exe", ["failure", ControlPipe.ServiceName, "reset=", "86400", "actions=", "restart/5000/restart/5000/restart/30000"], log);
-            Run("netsh", ["advfirewall", "firewall", "delete", "rule", $"name={ServicePaths.FirewallRule}"], log, ignoreFailure: true);
-            Run("netsh", ["advfirewall", "firewall", "add", "rule", $"name={ServicePaths.FirewallRule}", "dir=in", "action=allow", $"program={ServicePaths.ExePath}", "protocol=UDP", "profile=any"], log);
+            Netsh($"advfirewall firewall delete rule name=\"{ServicePaths.FirewallRule}\"", log, ignoreFailure: true);
+            // Regra só para este executável e só UDP (o túnel); o netsh quer o program="…" cru, com as aspas dele.
+            Netsh($"advfirewall firewall add rule name=\"{ServicePaths.FirewallRule}\" dir=in action=allow program=\"{ServicePaths.ExePath}\" protocol=UDP profile=any", log);
 
             using var controller = new ServiceController(ControlPipe.ServiceName);
             controller.Start();
@@ -148,7 +149,7 @@ public static class ServiceSetup
             }
             Run("sc.exe", ["delete", ControlPipe.ServiceName], log, ignoreFailure: true);
         }
-        Run("netsh", ["advfirewall", "firewall", "delete", "rule", $"name={ServicePaths.FirewallRule}"], log, ignoreFailure: true);
+        Netsh($"advfirewall firewall delete rule name=\"{ServicePaths.FirewallRule}\"", log, ignoreFailure: true);
         for (var attempt = 0; attempt < 10 && Directory.Exists(ServicePaths.InstallDirectory); attempt++)
         {
             try { Directory.Delete(ServicePaths.InstallDirectory, recursive: true); }
@@ -178,10 +179,24 @@ public static class ServiceSetup
         foreach (var directory in Directory.EnumerateDirectories(source)) CopyDirectory(directory, Path.Combine(target, Path.GetFileName(directory)));
     }
 
+    private static void Netsh(string rawArguments, Action<string> log, bool ignoreFailure = false)
+        => RunProcess(new ProcessStartInfo("netsh", rawArguments), log, ignoreFailure);
+
     private static void Run(string file, IEnumerable<string> arguments, Action<string> log, bool ignoreFailure = false)
     {
-        var info = new ProcessStartInfo(file) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        var info = new ProcessStartInfo(file);
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
+        RunProcess(info, log, ignoreFailure);
+    }
+
+    private static void RunProcess(ProcessStartInfo info, Action<string> log, bool ignoreFailure)
+    {
+        var file = info.FileName;
+        var arguments = info.ArgumentList.Count > 0 ? info.ArgumentList.ToArray() : info.Arguments.Split(' ');
+        info.RedirectStandardOutput = true;
+        info.RedirectStandardError = true;
+        info.UseShellExecute = false;
+        info.CreateNoWindow = true;
         using var process = Process.Start(info) ?? throw new InvalidOperationException($"Não consegui iniciar {file}.");
         var output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
         if (!process.WaitForExit(60_000)) { try { process.Kill(); } catch (InvalidOperationException) { } throw new System.TimeoutException($"{file} não terminou."); }

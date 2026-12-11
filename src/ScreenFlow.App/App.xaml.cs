@@ -28,7 +28,7 @@ public partial class App : Application
         DispatcherUnhandledException += OnDispatcherException;
         AppDomain.CurrentDomain.UnhandledException += (_, args) => Log.Error("Exceção não tratada", args.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, args) => { Log.Error("Task não observada", args.Exception); args.SetObserved(); };
-        _headless = e.Args.Any(a => a is "--diagnostico" or "--diagnostics" or "/diag" or "--autoteste" or "--selftest" or "--capturas");
+        _headless = e.Args.Any(a => a is "--diagnostico" or "--diagnostics" or "/diag" or "--autoteste" or "--selftest" or "--capturas" or Services.NetworkServiceCommands.InstallFlag or Services.NetworkServiceCommands.RemoveFlag);
         try
         {
             await StartAsync(e);
@@ -49,6 +49,14 @@ public partial class App : Application
 
     private async Task StartAsync(StartupEventArgs e)
     {
+        // Instalar/remover o serviço da rede privada (aberto elevado pelo próprio app ou pelo instalador): sem janela, sem configurações.
+        if (Services.NetworkServiceCommands.TryRun(e.Args, out var serviceExit))
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            Log.Flush();
+            Shutdown(serviceExit);
+            return;
+        }
         // Capturas de tela do CI: ScreenFlow.exe --capturas <pasta>. Usa dados de exemplo e configurações descartáveis.
         var captures = ArgumentValue(e.Args, "--capturas");
         if (captures is not null)
