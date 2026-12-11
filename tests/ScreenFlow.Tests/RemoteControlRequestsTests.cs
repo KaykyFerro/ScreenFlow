@@ -26,25 +26,39 @@ public sealed class RemoteControlRequestsTests
     }
 
     [Fact]
-    public void RepeatedRequestsAndReconnectionsDoNotNotifyAgainWithinTheWindow()
+    public void RepeatedRequestsAndReconnectionsDoNotNotifyAgainWithinTheInterval()
     {
         var requests = new RemoteControlRequests();
         Assert.Equal(RequestOutcome.New, requests.Submit(Ask(Alice, "Alice", T0)));
-        // O mesmo viewer pedindo de novo: substitui sem avisar e sem esticar o prazo.
-        Assert.Equal(RequestOutcome.Duplicate, requests.Submit(Ask(Alice, "Alice", T0.AddSeconds(30), RemoteControlScope.All)));
+        // O mesmo viewer pedindo de novo dentro do intervalo: substitui sem avisar e sem esticar o prazo.
+        Assert.Equal(RequestOutcome.Duplicate, requests.Submit(Ask(Alice, "Alice", T0.AddSeconds(2), RemoteControlScope.All)));
         Assert.Equal(RemoteControlScope.All, Assert.Single(requests.Pending).Scopes);
         Assert.Equal(T0, requests.Pending[0].At);
         // Reconectou (id novo, mesmo nome, qualquer caixa): aparece, mas sem aviso novo.
         var again = Guid.NewGuid();
-        Assert.Equal(RequestOutcome.Duplicate, requests.Submit(Ask(again, "ALICE", T0.AddSeconds(40))));
+        Assert.Equal(RequestOutcome.Duplicate, requests.Submit(Ask(again, "ALICE", T0.AddSeconds(3))));
         Assert.Equal(2, requests.Pending.Count);
         Assert.True(requests.Forget(Alice));
         Assert.Equal(again, Assert.Single(requests.Pending).ViewerId);
         // Outra pessoa avisa normalmente.
-        Assert.Equal(RequestOutcome.New, requests.Submit(Ask(Bob, "Bob", T0.AddSeconds(41))));
-        // Depois da janela, o mesmo nome avisa de novo.
-        requests.Tick(T0.Add(RemoteControlRequests.PendingTimeout));
-        Assert.Equal(RequestOutcome.New, requests.Submit(Ask(Guid.NewGuid(), "Alice", T0.Add(RemoteControlRequests.PendingTimeout).AddSeconds(1))));
+        Assert.Equal(RequestOutcome.New, requests.Submit(Ask(Bob, "Bob", T0.AddSeconds(4))));
+        Assert.Equal(2, requests.History.Count(e => e.Action == RemoteControlAction.Requested));
+    }
+
+    [Fact]
+    public void AskingAgainAfterTheIntervalNotifiesAgainWithoutDuplicatingThePendingRequest()
+    {
+        var requests = new RemoteControlRequests();
+        Assert.Equal(RequestOutcome.New, requests.Submit(Ask(Alice, "Alice", T0)));
+        // Ninguém respondeu e a pessoa clicou de novo: antes do intervalo, calado; depois, o aviso aparece outra vez.
+        Assert.Equal(RequestOutcome.Duplicate, requests.Submit(Ask(Alice, "Alice", T0.Add(RemoteControlRequests.RenotifyInterval).AddTicks(-1))));
+        Assert.Equal(RequestOutcome.New, requests.Submit(Ask(Alice, "Alice", T0.Add(RemoteControlRequests.RenotifyInterval))));
+        Assert.Single(requests.Pending);
+        Assert.Equal(T0, requests.Pending[0].At);
+        // E o intervalo conta do último aviso, não do primeiro: clicar sem parar não enche a tela.
+        var second = T0.Add(RemoteControlRequests.RenotifyInterval);
+        Assert.Equal(RequestOutcome.Duplicate, requests.Submit(Ask(Alice, "Alice", second.AddSeconds(1))));
+        Assert.Equal(RequestOutcome.New, requests.Submit(Ask(Alice, "Alice", second.Add(RemoteControlRequests.RenotifyInterval))));
         Assert.Equal(3, requests.History.Count(e => e.Action == RemoteControlAction.Requested));
     }
 
@@ -64,7 +78,7 @@ public sealed class RemoteControlRequestsTests
     }
 
     [Fact]
-    public void DenyBlocksTheSamePersonAndNameForAMinute()
+    public void DenyBlocksTheSamePersonAndNameForTheCooldown()
     {
         var requests = new RemoteControlRequests();
         requests.Submit(Ask(Alice, "Alice", T0, RemoteControlScope.All));
@@ -74,14 +88,14 @@ public sealed class RemoteControlRequestsTests
         var log = requests.History[^1];
         Assert.Equal((RemoteControlAction.Denied, Alice, "Alice", RemoteControlScope.All), (log.Action, log.ViewerId, log.Name, log.Scopes));
 
-        Assert.Equal(RequestOutcome.Blocked, requests.Submit(Ask(Alice, "Alice", T0.AddSeconds(10))));
+        Assert.Equal(RequestOutcome.Blocked, requests.Submit(Ask(Alice, "Alice", T0.AddSeconds(7))));
         // Reconectar com outro id e o mesmo nome também não passa.
-        Assert.Equal(RequestOutcome.Blocked, requests.Submit(Ask(Guid.NewGuid(), "alice", T0.AddSeconds(20))));
-        Assert.True(requests.IsBlocked(Alice, "", T0.AddSeconds(64)));
+        Assert.Equal(RequestOutcome.Blocked, requests.Submit(Ask(Guid.NewGuid(), "alice", T0.AddSeconds(8))));
+        Assert.True(requests.IsBlocked(Alice, "", T0.AddSeconds(9)));
         Assert.Empty(requests.Pending);
         // Outra pessoa não é afetada.
-        Assert.Equal(RequestOutcome.New, requests.Submit(Ask(Bob, "Bob", T0.AddSeconds(30))));
-        // Passado o minuto, pode pedir de novo.
+        Assert.Equal(RequestOutcome.New, requests.Submit(Ask(Bob, "Bob", T0.AddSeconds(9))));
+        // Passada a espera (5 s), pode pedir de novo.
         Assert.False(requests.IsBlocked(Alice, "Alice", T0.AddSeconds(5).Add(RemoteControlRequests.DenyCooldown)));
         Assert.NotEqual(RequestOutcome.Blocked, requests.Submit(Ask(Alice, "Alice", T0.AddSeconds(5).Add(RemoteControlRequests.DenyCooldown))));
     }

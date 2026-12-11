@@ -11,7 +11,7 @@ Quem transmite pode deixar uma pessoa que assiste mexer no PC dele: mouse, tecla
 - **O pedido diz o que a pessoa quer** (`ControlRequestMessage.Scope`, campo opcional; apps antigos mandam só
   `wantsGamepad` e valem como mouse + teclado, mais o controle de jogo se pedido). A janela mostra o pedido, a hora, o IP e se
   a identidade foi conferida, mas não marca nada por causa dele.
-- **Recusar**: a pessoa recebe a nota `denied` (apps antigos só veem que nada mudou) e não pode pedir de novo por 60 s
+- **Recusar**: a pessoa recebe a nota `denied` (apps antigos só veem que nada mudou) e não pode pedir de novo por 5 s (1.8.3; antes 60 s)
   (pelo id e pelo nome). Pedidos sem resposta somem em 2 min. Pedidos repetidos, ou de quem reconectou com o mesmo nome,
   não geram aviso novo dentro de 2 min (`RemoteControlRequests`).
 - **Prazo opcional** na liberação (5 min a 1 h), conferido no relógio de 1 s; quando vence, tudo da pessoa é cortado e ela

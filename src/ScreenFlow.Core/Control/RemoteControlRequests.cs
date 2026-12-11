@@ -47,7 +47,13 @@ public enum RequestOutcome
 public sealed class RemoteControlRequests
 {
     public static readonly TimeSpan PendingTimeout = TimeSpan.FromMinutes(2);
-    public static readonly TimeSpan DenyCooldown = TimeSpan.FromSeconds(60);
+    /// <summary>Quem foi recusado espera isto para pedir de novo (1.8.3: 5 s; antes 60 s).</summary>
+    public static readonly TimeSpan DenyCooldown = TimeSpan.FromSeconds(5);
+    /// <summary>
+    /// Quem pede de novo (sem ter sido recusado: ignorado, ou só clicando outra vez) avisa quem transmite de novo se já passou isto
+    /// desde o último aviso. Dentro desse prazo o pedido entra calado: é o que impede encher a tela de avisos (1.8.3: 5 s; antes 2 min).
+    /// </summary>
+    public static readonly TimeSpan RenotifyInterval = TimeSpan.FromSeconds(5);
     public const int MaxHistory = 200;
     public const int MaxPending = 64;
 
@@ -68,7 +74,8 @@ public sealed class RemoteControlRequests
 
     /// <summary>
     /// Chegou um pedido. Do mesmo viewer, substitui o anterior sem avisar de novo; do mesmo nome (quem reconecta ganha outro id)
-    /// dentro de <see cref="PendingTimeout"/> do último aviso, entra na lista sem avisar de novo; de quem foi recusado há menos
+    /// dentro de <see cref="RenotifyInterval"/> do último aviso, entra na lista sem avisar de novo (passado o intervalo, avisa de novo,
+    /// mesmo sem ter sido recusado); de quem foi recusado há menos
     /// de <see cref="DenyCooldown"/>, é barrado.
     /// </summary>
     public RequestOutcome Submit(RemoteControlRequest request)
@@ -78,17 +85,22 @@ public sealed class RemoteControlRequests
         var person = PersonKey(request);
         if (IsBlocked(request.ViewerId, person, now)) return RequestOutcome.Blocked;
         var index = _pending.FindIndex(r => r.ViewerId == request.ViewerId);
+        // Quem reconectou (id novo, mesmo nome) aparece na lista, mas sem um aviso novo dentro do prazo.
+        var repeated = (_notifiedIds.TryGetValue(request.ViewerId, out var byId) && now - byId < RenotifyInterval)
+                       || (person.Length > 0 && _notifiedNames.TryGetValue(person, out var byName) && now - byName < RenotifyInterval);
         if (index >= 0)
         {
             // A hora do primeiro pedido vale para o prazo (pedir de novo não estica a espera para sempre).
             _pending[index] = request with { At = _pending[index].At };
-            return RequestOutcome.Duplicate;
+            if (repeated) return RequestOutcome.Duplicate;
+            // Pediu de novo depois do intervalo e ainda sem resposta: o aviso aparece de novo.
+            _notifiedIds[request.ViewerId] = now;
+            if (person.Length > 0) _notifiedNames[person] = now;
+            Record(now, request.ViewerId, request.Name, request.Scopes, RemoteControlAction.Requested);
+            return RequestOutcome.New;
         }
         if (_pending.Count >= MaxPending) _pending.RemoveAt(0);
         _pending.Add(request);
-        // Quem reconectou (id novo, mesmo nome) aparece na lista, mas sem um aviso novo dentro do prazo.
-        var repeated = (_notifiedIds.TryGetValue(request.ViewerId, out var byId) && now - byId < PendingTimeout)
-                       || (person.Length > 0 && _notifiedNames.TryGetValue(person, out var byName) && now - byName < PendingTimeout);
         if (repeated) return RequestOutcome.Duplicate;
         _notifiedIds[request.ViewerId] = now;
         if (person.Length > 0) _notifiedNames[person] = now;

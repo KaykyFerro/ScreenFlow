@@ -1110,7 +1110,7 @@ public partial class PlayerView : UserControl
         var text = running ? $"Controlando ({Describe(scope)}) · Ctrl+Alt+Home para sair"
             : scope != RemoteControlScope.None ? $"Liberado: {Describe(scope)}. Clique no botão para controlar"
             : _controlNote == ControlGrantMessage.NoteNotAllowed ? "Seu cargo neste servidor não deixa pedir controle remoto"
-            : _controlNote == ControlGrantMessage.NoteDenied ? "Quem transmite recusou o pedido. Espere um minuto para pedir de novo"
+            : _controlNote == ControlGrantMessage.NoteDenied ? "Quem transmite recusou o pedido. Dá para pedir de novo em alguns segundos"
             : _controlAsked ? "Pedido enviado: quem transmite decide"
             : _controlCut ? "Quem transmite cortou o controle"
             : _padCapture is { Running: true } ? "Controle de jogo ligado (mouse e teclado: peça ao host)"
@@ -1153,11 +1153,23 @@ public partial class PlayerView : UserControl
     /// <summary>(1.7.0) Os cliques e as teclas desta transmissão: avisa quando o player foi clicado (para a chamada pôr em foco).</summary>
     public event Action<PlayerView>? Clicked;
 
+    private DateTime _lastAskAt = DateTime.MinValue;
+    private static readonly TimeSpan AskInterval = RemoteControlRequests.RenotifyInterval;
+
     private async void Control_Click(object sender, RoutedEventArgs e)
     {
         if (_capture is { Running: true }) { StopControl(); return; }
         if (PcScope(Session.ControlScope) == RemoteControlScope.None)
         {
+            // Pedir de novo tem intervalo (o mesmo do host): sem isso, clicar sem parar encheria a tela de quem transmite de avisos.
+            var sinceAsk = DateTime.UtcNow - _lastAskAt;
+            if (sinceAsk < AskInterval)
+            {
+                ControlLabel.Text = $"Espere {Math.Ceiling((AskInterval - sinceAsk).TotalSeconds):0} s para pedir de novo";
+                ControlLabel.Visibility = Visibility.Visible;
+                return;
+            }
+            _lastAskAt = DateTime.UtcNow;
             _controlNote = null;
             _controlCut = false;
             // O host já vê se a pessoa tem um controle de jogo ligado (aí ele já vem marcado na janela dele).
