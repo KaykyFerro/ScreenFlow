@@ -33,14 +33,20 @@ public partial class ChatPage
         {
             old.TypingChanged -= UpdateTyping;
             old.Polls.CollectionChanged -= OnPollsChanged;
+            old.AdminPolls.CollectionChanged -= OnPollsChanged;
             old.GovernanceChanged -= UpdateEmojiButton;
+            old.GovernanceChanged -= UpdateRestrictions;
         }
         _socialServer = server;
         server.TypingChanged += UpdateTyping;
         server.Polls.CollectionChanged += OnPollsChanged;
+        server.AdminPolls.CollectionChanged += OnPollsChanged;
         server.GovernanceChanged += UpdateEmojiButton;
+        server.GovernanceChanged += UpdateRestrictions;
         UpdateEmojiButton();
         PollList.ItemsSource = server.Polls;
+        AdminPollList.ItemsSource = server.AdminPolls;
+        StartRestrictionTimer();
         ClearReply();
         UpdateTyping();
         UpdatePolls();
@@ -49,7 +55,99 @@ public partial class ChatPage
     private void OnPollsChanged(object? sender, NotifyCollectionChangedEventArgs e) => UpdatePolls();
 
     private void UpdatePolls()
-        => PollList.Visibility = !DirectMode && _socialServer?.Polls.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    {
+        PollList.Visibility = !DirectMode && _socialServer?.Polls.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        AdminPollList.Visibility = !DirectMode && _socialServer?.AdminPolls.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // ───────────────────────── Castigos por enquete (1.8.3) ─────────────────────────
+
+    private System.Windows.Threading.DispatcherTimer? _restrictionTimer;
+    private bool _restrictionApplied;
+
+    /// <summary>Confere a cada 2 s se um castigo (silêncio no chat, chat proibido) começou ou acabou.</summary>
+    private void StartRestrictionTimer()
+    {
+        if (_restrictionTimer is null)
+        {
+            _restrictionTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(2) };
+            _restrictionTimer.Tick += (_, _) => UpdateRestrictions();
+        }
+        _restrictionTimer.Start();
+        UpdateRestrictions();
+    }
+
+    /// <summary>
+    /// Quem foi proibido de escrever fica sem a caixa de mensagem; quem foi proibido de ver o chat não vê as mensagens. Os
+    /// outros PCs também deixam de ler quem está proibido de escrever.
+    /// </summary>
+    private void UpdateRestrictions()
+    {
+        if (!IsLoaded || _socialServer is not { } server) return;
+        if (DirectMode || !server.IsSpace)
+        {
+            if (_restrictionApplied) ClearRestrictions();
+            return;
+        }
+        var now = DateTimeOffset.UtcNow;
+        var rules = server.Rules;
+        var banned = rules.IsChatBanned(server.SelfId, now);
+        var muted = rules.IsChatMuted(server.SelfId, now);
+        if (!banned && !muted)
+        {
+            if (_restrictionApplied) ClearRestrictions();
+            return;
+        }
+        _restrictionApplied = true;
+        var key = banned ? AdminAction.BanChat : AdminAction.MuteChat;
+        var until = rules.Decrees.TryGetValue((server.SelfId, key), out var decree) ? DateTimeOffset.FromUnixTimeMilliseconds(decree.Until) : now;
+        var left = until - now;
+        var time = left.TotalMinutes >= 1 ? $"{Math.Ceiling(left.TotalMinutes):0} min" : $"{Math.Max(1, (int)left.TotalSeconds)} s";
+        RestrictionText.Text = banned
+            ? $"Uma enquete do servidor tirou o chat de você por mais {time}: você não vê nem escreve mensagens."
+            : $"Uma enquete do servidor proibiu você de escrever por mais {time}. Você ainda lê o chat.";
+        RestrictionBanner.Visibility = Visibility.Visible;
+        Composer.IsEnabled = false;
+        AttachButton.IsEnabled = false;
+        MicButton.IsEnabled = false;
+        StickerButton.IsEnabled = false;
+        SendButton.IsEnabled = false;
+        MessageList.Visibility = banned ? Visibility.Collapsed : Visibility.Visible;
+        if (banned) NoMessages.Visibility = Visibility.Collapsed;
+    }
+
+    private void ClearRestrictions()
+    {
+        _restrictionApplied = false;
+        RestrictionBanner.Visibility = Visibility.Collapsed;
+        MessageList.Visibility = Visibility.Visible;
+        NoMessages.Visibility = _messages is { Count: 0 } ? Visibility.Visible : Visibility.Collapsed;
+        Composer.IsEnabled = true;
+        AttachButton.IsEnabled = true;
+        MicButton.IsEnabled = true;
+        StickerButton.IsEnabled = true;
+        UpdateComposer();
+    }
+
+    private void AdminPollYes_Click(object sender, RoutedEventArgs e) => AdminVote(sender, yes: true);
+
+    private void AdminPollNo_Click(object sender, RoutedEventArgs e) => AdminVote(sender, yes: false);
+
+    private void AdminVote(object sender, bool yes)
+    {
+        if ((sender as FrameworkElement)?.Tag is not AdminPollRow poll || _socialServer is not { } server) return;
+        if (server.VoteAdminPoll(poll, yes) is { } problem) _shell.Toast(problem, ToastKind.Warning);
+    }
+
+    /// <summary>Abre uma enquete de administração sobre <paramref name="person"/>: pergunta o que fazer e por quanto tempo.</summary>
+    internal void StartAdminPoll(Guid person, string name)
+    {
+        var server = AppServices.Room.Active;
+        if (AdminPollDialog.Ask(Window.GetWindow(this), name, server.AdminChoices(person)) is not { } spec) return;
+        spec = spec with { Target = person };
+        if (server.StartAdminPoll(spec) is { } problem) _shell.Toast(problem, ToastKind.Warning);
+        else _shell.Toast("Enquete aberta. Quem pode votar já está vendo (1 minuto).", ToastKind.Success);
+    }
 
     // ───────────────────────── Digitando ─────────────────────────
 

@@ -20,9 +20,14 @@ public sealed partial class RoomServer
     /// <summary>Quem está digitando ou gravando mudou.</summary>
     public event Action? TypingChanged;
 
+    /// <summary>(1.8.3) As enquetes de administração deste servidor (abertas e as que acabaram há pouco).</summary>
+    public ObservableCollection<AdminPollRow> AdminPolls { get; } = [];
+
     private void WireChatControl(NetworkRoom room)
     {
         Polls.Clear();
+        AdminPolls.Clear();
+        room.AdminBook.Changed += poll => _dispatcher.BeginInvoke(() => OnAdminPollChanged(poll));
         room.TypingChanged += () => _dispatcher.BeginInvoke(DispatcherPriority.Background, () => TypingChanged?.Invoke());
         room.MessageDeleted += (author, id) => _dispatcher.BeginInvoke(() => OnMessageDeleted(author, id));
         room.ReactionsChanged += (author, id) => _dispatcher.BeginInvoke(() => RefreshReactions(author, id));
@@ -183,14 +188,53 @@ public sealed partial class RoomServer
         _pollTimer.Start();
     }
 
+    // ───────────────────────── Enquetes de administração (1.8.3) ─────────────────────────
+
+    /// <summary>Você pode abrir uma enquete de administração (um servidor, com a permissão de abrir enquetes).</summary>
+    public bool CanStartAdminPoll() => IsSpace && _room is { IsRunning: true } && Rules.HasOwner && Rules.Can(SelfId, SpacePermission.StartKickPoll);
+
+    /// <summary>As ações que dá para pedir contra <paramref name="target"/> agora (cada uma com o motivo, quando não dá).</summary>
+    public IReadOnlyList<(AdminAction Action, string? Refusal)> AdminChoices(Guid target)
+        => ScreenFlow.Core.Room.AdminPolls.All
+            .Select(action => (action, ScreenFlow.Core.Room.AdminPolls.CanStart(Rules, SelfId, new AdminActionSpec(action, target, ScreenFlow.Core.Room.AdminPolls.NeedsDuration(action) ? 300 : 0))))
+            .ToList();
+
+    /// <summary>Abre a enquete. Devolve por que não deu, ou null.</summary>
+    public string? StartAdminPoll(AdminActionSpec spec)
+        => _room is { IsRunning: true } room ? room.StartAdminPoll(spec) : "O servidor ainda não abriu.";
+
+    public string? VoteAdminPoll(AdminPollRow row, bool yes)
+        => _room is { IsRunning: true } room ? room.VoteAdminPoll(row.Id, yes) : "O servidor ainda não abriu.";
+
+    private string NameOf(Guid id)
+        => _peers.TryGetValue(id, out var peer) ? peer.Presence.Name : _members?.Find(id)?.Name is { Length: > 0 } known ? known : "alguém";
+
+    private void OnAdminPollChanged(AdminPoll poll)
+    {
+        if (AdminPolls.All(r => r.Id != poll.Id))
+        {
+            AdminPolls.Add(new AdminPollRow(poll, NameOf(poll.Spec.Target), poll.Initiator == SelfId ? "você" : NameOf(poll.Initiator)));
+            while (AdminPolls.Count > 6) AdminPolls.RemoveAt(0);
+        }
+        RefreshPolls();
+        _pollTimer ??= new DispatcherTimer(DispatcherPriority.Background, _dispatcher) { Interval = TimeSpan.FromSeconds(1) };
+        _pollTimer.Tick -= OnPollTick;
+        _pollTimer.Tick += OnPollTick;
+        _pollTimer.Start();
+    }
+
     private void OnPollTick(object? sender, EventArgs e)
     {
         RefreshPolls();
+        // As enquetes de administração encerradas há mais de 2 minutos saem da tela.
+        var soon = DateTimeOffset.UtcNow;
+        for (var i = AdminPolls.Count - 1; i >= 0; i--)
+            if (!AdminPolls[i].IsOpen && soon - AdminPolls[i].Poll.Deadline > TimeSpan.FromMinutes(2)) AdminPolls.RemoveAt(i);
         // Enquetes encerradas há mais de 2 minutos saem da tela.
         var now = DateTimeOffset.UtcNow;
         for (var i = Polls.Count - 1; i >= 0; i--)
             if (!Polls[i].IsOpen && now - Polls[i].Poll.Opened > KickPolls.Window + TimeSpan.FromMinutes(2)) Polls.RemoveAt(i);
-        if (Polls.Count == 0) _pollTimer?.Stop();
+        if (Polls.Count == 0 && AdminPolls.Count == 0) _pollTimer?.Stop();
     }
 
     private void RefreshPolls()
@@ -198,5 +242,6 @@ public sealed partial class RoomServer
         var now = DateTimeOffset.UtcNow;
         var state = Rules;
         foreach (var row in Polls) row.Refresh(SelfId, KickPolls.CanVote(state, SelfId, row.Target), now);
+        foreach (var row in AdminPolls) row.Refresh(SelfId, ScreenFlow.Core.Room.AdminPolls.CanVote(state, SelfId, row.Poll.Spec), now);
     }
 }

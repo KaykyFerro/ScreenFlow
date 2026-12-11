@@ -34,9 +34,9 @@ public enum SpacePermission : ulong
     Kick = 1UL << 5,
     /// <summary>Banir (fora por mais de 24 horas ou para sempre) e tirar o banimento.</summary>
     Ban = 1UL << 6,
-    /// <summary>Abrir uma enquete para expulsar alguém.</summary>
+    /// <summary>Abrir uma enquete de administração (silenciar, proibir o chat, expulsar, passar o servidor).</summary>
     StartKickPoll = 1UL << 7,
-    /// <summary>Votar nas enquetes de expulsão.</summary>
+    /// <summary>Votar nas enquetes.</summary>
     VoteKick = 1UL << 8,
     /// <summary>Criar, renomear e apagar canais.</summary>
     ManageChannels = 1UL << 9,
@@ -96,8 +96,8 @@ public static class SpacePermissions
         (SpacePermission.Ban, "Banir", "Tira alguém do servidor por mais tempo ou para sempre, e desfaz banimentos."),
         (SpacePermission.ManageMessages, "Excluir mensagens dos outros", "Apaga mensagens de quem está abaixo (as suas, todo mundo apaga)."),
         (SpacePermission.MuteMembers, "Silenciar na voz", "Deixa alguém sem microfone na voz do servidor."),
-        (SpacePermission.StartKickPoll, "Abrir enquete de expulsão", "Pergunta ao servidor se alguém deve sair."),
-        (SpacePermission.VoteKick, "Votar em enquetes de expulsão", "Conta como voto nas enquetes."),
+        (SpacePermission.StartKickPoll, "Abrir enquetes", "Pergunta ao servidor se algo deve mudar: silenciar, proibir o chat, expulsar ou passar o servidor."),
+        (SpacePermission.VoteKick, "Votar em enquetes", "Conta como voto nas enquetes (o dono vale 2 pontos, os outros 1)."),
         (SpacePermission.Stream, "Transmitir", "Transmite tela, câmera ou festa de música para o servidor."),
         (SpacePermission.ViewStreams, "Assistir", "Assiste às transmissões do servidor."),
         (SpacePermission.RequestRemoteControl, "Pedir controle remoto", "Pede para mexer no PC de quem transmite (quem transmite decide)."),

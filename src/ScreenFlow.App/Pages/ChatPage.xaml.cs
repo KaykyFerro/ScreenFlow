@@ -570,6 +570,8 @@ public partial class ChatPage : UserControl, IShellPage
         // (1.6.0) Quem está digitando é de cada canal.
         UpdateTyping();
         UpdatePolls();
+        _restrictionApplied = false;
+        UpdateRestrictions();
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, ScrollToEnd);
     }
 
@@ -1527,9 +1529,9 @@ public partial class ChatPage : UserControl, IShellPage
         message.IsEnabled = person.CanMessage;
         menu.Items.Add(message);
         if (person.IsLive) menu.Items.Add(MenuItemFor(person.ActionText, "\uE768", () => _shell.WatchPerson(person)));
-        // (1.6.0) Num servidor, quem pode abre uma enquete para expulsar a pessoa.
-        if (AppServices.Room.Active.CanStartKickPoll(person.Id))
-            menu.Items.Add(MenuItemFor("Abrir enquete para expulsar", "\uE7BA", () => StartKickPoll(person.Id, person.Name), danger: true));
+        // (1.8.3) Num servidor, quem pode abre uma enquete de administração sobre a pessoa (silenciar, expulsar, passar o servidor...).
+        if (AppServices.Room.Active.CanStartAdminPoll() && person.Id != AppServices.Room.Active.SelfId)
+            menu.Items.Add(MenuItemFor("Abrir enquete sobre essa pessoa…", "\uE7BA", () => StartAdminPoll(person.Id, person.Name), danger: true));
         menu.IsOpen = true;
     }
 

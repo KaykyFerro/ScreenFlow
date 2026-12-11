@@ -179,3 +179,55 @@ public static class ConfirmDialog
         return window.ShowDialog() == true;
     }
 }
+
+/// <summary>
+/// (1.8.3) Escolhe o que a enquete de administração pede sobre uma pessoa (e por quanto tempo). Devolve a ação (sem a pessoa
+/// preenchida: quem chama põe) ou null se cancelou.
+/// </summary>
+public static class AdminPollDialog
+{
+    public static AdminActionSpec? Ask(Window? owner, string name, IReadOnlyList<(AdminAction Action, string? Refusal)> choices)
+    {
+        var window = Build(owner, name, choices, out var action, out var duration);
+        if (window.ShowDialog() != true || action.SelectedItem is not ComboBoxItem { Tag: AdminAction chosen }) return null;
+        var seconds = AdminPolls.NeedsDuration(chosen) && duration.SelectedItem is ComboBoxItem { Tag: TimeSpan span } ? (int)span.TotalSeconds : 0;
+        return new AdminActionSpec(chosen, Guid.Empty, seconds);
+    }
+
+    internal static Window Build(Window? owner, string name, IReadOnlyList<(AdminAction Action, string? Refusal)> choices, out ComboBox actionBox, out ComboBox durationBox)
+    {
+        var actions = actionBox = new ComboBox { MinHeight = 34 };
+        foreach (var (action, refusal) in choices)
+            actions.Items.Add(new ComboBoxItem
+            {
+                Content = refusal is null ? $"{AdminPolls.Title(action)} {name}" : $"{AdminPolls.Title(action)} {name} (indisponível)",
+                Tag = action,
+                IsEnabled = refusal is null,
+                ToolTip = refusal,
+            });
+        var durations = durationBox = new ComboBox { MinHeight = 34, Margin = new Thickness(0, 10, 0, 0) };
+        foreach (var span in AdminPolls.DurationChoices)
+            durations.Items.Add(new ComboBoxItem { Content = $"Por {AdminPollRow.FormatDuration(span)}", Tag = span });
+        durations.SelectedIndex = 1;
+        var note = new TextBlock
+        {
+            Style = (Style)Application.Current.FindResource("Caption"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0),
+            Text = "Quem pode votar vê a pergunta por 1 minuto. O voto do dono vale 2 pontos e o dos outros 1. Passa com mais da metade dos pontos de quem pode votar; num empate vale o lado do dono.",
+        };
+        var extra = new StackPanel();
+        extra.Children.Add(actions);
+        extra.Children.Add(durations);
+        extra.Children.Add(note);
+        var window = Dialog.Create(Dialog.Usable(owner), "", "IconTileAmber", $"Enquete sobre {name}",
+            "Escolha o que o servidor vai decidir votando.", extra, "Abrir a enquete", "Cancelar", null, out var ok);
+        actions.SelectionChanged += (_, _) =>
+        {
+            ok.IsEnabled = actions.SelectedItem is ComboBoxItem { Tag: AdminAction };
+            durations.Visibility = actions.SelectedItem is ComboBoxItem { Tag: AdminAction picked } && AdminPolls.NeedsDuration(picked) ? Visibility.Visible : Visibility.Collapsed;
+        };
+        actions.SelectedItem = actions.Items.OfType<ComboBoxItem>().FirstOrDefault(i => i.IsEnabled);
+        ok.IsEnabled = actions.SelectedItem is not null;
+        ok.Click += (_, _) => window.DialogResult = true;
+        return window;
+    }
+}
