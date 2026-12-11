@@ -29,7 +29,8 @@ public sealed record Candidate(IPEndPoint Endpoint, CandidateSource Source);
 /// O endereço que o STUN vê (mapeamento "de fora" do NAT) <b>não</b> entra aqui de propósito: ele só vale para furar NAT com o
 /// outro lado também mandando pacotes, e listá-lo como contato direto seria prometer um caminho que ninguém provou. Redes do
 /// Radmin e do Tailscale também ficam de fora: elas têm o caminho próprio do app, e o convite não precisa contar a quem o recebe
-/// que este PC está nelas.
+/// que este PC está nelas. O único endereço "de fora" que entra sem prova é o que a <b>pessoa digitou</b> (porta que ela mesma
+/// encaminhou no roteador): <see cref="WithManualPublic"/>, só IPv4 realmente público e sem dizer que o caminho funciona.
 /// </remarks>
 public static class CandidateGatherer
 {
@@ -77,6 +78,22 @@ public static class CandidateGatherer
             }
         }
         return found.Take(max).ToList();
+    }
+
+    /// <summary>
+    /// Acrescenta o IPv4 público que a <b>pessoa informou</b> (porta encaminhada no modem) com a porta do túnel, logo antes dos endereços de
+    /// rede local. Não é uma prova de que o caminho existe: se a porta não estiver encaminhada, a tentativa só não responde, e a tela
+    /// continua mostrando "sem caminho confirmado". Só entra IPv4 realmente público (nada de privado, CGNAT 100.64/10, loopback...).
+    /// </summary>
+    public static IReadOnlyList<IPEndPoint> WithManualPublic(IReadOnlyList<IPEndPoint> endpoints, IPAddress? manualPublic, int port, int max = Invite.MaxEndpoints)
+    {
+        if (manualPublic is null || port is < 1 or > 65535 || !Connectivity.IsPublicIpv4(manualPublic)) return endpoints.Take(max).ToList();
+        var endpoint = new IPEndPoint(manualPublic.IsIPv4MappedToIPv6 ? manualPublic.MapToIPv4() : manualPublic, port);
+        if (endpoints.Any(e => e.Equals(endpoint))) return endpoints.Take(max).ToList();
+        var list = endpoints.ToList();
+        var firstLan = list.FindIndex(e => e.Address.AddressFamily == AddressFamily.InterNetwork ? LocalNetworks.IsPrivate(e.Address) : e.Address.IsIPv6UniqueLocal);
+        list.Insert(firstLan < 0 ? list.Count : firstLan, endpoint);
+        return list.Take(max).ToList();
     }
 
     private static void Add(List<Candidate> list, IPEndPoint endpoint, CandidateSource source)

@@ -99,6 +99,18 @@ public sealed class ControllerTests : IDisposable
     }
 
     [Fact]
+    public async Task The_public_address_typed_by_the_person_appears_in_the_invite_without_claiming_anything_about_the_path()
+    {
+        await using var host = Make("host-manual", new FakePlatform(), 23);
+        Assert.True((await host.StartHostAsync("A", null, 0, CancellationToken.None, publicAddress: IPAddress.Parse("198.51.100.20"))).Ok);
+        var link = host.CreateInvite(TimeSpan.FromHours(1), 1, false).Link;
+        Assert.Equal(InviteError.None, Invite.TryDecode(InviteLink.ExtractToken(link), DateTimeOffset.UtcNow, out var invite, allowLoopback: true));
+        Assert.Contains(invite!.Endpoints, e => e.Address.Equals(IPAddress.Parse("198.51.100.20")));
+        Assert.False(host.Snapshot().PortMapped);          // informar o endereço não é uma porta confirmada
+        Assert.Equal(PathKind.None, host.Snapshot().Path);  // e ninguém conectou: nada de "direto"
+    }
+
+    [Fact]
     public async Task The_router_is_never_asked_to_open_a_port_unless_the_person_chose_it()
     {
         var platform = new FakePlatform { Mapped = new IPEndPoint(IPAddress.Parse("203.0.113.5"), 45000) };

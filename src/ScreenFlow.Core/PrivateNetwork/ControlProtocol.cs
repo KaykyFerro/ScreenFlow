@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -24,6 +25,7 @@ public sealed class ControlRequest
     public int Number { get; set; }            // porta (HostStart), usos (InviteCreate), permissões (MemberPermissions)
     public int Minutes { get; set; }           // validade do convite
     public bool Flag { get; set; }             // exige aprovação / esquecer a rede / pausar / pedir UPnP (HostStart)
+    public string? Extra { get; set; }         // IPv4 público informado pela pessoa (HostStart, porta encaminhada no modem)
 }
 
 public sealed class ControlResponse
@@ -124,7 +126,13 @@ public sealed class ControlDispatcher(NetworkController controller)
                     prefix = parsed; // a regra de 10/8, /8-/30 e colisão é do controlador
                 }
                 if (request.Number != 0 && request.Number is < 1024 or > 65535) return Bad("A porta precisa estar entre 1024 e 65535 (ou 0 para escolher).");
-                return Reply(await controller.StartHostAsync(request.Text, prefix, request.Number, cancellation, useUpnp: request.Flag).ConfigureAwait(false));
+                IPAddress? publicAddress = null;
+                if (!string.IsNullOrWhiteSpace(request.Extra))
+                {
+                    if (!IPAddress.TryParse(request.Extra.Trim(), out publicAddress) || !Connectivity.IsPublicIpv4(publicAddress))
+                        return Bad("O endereço público precisa ser um IPv4 público (não vale 192.168.x.x, 10.x.x.x nem 100.64.x.x: esses são de rede interna ou de CGNAT).");
+                }
+                return Reply(await controller.StartHostAsync(request.Text, prefix, request.Number, cancellation, useUpnp: request.Flag, publicAddress: publicAddress).ConfigureAwait(false));
             }
             case ControlOp.HostStop:
                 return Reply(await controller.StopHostAsync(request.Flag).ConfigureAwait(false));

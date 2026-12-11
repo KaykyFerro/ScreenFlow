@@ -68,6 +68,46 @@ public sealed class CandidateTests
     }
 
     [Fact]
+    public void The_public_address_typed_by_the_person_goes_before_the_lan_candidates()
+    {
+        var found = CandidateGatherer.Gather([L("192.168.0.10"), L("2804:14d:1:2::5")], 47900).Select(c => c.Endpoint).ToList();
+        var withManual = CandidateGatherer.WithManualPublic(found, IPAddress.Parse("198.51.100.20"), 47900);
+        Assert.Equal(
+            ["[2804:14d:1:2::5]:47900", "198.51.100.20:47900", "192.168.0.10:47900"],
+            withManual.Select(e => e.ToString()).ToArray());
+        Assert.Equal("198.51.100.20:47900", CandidateGatherer.WithManualPublic([], IPAddress.Parse("198.51.100.20"), 47900).Single().ToString());
+    }
+
+    [Theory]
+    [InlineData("192.168.1.1")]   // rede interna
+    [InlineData("10.4.0.2")]
+    [InlineData("100.72.1.1")]    // CGNAT: abrir porta aqui não adianta
+    [InlineData("127.0.0.1")]
+    [InlineData("169.254.3.3")]
+    [InlineData("0.0.0.0")]
+    [InlineData("255.255.255.255")]
+    public void A_private_cgnat_or_special_address_is_never_added_as_a_public_one(string address)
+    {
+        List<IPEndPoint> before = [new IPEndPoint(IPAddress.Parse("192.168.0.10"), 47900)];
+        Assert.Equal(before, CandidateGatherer.WithManualPublic(before, IPAddress.Parse(address), 47900));
+    }
+
+    [Fact]
+    public void The_typed_public_address_is_not_repeated_and_respects_the_cap_and_a_bad_port()
+    {
+        var known = new IPEndPoint(IPAddress.Parse("198.51.100.20"), 47900);
+        Assert.Single(CandidateGatherer.WithManualPublic([known], IPAddress.Parse("198.51.100.20"), 47900));
+        Assert.Empty(CandidateGatherer.WithManualPublic([], IPAddress.Parse("198.51.100.20"), 0));
+        Assert.Empty(CandidateGatherer.WithManualPublic([], IPAddress.Parse("198.51.100.20"), 70000));
+        Assert.Empty(CandidateGatherer.WithManualPublic([], null, 47900));
+
+        var many = Enumerable.Range(1, 8).Select(i => new IPEndPoint(IPAddress.Parse($"192.168.0.{i}"), 47900)).ToList();
+        var capped = CandidateGatherer.WithManualPublic(many, IPAddress.Parse("198.51.100.20"), 47900);
+        Assert.Equal(Invite.MaxEndpoints, capped.Count);
+        Assert.Equal("198.51.100.20:47900", capped[0].ToString());   // o endereço da pessoa tem prioridade sobre os de rede local que sobram
+    }
+
+    [Fact]
     public void Result_is_deduplicated_capped_and_rejects_a_bad_port()
     {
         var many = Enumerable.Range(1, 30).Select(i => L($"192.168.0.{i}")).Append(L("192.168.0.1")).ToList();

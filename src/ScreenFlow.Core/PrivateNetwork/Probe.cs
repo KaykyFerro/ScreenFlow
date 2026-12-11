@@ -7,7 +7,11 @@ using ScreenFlow.Core.Diagnostics;
 namespace ScreenFlow.Core.PrivateNetwork;
 
 /// <summary>O resultado de uma medição da conexão deste PC: as conclusões com certeza, mais os valores reais para os guias.</summary>
-public sealed record ProbeResult(ConnectivityReport Report, GuideContext Context, DateTimeOffset At);
+public sealed record ProbeResult(ConnectivityReport Report, GuideContext Context, DateTimeOffset At)
+{
+    /// <summary>O IPv4 que o STUN viu de fora (inteiro, só para a própria pessoa usar na tela: nunca vai no relatório exportado). Pode ser de CGNAT.</summary>
+    public IPAddress? ObservedIpv4 { get; init; }
+}
 
 /// <summary>
 /// Mede a conexão deste PC com a internet sem criar nada no roteador: pergunta a dois servidores STUN qual endereço eles veem (por um
@@ -27,7 +31,7 @@ public static class ConnectivityProbe
 
         var report = Connectivity.Analyze(new ConnectivityInputs(ipv4, ipv6, stun.Mapped, stun.Mapping, upnp, StunTried: true));
         var context = ContextFor(port, exePath, ipv6.FirstOrDefault(Connectivity.IsGlobalIpv6));
-        return new ProbeResult(report, context, DateTimeOffset.UtcNow);
+        return new ProbeResult(report, context, DateTimeOffset.UtcNow) { ObservedIpv4 = stun.Mapped?.Address };
     }
 
     private static async Task<StunResult> StunAsync(TimeSpan timeout, CancellationToken cancellation)

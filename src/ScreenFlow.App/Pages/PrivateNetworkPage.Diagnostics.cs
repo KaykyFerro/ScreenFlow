@@ -32,6 +32,9 @@ public partial class PrivateNetworkPage
             _probe = await ConnectivityProbe.RunAsync(port, ServicePaths.ExePath, CancellationToken.None);
             ProbeStatus.Text = $"Medido às {_probe.At.ToLocalTime():HH:mm:ss}. Os endereços públicos aparecem mascarados.";
             ExportButton.IsEnabled = true;
+            var observed = _probe.ObservedIpv4;
+            UseObservedButton.IsEnabled = observed is not null && Connectivity.IsPublicIpv4(observed);
+            UseObservedButton.ToolTip = UseObservedButton.IsEnabled ? null : "Só aparece quando o teste da conexão viu um IPv4 realmente público (em CGNAT não vale).";
             RenderProbe(_probe);
         }
         catch (Exception ex)

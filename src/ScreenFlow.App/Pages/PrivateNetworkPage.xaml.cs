@@ -312,7 +312,24 @@ public partial class PrivateNetworkPage : UserControl, IShellPage
     private async void Create_Click(object sender, RoutedEventArgs e)
     {
         var name = NetworkName.Text.Trim();
-        await CallAsync(new ControlRequest { Op = ControlOp.HostStart, Text = string.IsNullOrEmpty(name) ? "Minha rede" : name, Flag = UpnpCheck.IsChecked == true }, TimeSpan.FromSeconds(30));
+        var publicAddress = PublicAddress.Text.Trim();
+        if (publicAddress.Length > 0 && !(System.Net.IPAddress.TryParse(publicAddress, out var parsed) && Connectivity.IsPublicIpv4(parsed)))
+        {
+            ShowNotice("O endereço público precisa ser um IPv4 público (não vale 192.168.x.x, 10.x.x.x nem 100.64.x.x: esses são de rede interna ou de CGNAT).");
+            return;
+        }
+        await CallAsync(new ControlRequest
+        {
+            Op = ControlOp.HostStart,
+            Text = string.IsNullOrEmpty(name) ? "Minha rede" : name,
+            Flag = UpnpCheck.IsChecked == true,
+            Extra = publicAddress.Length == 0 ? null : publicAddress,
+        }, TimeSpan.FromSeconds(30));
+    }
+
+    private void UseObserved_Click(object sender, RoutedEventArgs e)
+    {
+        if (_probe?.ObservedIpv4 is { } seen && Connectivity.IsPublicIpv4(seen)) PublicAddress.Text = seen.ToString();
     }
 
     private async void Join_Click(object sender, RoutedEventArgs e)

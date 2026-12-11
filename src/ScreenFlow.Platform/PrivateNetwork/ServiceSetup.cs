@@ -78,8 +78,9 @@ public static class ServiceSetup
         var source = Path.GetFullPath(payloadDirectory);
         if (!File.Exists(Path.Combine(source, ServicePaths.ExeName))) return new SetupResult(false, "Os arquivos do serviço não estão junto do aplicativo.");
         // A DLL do Wintun é conferida (hash fixado + assinatura) ANTES de ir para uma pasta onde um serviço SYSTEM vai carregá-la.
-        var refusal = WintunNative.Inspect(Path.Combine(source, "wintun", "wintun.dll"));
-        if (refusal is not null) return new SetupResult(false, refusal);
+        var wintunPath = Path.Combine(source, "wintun", "wintun.dll");
+        var refusal = WintunNative.Inspect(wintunPath);
+        if (refusal is not null) return new SetupResult(false, $"{refusal} (procurada em {wintunPath})");
 
         try
         {

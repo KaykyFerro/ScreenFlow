@@ -55,6 +55,15 @@ jobs:
       # (um serviço SYSTEM nunca roda de uma pasta que um usuário comum consegue alterar).
       - name: Publish the private network service (single file)
         run: dotnet publish src/ScreenFlow.NetworkService/ScreenFlow.NetworkService.csproj --configuration Release --runtime win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true --output artifacts/publish/rede
+      # A instalação do serviço confere a wintun.dll em rede\wintun (hash e assinatura). Se a publicação em arquivo único não a deixar
+      # lá, o erro aparece aqui, com a listagem, e não só depois no autoteste.
+      - name: Check the private network service payload
+        shell: pwsh
+        run: |
+          Get-ChildItem artifacts/publish/rede -Recurse | ForEach-Object { Write-Host ("{0,12}  {1}" -f $_.Length, $_.FullName.Substring((Resolve-Path artifacts/publish).Path.Length)) }
+          foreach ($file in @("ScreenFlow.NetworkService.exe", "wintun/wintun.dll", "wintun/LICENSE.txt")) {
+            if (-not (Test-Path (Join-Path artifacts/publish/rede $file))) { throw "Faltou artifacts/publish/rede/$file na publicação do serviço." }
+          }
       # O runner não tem placa de som. O VB-CABLE é uma placa de som virtual: com ela o Windows toca e captura som de
       # verdade, e o autoteste confere o som do PC separado por app. O Windows Server só carrega drivers com assinatura
       # antiga (de antes de 2015) ou certificados pela Microsoft, então vai o driver "win7" do pacote, de 2014. O devcon

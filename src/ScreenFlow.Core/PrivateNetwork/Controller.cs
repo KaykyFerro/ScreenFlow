@@ -112,8 +112,9 @@ public sealed class NetworkController : IAsyncDisposable
     // ───────────────────────── anfitrião ─────────────────────────
 
     /// <summary>Abre a rede. <paramref name="prefix"/> null = escolhe um livre dentro de 10.0.0.0/8 (sem colidir com redes do PC e do Radmin/Tailscale).</summary>
+    /// <param name="publicAddress">O IPv4 público que a pessoa informou (porta encaminhada no modem): entra no convite depois dos endereços já conhecidos.</param>
     /// <param name="useUpnp">Pedir ao roteador (UPnP) para abrir a porta UDP. Desligado por padrão: abrir porta no roteador é uma escolha da pessoa.</param>
-    public async Task<ControllerResult> StartHostAsync(string? name, Ipv4Prefix? prefix, int port, CancellationToken cancellation, bool useUpnp = false)
+    public async Task<ControllerResult> StartHostAsync(string? name, Ipv4Prefix? prefix, int port, CancellationToken cancellation, bool useUpnp = false, System.Net.IPAddress? publicAddress = null)
     {
         await _gate.WaitAsync(cancellation).ConfigureAwait(false);
         try
@@ -150,7 +151,7 @@ public sealed class NetworkController : IAsyncDisposable
                 {
                     Signer = signer, Transport = transport, Device = device, NetworkName = cleanName, NetworkId = networkId, Leases = leases,
                     Members = members, Invites = invites, Time = _time,
-                    Candidates = () => _platform.InviteEndpoints(actualPort, mapped, finalPrefix),
+                    Candidates = () => CandidateGatherer.WithManualPublic(_platform.InviteEndpoints(actualPort, mapped, finalPrefix), publicAddress, actualPort),
                 });
                 _hostSettings = new HostSettings(cleanName, networkId, finalPrefix, actualPort, settings?.Created ?? _time.GetUtcNow());
                 _store.SaveHostSettings(_hostSettings);

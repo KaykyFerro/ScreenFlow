@@ -41,6 +41,14 @@
                         <CheckBox x:Name="UpnpCheck" Style="{StaticResource Switch}" Margin="0,12,0,0" Content="Pedir ao roteador para abrir a porta sozinho (UPnP)"/>
                         <TextBlock Style="{StaticResource Muted}" FontSize="13" LineHeight="19" Margin="0,4,0,0" TextWrapping="Wrap"
                                    Text="Opcional. O ScreenFlow abre só a porta UDP dele, confirma com o roteador e remove ao encerrar a rede. Não resolve CGNAT: o diagnóstico abaixo diz se esse é o seu caso."/>
+                        <TextBlock Style="{StaticResource Body}" Margin="0,14,0,4" Text="Endereço público do seu roteador (opcional)"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <TextBox x:Name="PublicAddress" MaxLength="15" MinHeight="38" ToolTip="Só IPv4 público, como 203.0.113.20"/>
+                            <Button x:Name="UseObservedButton" Grid.Column="1" Style="{StaticResource GhostButton}" MinHeight="38" Padding="14,0" Margin="8,0,0,0" Content="Usar o endereço visto de fora" Click="UseObserved_Click" IsEnabled="False"/>
+                        </Grid>
+                        <TextBlock x:Name="PublicAddressHint" Style="{StaticResource Muted}" FontSize="13" LineHeight="19" Margin="0,4,0,0" TextWrapping="Wrap"
+                                   Text="Use só se você já encaminhou a porta UDP no roteador (veja o guia abaixo). O endereço entra no convite como mais um caminho a tentar; o ScreenFlow não confirma que a porta está aberta e nunca abre o painel do modem nem pede a senha dele. Não vale endereço de rede interna nem de CGNAT."/>
                         <Button Style="{StaticResource PrimaryButton}" MinHeight="40" Padding="20,0" Margin="0,12,0,0" HorizontalAlignment="Left" Content="Criar a rede" Click="Create_Click"/>
                     </StackPanel>
                 </Border>

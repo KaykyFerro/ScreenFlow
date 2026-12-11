@@ -129,6 +129,8 @@ public sealed class ControlChannelTests : IAsyncDisposable
         Assert.False((await Call(new ControlRequest { Op = ControlOp.HostStart, Prefix = "10.0.0.0/31" })).Ok);           // máscara pequena demais
         Assert.False((await Call(new ControlRequest { Op = ControlOp.HostStart, Number = 80 })).Ok);                       // porta de sistema
         Assert.False((await Call(new ControlRequest { Op = ControlOp.HostStart, Text = new string('x', 5000) })).Ok);      // texto grande
+        foreach (var wrong in new[] { "192.168.1.1", "10.1.2.3", "100.72.0.9", "127.0.0.1", "isto não é um IP", "2001:db8::1:2:3:4" })
+            Assert.False((await Call(new ControlRequest { Op = ControlOp.HostStart, Extra = wrong })).Ok, wrong);          // só IPv4 público informado
         Assert.Empty(platform.Devices);                                                                                    // nenhuma recusa criou adaptador
         Assert.Equal(NetworkRole.None, controller.Role);
 
