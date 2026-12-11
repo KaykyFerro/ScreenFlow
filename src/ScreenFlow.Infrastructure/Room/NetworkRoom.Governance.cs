@@ -73,6 +73,30 @@ public sealed partial class NetworkRoom
         }
     }
 
+    /// <summary>(1.8.3) Castigos por tempo decididos em enquete, vistos agora (só nos servidores; o dono nunca).</summary>
+    public bool IsVoiceMuted(Guid peer) => Governance is { } governance && IsSpace && governance.State.IsVoiceMuted(peer, DateTimeOffset.UtcNow);
+    public bool IsVoiceBanned(Guid peer) => Governance is { } governance && IsSpace && governance.State.IsVoiceBanned(peer, DateTimeOffset.UtcNow);
+    public bool IsChatMuted(Guid peer) => Governance is { } governance && IsSpace && governance.State.IsChatMuted(peer, DateTimeOffset.UtcNow);
+    public bool IsChatBanned(Guid peer) => Governance is { } governance && IsSpace && governance.State.IsChatBanned(peer, DateTimeOffset.UtcNow);
+
+    private DateTimeOffset _nextRestrictionCheck;
+
+    /// <summary>
+    /// A cada segundo: quem foi tirado da chamada por enquete sai dela, e quem foi silenciado fica com o microfone mudo (o
+    /// app de cada pessoa cumpre o castigo dela; os outros PCs também deixam de tocar a voz).
+    /// </summary>
+    private void RestrictionTick(DateTimeOffset now)
+    {
+        if (now < _nextRestrictionCheck || Governance is not { } governance || !IsSpace) return;
+        _nextRestrictionCheck = now + TimeSpan.FromSeconds(1);
+        var state = governance.State;
+        if (state.IsVoiceBanned(SelfId, now))
+        {
+            if (VoiceChannel is not null) _ = LeaveVoiceAsync();
+        }
+        else if (state.IsVoiceMuted(SelfId, now) && !_muted) SetMuted(true);
+    }
+
     /// <summary>A pessoa está expulsa ou banida deste servidor agora (o que ela manda é ignorado).</summary>
     public bool IsExcluded(Guid peer) => Governance is { } governance && governance.State.IsExcluded(peer, DateTimeOffset.UtcNow);
 

@@ -195,6 +195,82 @@ public sealed partial class NetworkRoom
         Log.Info($"Enquete de expulsão: {poll.Target:N} saiu do servidor por {poll.Yes} votos.");
     }
 
+    // ───────────────────────── Enquetes de administração (1.8.3) ─────────────────────────
+
+    /// <summary>As enquetes de administração em andamento neste servidor.</summary>
+    public AdminPollBook AdminBook { get; } = new();
+
+    /// <summary>Quantas pessoas podem votar nesta enquete (conta igual em todos os PCs).</summary>
+    public int AdminEligible(AdminActionSpec spec)
+        => Governance is { } governance ? AdminPolls.EligibleVoterCount(governance.State, spec) : 0;
+
+    /// <summary>Abre uma enquete de administração (e já vota "sim"). Devolve por que não deu, ou null.</summary>
+    public string? StartAdminPoll(AdminActionSpec spec)
+    {
+        if (Governance is not { } governance || PollSigner is not { } signer) return "As enquetes só existem nos servidores.";
+        var now = DateTimeOffset.UtcNow;
+        var state = governance.State;
+        if (AdminPolls.CanStart(state, SelfId, spec) is { } refused) return refused;
+        if (state.KeyOf(SelfId) is not { } registered || !registered.AsSpan().SequenceEqual(signer.PublicKey))
+            return "Sua chave ainda não está cadastrada nos cargos do servidor.";
+        var eligible = AdminEligible(spec);
+        var id = Guid.NewGuid();
+        var started = now.ToUnixTimeMilliseconds();
+        var startSignature = signer.Sign(AdminPolls.StartData(governance.Tag, id, spec, started, eligible, SelfId));
+        var vote = new AdminVote(true, signer.Sign(AdminPolls.VoteData(governance.Tag, id, spec, started, SelfId, true)));
+        if (AdminBook.Start(state, governance.Tag, SelfId, id, spec, started, eligible, vote, now, out var problem) is not { } poll) return problem;
+        SendToMany(RoomPacket.ChatControl(SelfId, new AdminPollStartNotice(id, spec, started, eligible, startSignature, vote.Signature)), _peers.All().ToList());
+        FinishAdminPoll(poll, now);
+        return null;
+    }
+
+    /// <summary>Vota numa enquete de administração aberta. Devolve por que não deu, ou null.</summary>
+    public string? VoteAdminPoll(Guid pollId, bool yes)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (AdminBook.Find(pollId) is not { } poll || !poll.IsOpen(now)) return "Esta enquete já acabou.";
+        if (poll.HasVoted(SelfId)) return "Você já votou.";
+        if (Governance is not { } governance || PollSigner is not { } signer || !AdminPolls.CanVote(governance.State, SelfId, poll.Spec)) return "Você não pode votar nesta enquete.";
+        var vote = AdminPolls.SignVote(signer, governance.Tag, poll, SelfId, yes);
+        if (!AdminBook.Vote(governance.State, governance.Tag, poll.Id, SelfId, poll.Started, vote, now)) return "Não deu para registrar o voto.";
+        SendToMany(RoomPacket.ChatControl(SelfId, new AdminPollVoteNotice(poll.Id, poll.Started, yes, vote.Signature)), _peers.All().ToList());
+        FinishAdminPoll(poll, now);
+        return null;
+    }
+
+    /// <summary>Se a enquete é sua e passou, assina o resultado (com os votos como prova) e manda para todos.</summary>
+    private void FinishAdminPoll(AdminPoll poll, DateTimeOffset now)
+    {
+        if (poll.Initiator != SelfId || poll.Resolved || !poll.Passed || Governance is not { } governance || PollSigner is not { } signer) return;
+        if (poll.Spec.Action == AdminAction.TransferOwner)
+        {
+            if (governance.TransferByPoll(signer, SelfId, poll, now, out var transferProblem) is null)
+            {
+                Log.Warn($"Enquete de troca de dono: não valeu ({transferProblem}).");
+                return;
+            }
+            PublishCharters();
+        }
+        else
+        {
+            if (governance.ApplyPoll(signer, SelfId, poll, now, out var problem) is not { } entry)
+            {
+                Log.Warn($"Enquete de administração: não valeu ({problem}).");
+                return;
+            }
+            PublishGovernance([entry]);
+        }
+        AdminBook.Resolve(poll);
+        Log.Info($"Enquete de administração ({poll.Spec.Action}) passou: {poll.YesPoints} de {poll.TotalPoints} pontos.");
+    }
+
+    /// <summary>No fim do prazo, fecha o empate que o dono ganhou e as enquetes que não deram certo.</summary>
+    private void AdminPollTick(DateTimeOffset now)
+    {
+        foreach (var poll in AdminBook.All)
+            if (!poll.Resolved && poll.Initiator == SelfId && poll.Passed) FinishAdminPoll(poll, now);
+    }
+
     // ───────────────────────── Receber ─────────────────────────
 
     private void OnChatControl(Guid sender, ReadOnlySpan<byte> body, IPEndPoint from, DateTimeOffset now)
@@ -240,6 +316,18 @@ public sealed partial class NetworkRoom
             case StageGrantNotice grant:
                 OnStageGrant(sender, peer, grant, now);
                 break;
+            case AdminPollStartNotice adminStart when Governance is { } adminGovernance:
+            {
+                if (!AdminPolls.VerifyStart(adminGovernance.Tag, adminGovernance.State, sender, adminStart.PollId, adminStart.Spec, adminStart.Started, adminStart.Eligible, adminStart.StartSignature)) return;
+                AdminBook.Start(adminGovernance.State, adminGovernance.Tag, sender, adminStart.PollId, adminStart.Spec, adminStart.Started, adminStart.Eligible,
+                    new AdminVote(true, adminStart.VoteSignature), now, out _);
+                break;
+            }
+            case AdminPollVoteNotice adminVote when Governance is { } adminGovernance:
+                if (AdminBook.Vote(adminGovernance.State, adminGovernance.Tag, adminVote.PollId, sender, adminVote.Started, new AdminVote(adminVote.Yes, adminVote.Signature), now)
+                    && AdminBook.Find(adminVote.PollId) is { } adminPoll)
+                    FinishAdminPoll(adminPoll, now);
+                break;
             case PollStartNotice start when Governance is { } governance:
                 if (!KickPolls.VerifyStart(governance.Tag, governance.State, sender, start)) return;
                 Polls.Start(governance.State, sender, start.PollId, start.Target, start.Started, start.Eligible, now);
@@ -265,6 +353,8 @@ public sealed partial class NetworkRoom
         if (Typing.Expire(now)) TypingChanged?.Invoke();
         StageTick(now);
         PingTick(now);
+        AdminPollTick(now);
+        RestrictionTick(now);
     }
 
     // ───────────────────────── Ping da voz (1.7.2) ─────────────────────────
