@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using ScreenFlow.Infrastructure.Security;
 
-namespace ScreenFlow.Infrastructure.PrivateNetwork;
+namespace ScreenFlow.Platform.PrivateNetwork;
 
 /// <summary>Por que o Wintun não pôde ser usado (mensagem para a pessoa, sem detalhe de ataque).</summary>
 public sealed class WintunUnavailableException(string message, Exception? inner = null) : Exception(message, inner);

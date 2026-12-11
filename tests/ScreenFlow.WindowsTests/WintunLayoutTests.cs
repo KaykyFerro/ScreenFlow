@@ -1,5 +1,5 @@
 using System.Runtime.InteropServices;
-using ScreenFlow.Infrastructure.PrivateNetwork;
+using ScreenFlow.Platform.PrivateNetwork;
 using Xunit;
 
 namespace ScreenFlow.WindowsTests;

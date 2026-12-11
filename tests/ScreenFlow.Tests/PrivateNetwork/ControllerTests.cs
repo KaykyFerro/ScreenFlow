@@ -32,7 +32,9 @@ internal sealed class FakePlatform : INetworkPlatform
 
     public IReadOnlyList<Ipv4Prefix> LocalNetworks() => Local;
     public IReadOnlyList<IPEndPoint> InviteEndpoints(int port, IPEndPoint? mapped, Ipv4Prefix ownPrefix) => [new IPEndPoint(IPAddress.Loopback, Transports.Last().LocalEndPoint.Port)];
+    public int Released { get; private set; }
     public Task<IPEndPoint?> MapPortAsync(int port, CancellationToken cancellation) => Task.FromResult(Mapped);
+    public Task ReleasePortAsync() { Released++; return Task.CompletedTask; }
 }
 
 public sealed class ControllerTests : IDisposable
@@ -217,6 +219,7 @@ public sealed class ControllerTests : IDisposable
         var prefix = host.Snapshot().Prefix;
         Assert.True((await host.StopHostAsync(forget: false)).Ok);
         Assert.True(platform.Devices.Single().Disposed);
+        Assert.Equal(1, platform.Released); // o mapeamento de porta (UPnP) é desfeito ao fechar a rede
         Assert.Equal(NetworkRole.None, host.Role);
 
         // Reabrir reaproveita o prefixo e a identidade da rede (os convites antigos continuam apontando para ela).

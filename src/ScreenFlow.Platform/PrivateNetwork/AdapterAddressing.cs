@@ -2,7 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 
-namespace ScreenFlow.Infrastructure.PrivateNetwork;
+namespace ScreenFlow.Platform.PrivateNetwork;
 
 /// <summary>
 /// Endereço IPv4 e MTU do adaptador virtual pela API do IP Helper (iphlpapi), sem netsh nem PowerShell (lentos, dependem

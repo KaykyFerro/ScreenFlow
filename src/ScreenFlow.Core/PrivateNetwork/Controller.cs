@@ -1,4 +1,5 @@
 using System.Net;
+using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Room;
 
 namespace ScreenFlow.Core.PrivateNetwork;
@@ -23,6 +24,9 @@ public interface INetworkPlatform
 
     /// <summary>Tenta mapear a porta UDP no roteador (UPnP) e devolve o endereço público só se o mapeamento foi confirmado.</summary>
     Task<IPEndPoint?> MapPortAsync(int port, CancellationToken cancellation);
+
+    /// <summary>Desfaz o mapeamento de porta (se houve) e para a renovação. Seguro de chamar sem mapeamento.</summary>
+    Task ReleasePortAsync();
 }
 
 public sealed record MemberView(
@@ -209,6 +213,8 @@ public sealed class NetworkController : IAsyncDisposable
         _hostTransport?.Dispose();
         _hostTransport = null;
         _mapped = null;
+        try { await _platform.ReleasePortAsync().ConfigureAwait(false); }
+        catch (Exception e) when (e is not OutOfMemoryException) { Log.Warn($"Rede privada: não consegui desfazer o mapeamento de porta ({e.GetType().Name})."); }
     }
 
     public InviteCreated CreateInvite(TimeSpan lifetime, int maxUses, bool requiresApproval)

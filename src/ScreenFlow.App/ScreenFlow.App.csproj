@@ -27,6 +27,7 @@
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2792.45" />
     <ProjectReference Include="..\ScreenFlow.Core\ScreenFlow.Core.csproj" />
     <ProjectReference Include="..\ScreenFlow.Infrastructure\ScreenFlow.Infrastructure.csproj" />
+    <ProjectReference Include="..\ScreenFlow.Platform\ScreenFlow.Platform.csproj" />
   </ItemGroup>
   <!-- DLLs do FFmpeg (build LGPL) baixadas pelo CI em third_party/ffmpeg/bin. O app só usa avcodec, avutil, swscale e
        swresample (carregados sob demanda pelo FFmpeg.AutoGen); avformat, avfilter e avdevice ficam fora do instalador. -->

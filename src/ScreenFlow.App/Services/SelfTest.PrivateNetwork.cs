@@ -5,7 +5,7 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Security.Principal;
 using System.Text;
-using ScreenFlow.Infrastructure.PrivateNetwork;
+using ScreenFlow.Platform.PrivateNetwork;
 
 namespace ScreenFlow.App.Services;
 

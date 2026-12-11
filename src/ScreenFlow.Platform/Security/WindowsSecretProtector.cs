@@ -10,8 +10,11 @@ namespace ScreenFlow.Infrastructure.Security;
 /// </summary>
 public sealed class WindowsSecretProtector : ISecretProtector
 {
-    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("ScreenFlow.Settings.v1");
+    private readonly byte[] _entropy;
     private const int UiForbidden = 0x1;
+
+    /// <summary>A "entropia" separa os segredos de cada uso: as configurações do app e a identidade do serviço da rede privada não abrem uma à outra.</summary>
+    public WindowsSecretProtector(string entropyLabel = "ScreenFlow.Settings.v1") => _entropy = Encoding.UTF8.GetBytes(entropyLabel);
 
     public string Scheme => "dpapi";
 
@@ -19,13 +22,13 @@ public sealed class WindowsSecretProtector : ISecretProtector
 
     public byte[] Unprotect(byte[] data) => Run(data, protect: false);
 
-    private static unsafe byte[] Run(byte[] data, bool protect)
+    private unsafe byte[] Run(byte[] data, bool protect)
     {
         fixed (byte* input = data)
-        fixed (byte* entropy = Entropy)
+        fixed (byte* entropy = _entropy)
         {
             var inBlob = new DataBlob { Size = data.Length, Data = (nint)input };
-            var entropyBlob = new DataBlob { Size = Entropy.Length, Data = (nint)entropy };
+            var entropyBlob = new DataBlob { Size = _entropy.Length, Data = (nint)entropy };
             var outBlob = default(DataBlob);
             var ok = protect
                 ? CryptProtectData(ref inBlob, null, ref entropyBlob, 0, 0, UiForbidden, ref outBlob)

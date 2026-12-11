@@ -4,7 +4,7 @@ using System.Threading.Channels;
 using Microsoft.Win32.SafeHandles;
 using ScreenFlow.Core.PrivateNetwork;
 
-namespace ScreenFlow.Infrastructure.PrivateNetwork;
+namespace ScreenFlow.Platform.PrivateNetwork;
 
 /// <summary>O que o adaptador virtual precisa para existir.</summary>
 /// <param name="Name">Nome que o Windows mostra (Painel de Controle de rede).</param>
