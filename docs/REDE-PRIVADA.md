@@ -17,10 +17,12 @@ rodada.
 | STUN (classificação do NAT), UPnP IGD, diagnóstico de CGNAT/NAT/IPv6 | Pronto **contra servidores simulados** | Testes com STUN e IGD falsos. Nenhum roteador real foi consultado |
 | Tutorial por roteador (genérico e Claro + ZTE ZXHN F6600P) e ilustrações | Pronto (dados e imagens) | Testes dos dados. **Não há tela no app ainda** |
 | Adaptador virtual (Wintun) e serviço do Windows | **Não existe** | — |
-| Tela "Rede" no app, deep link `screenflow://`, instalador | **Não existe** | — |
+| Persistência: identidade cifrada (DPAPI no app), host, convites, membros e redes do convidado (`NetworkStore`) | Pronto **na biblioteca**; nada no app chama ainda | Testes, inclusive reiniciar host e convidado e o membro voltar sem o convite |
+| Endereços candidatos do convite (`CandidateGatherer`) | Pronto (função pura + enumeração das interfaces) | Testes. O endereço do STUN fica de fora de propósito |
+| Deep link: analisador seguro e canal entre a 2ª e a 1ª cópia do app | Pronto e testado | Testes (Linux). **Não está ligado ao app nem registrado no instalador**, de propósito: sem a tela que trata o convite, um `screenflow://` abriria o app e não faria nada |
+| Tela "Rede" no app, registro do protocolo no instalador | **Não existe** | — |
 | Hole punching / "NAT Traversal direto" | **Não existe** | — |
 | Relay | **Não existe** (decisão: fora desta etapa) | — |
-| Persistência da identidade, dos convites e dos membros | **Não existe** (há `Save`/`Load`, nada chama) | — |
 
 Consequência prática: hoje há uma biblioteca (`src/ScreenFlow.Core/PrivateNetwork`) que dois nós falam entre si por UDP, com
 o dispositivo de pacotes simulado. Ela ainda não cria uma placa de rede no Windows, então o ScreenFlow não consegue usá-la
@@ -115,14 +117,22 @@ tráfego (o tamanho dos pacotes aparece) e ataques à implementação do .NET.
 
 ## Testes
 
-Rodam no Linux, no CI do Windows (`windows-build.yml`) e **só aí**. Em 11/12/2026, 94 testes da rede privada, incluindo:
+Rodam no Linux e no CI do Windows (`windows-build.yml`), e **só aí**. Em 11/12/2026, 141 testes da rede privada (a suíte
+toda do Linux tem 1413; o CI do Windows passou com 1366 numa execução anterior a estes últimos 47, que ainda não rodaram lá), incluindo:
 
 - dois nós reais por UDP em loopback: entrada, tráfego nos dois sentidos, reconexão depois de queda de rede, rekey, 20
   convidados e a recusa do 21º, aprovação e recusa, revogação, rede pausada e fechada, saída do convidado;
 - ataques: pacote lixo, repetido, adulterado, de origem trocada, enxurrada de Hello, versão incompatível;
 - STUN e UPnP contra servidores falsos (inclusive respostas malformadas, URL de controle em outro host e XML hostil);
 - o diagnóstico de CGNAT, NAT duplo, IPv6 e firewall a partir de entradas fabricadas;
-- os dados do tutorial.
+- os dados do tutorial;
+- persistência: identidade que não pode ser recuperada **não é substituída em silêncio** (trocar a chave do host invalidaria a
+  rede), arquivos corrompidos ou parciais viram "sem dados" em vez de exceção, e host e convidado reiniciados se reencontram
+  com o mesmo endereço, sem o convite, enquanto o convite de uso único continua gasto e o membro revogado não volta;
+- deep link: link só vale se for o **único** argumento e exatamente `screenflow://network/join/<token>` (aspas e opções dentro
+  do endereço são recusadas); o canal ignora lixo e mensagens grandes e continua funcionando;
+- candidatos: IPv6 estável antes do temporário, nada de Radmin/Tailscale/loopback/link-local/6to4/Teredo, UPnP só com
+  endereço público (CGNAT não vira "endereço de contato").
 
 **O que o CI do Windows achou e o Linux não:** ao importar um ponto fora da curva P-256 o CNG lança
 `PlatformNotSupportedException` e o OpenSSL lança `CryptographicException`. O código só tratava a segunda, então no Windows um
@@ -144,10 +154,12 @@ Hello com MAC1 válido e chave efêmera inválida escaparia como exceção. Corr
    serviço, removidas na desinstalação; `wintun.dll` baixada no CI com conferência da assinatura Authenticode e de um hash.
 3. Tela "Rede" no estilo do app (criar, entrar, membros com estado e caminho reais, aprovar, revogar, pausar, fechar,
    diagnóstico, tutorial, exportar diagnóstico) e a terceira opção em `NetworkPreference`.
-4. Registro do deep link no instalador e repasse da URL da segunda instância para a primeira, validada por
-   `InviteLink.FromCommandLine`.
-5. Coletor de candidatos (LAN, IPv6 global, IPv4 público, porta mapeada) e respostas STUN no mesmo socket do túnel.
-6. Persistência da identidade (DPAPI), dos convites e dos membros.
+4. Registro do protocolo `screenflow://` no instalador (`HKCU\Software\Classes\screenflow`), **junto** com a tela que trata o
+   convite.
+5. Respostas STUN no mesmo socket do túnel (hoje a sonda usa um socket próprio, então a porta que ela vê não é a do túnel).
+6. Ligar o que já existe no app: `NetworkStore` com o `WindowsSecretProtector`, `CandidateGatherer` + `PortMapper` no
+   convite, `DeepLink`/`DeepLinkChannel` em `App.xaml.cs` (e ignorar as outras opções da linha de comando quando o app é
+   aberto por um link).
 7. Hole punching com rendezvous e um simulador de NAT nos testes. Um NAT simétrico tem de terminar em "Desconectado /
    precisa de relay", nunca em "direto". Só então entra "NAT Traversal direto" na interface.
 8. Medições de desempenho e a revisão de segurança final.

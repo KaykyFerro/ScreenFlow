@@ -85,3 +85,6 @@ dotnet test tests/ScreenFlow.Tests --filter "FullyQualifiedName~PrivateNetwork"
 
 Eles **não** provam NAT, CGNAT, UPnP, firewall, Wintun, serviço, desempenho nem o modem real de ninguém; a lista do que falta
 está em [REDE-PRIVADA.md](REDE-PRIVADA.md).
+
+O projeto do app (WPF) também **compila** no Linux com `dotnet build src/ScreenFlow.App -p:EnableWindowsTargeting=true`. Isso só
+confere que o código fecha; não roda nada do Windows.
