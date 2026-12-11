@@ -244,7 +244,7 @@ public partial class MainWindow : Window
         Pages.HomePage => (NavHome, "Início e amigos"),
         Pages.TransmitPage => (NavTransmit, "Transmissão"),
         Pages.WatchPage => (NavWatch, "Assistir"),
-        Pages.ChatPage => (NavChat, "Sala da rede"),
+        Pages.ChatPage => (NavChat, "Servidores"),
         Pages.MonitorPage => (NavMonitor, "Monitoramento"),
         Pages.SettingsPage => (NavSettings, "Configurações"),
         Pages.UpdatesPage => (NavUpdates, "Atualizações"),
@@ -1069,12 +1069,12 @@ public partial class MainWindow : Window
         VoiceTitle.Text = inVoice ? "Voz conectada" : "Voz da rede";
         VoiceTitle.SetResourceReference(TextBlock.ForegroundProperty, inVoice ? "Success" : "Text");
         foreach (var bar in VoiceSignal.Children.OfType<Rectangle>()) bar.SetResourceReference(Shape.FillProperty, inVoice ? "Success" : "TextSubtle");
-        VoiceSubtitle.Text = !room.IsAvailable ? "Sala da rede desligada"
+        VoiceSubtitle.Text = !room.IsAvailable ? "Servidores desligados"
             : room.IsJoining ? "Ligando o microfone…"
             : inVoice ? (here <= 1 ? $"{channel} · só você" : $"{channel} · {here} pessoas")
             : here > 0 ? (here == 1 ? $"1 pessoa em {channel}" : $"{here} pessoas em {channel}")
             : others switch { 0 => "Ninguém da rede ainda", 1 => "1 pessoa na rede", var n => $"{n} pessoas na rede" };
-        VoiceSubtitle.ToolTip = room.Error ?? (inVoice ? $"Você está no canal de voz {channel}. Troque de canal na Sala da rede." : null);
+        VoiceSubtitle.ToolTip = room.Error ?? (inVoice ? $"Você está no canal de voz {channel}. Troque de canal no servidor." : null);
         VoiceList.Visibility = here > 0 && !_compact ? Visibility.Visible : Visibility.Collapsed;
         LeaveVoiceButton.Visibility = inVoice ? Visibility.Visible : Visibility.Collapsed;
         JoinVoiceButton.Visibility = inVoice ? Visibility.Collapsed : Visibility.Visible;

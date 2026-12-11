@@ -60,6 +60,7 @@ public sealed class SessionWasapiOut : IWavePlayer
             if (_client is not null) throw new InvalidOperationException("Esta saída já foi iniciada.");
             _source = waveProvider;
             _blockAlign = waveProvider.WaveFormat.BlockAlign;
+            var before = SessionsNow();
             var client = _device.AudioClient;
             var flags = AudioClientStreamFlags.EventCallback | AudioClientStreamFlags.AutoConvertPcm | AudioClientStreamFlags.SrcDefaultQuality;
             client.Initialize(AudioClientShareMode.Shared, flags, _latencyMs * 10_000L, 0, waveProvider.WaveFormat, _session);
@@ -68,30 +69,66 @@ public sealed class SessionWasapiOut : IWavePlayer
             _render = client.AudioRenderClient;
             _scratch = new byte[client.BufferSize * _blockAlign];
             _client = client;
-            NameSession();
+            NameSession(before);
         }
     }
 
-    /// <summary>O nome que o Windows mostra. Só enfeite: se não achar a sessão, o som toca do mesmo jeito.</summary>
-    private void NameSession()
+    /// <summary>
+    /// O nome, o ícone e o grupo que o Windows mostra para esta sessão. Cada função ganha o próprio grupo
+    /// (<c>SetGroupingParam</c>): sem isso o misturador junta tudo o que é do mesmo processo numa barra só. A sessão é achada
+    /// pelo identificador que passamos ao abrir o fluxo ou, se o Windows não o repete no texto, por ser nova neste processo.
+    /// Só enfeite: se não achar a sessão, o som toca do mesmo jeito.
+    /// </summary>
+    private void NameSession(HashSet<string>? before = null)
     {
         try
         {
             var manager = _device.AudioSessionManager;
             manager.RefreshSessions();
-            var pid = Environment.ProcessId;
+            var pid = (uint)Environment.ProcessId;
+            var wanted = _session.ToString("B");
             var sessions = manager.Sessions;
+            AudioSessionControl? fresh = null;
             for (var i = 0; i < sessions.Count; i++)
             {
                 var control = sessions[i];
-                if (control.GetProcessID != (uint)pid) continue;
-                if (control.GetSessionInstanceIdentifier.IndexOf(_session.ToString("B"), StringComparison.OrdinalIgnoreCase) < 0
-                    && control.GetSessionIdentifier.IndexOf(_session.ToString("B"), StringComparison.OrdinalIgnoreCase) < 0) continue;
-                control.DisplayName = _displayName;
-                return;
+                if (control.GetProcessID != pid) continue;
+                var instance = control.GetSessionInstanceIdentifier ?? string.Empty;
+                var identifier = control.GetSessionIdentifier ?? string.Empty;
+                if (instance.IndexOf(wanted, StringComparison.OrdinalIgnoreCase) >= 0 || identifier.IndexOf(wanted, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    Apply(control);
+                    return;
+                }
+                if (before is not null && !before.Contains(instance)) fresh = control;
             }
+            if (fresh is not null) Apply(fresh);
         }
         catch (Exception exception) { Log.Debug($"Nome da sessão de áudio não aplicado: {exception.Message}"); }
+    }
+
+    private void Apply(AudioSessionControl control)
+    {
+        control.DisplayName = _displayName;
+        try { control.IconPath = Environment.ProcessPath ?? string.Empty; } catch (Exception exception) { Log.Debug($"Ícone da sessão de áudio não aplicado: {exception.Message}"); }
+        try { control.SetGroupingParam(_session, Guid.Empty); } catch (Exception exception) { Log.Debug($"Grupo da sessão de áudio não aplicado: {exception.Message}"); }
+    }
+
+    /// <summary>Os identificadores das sessões deste processo agora (para achar a que o fluxo novo criou).</summary>
+    private HashSet<string> SessionsNow()
+    {
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var manager = _device.AudioSessionManager;
+            manager.RefreshSessions();
+            var pid = (uint)Environment.ProcessId;
+            var sessions = manager.Sessions;
+            for (var i = 0; i < sessions.Count; i++)
+                if (sessions[i].GetProcessID == pid) found.Add(sessions[i].GetSessionInstanceIdentifier ?? string.Empty);
+        }
+        catch (Exception exception) { Log.Debug($"Sessões de áudio não listadas: {exception.Message}"); }
+        return found;
     }
 
     public void Play()
@@ -145,6 +182,7 @@ public sealed class SessionWasapiOut : IWavePlayer
             var client = _client!;
             Fill(client.BufferSize);
             client.Start();
+            NameSession(); // com o fluxo rodando o Windows já lista a sessão: confirma o nome, o ícone e o grupo
             var wait = TimeSpan.FromMilliseconds(Math.Max(200, _latencyMs * 4));
             while (_state != PlaybackState.Stopped)
             {

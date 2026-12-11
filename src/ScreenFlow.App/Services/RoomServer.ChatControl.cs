@@ -212,6 +212,33 @@ public sealed partial class RoomServer
                 : ScreenFlow.Core.Room.AdminPolls.CanStart(Rules, SelfId, ScreenFlow.Core.Room.AdminPolls.Make(action, target, 300, action == AdminAction.GiveRole ? "abcdefabcdef" : null, messageId: 1))))
             .ToList();
 
+    /// <summary>
+    /// (1.8.4) Por que você não pode abrir enquetes agora (null: pode). Serve ao botão "+" do chat, que sempre oferece
+    /// "Criar enquete" e explica o motivo quando não dá.
+    /// </summary>
+    public string? PollRefusal()
+    {
+        if (!IsSpace) return "Enquetes só existem dentro de um servidor.";
+        if (_room is not { IsRunning: true }) return "O servidor ainda não abriu.";
+        if (!Rules.HasOwner) return "Este servidor ainda não tem dono. Quando alguém reivindicar o servidor, as enquetes ficam liberadas.";
+        if (!Rules.Can(SelfId, SpacePermission.StartKickPoll)) return "Seu cargo não pode abrir enquetes neste servidor.";
+        return null;
+    }
+
+    /// <summary>(1.8.4) As pessoas que podem ser alvo de uma enquete (quem está no servidor agora, menos você).</summary>
+    public IReadOnlyList<(Guid Id, string Name)> PollPeople()
+        => People.Where(p => p.Id != SelfId).Select(p => (p.Id, p.Name)).DistinctBy(p => p.Id).OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+
+    /// <summary>(1.8.4) Se a enquete pedida pode abrir (null: pode), com a pessoa, o texto e o prazo já escolhidos.</summary>
+    public string? PollRefusalFor(AdminAction action, Guid target, string text)
+    {
+        if (PollRefusal() is { } general) return general;
+        if (action == AdminAction.GiveRole && GiveableRoles().Count == 0)
+            return "Este servidor não tem cargos que uma enquete possa dar (só cargos sem poderes de administração).";
+        var spec = ScreenFlow.Core.Room.AdminPolls.Make(action, ScreenFlow.Core.Room.AdminPolls.HasPersonTarget(action) ? target : Guid.Empty, 300, text);
+        return ScreenFlow.Core.Room.AdminPolls.CanStart(Rules, SelfId, spec) ?? ScreenFlow.Core.Room.AdminPolls.CheckText(Rules, spec, text);
+    }
+
     /// <summary>(1.8.3) Os cargos que uma enquete pode dar: os que existem e não mandam em nada (nada de expulsar, banir, cargos, servidor).</summary>
     public IReadOnlyList<SpaceRole> GiveableRoles()
         => Rules.OrderedRoles.Where(r => !r.IsEveryone && (r.Effective & SpacePermissions.Governing) == 0).ToList();
@@ -250,12 +277,17 @@ public sealed partial class RoomServer
 
     private void OnAdminPollChanged(AdminPoll poll)
     {
+        var isNew = false;
         if (AdminPolls.All(r => r.Id != poll.Id))
         {
             AdminPolls.Add(new AdminPollRow(poll, poll.Spec.Target == Guid.Empty ? string.Empty : NameOf(poll.Spec.Target), poll.Initiator == SelfId ? "você" : NameOf(poll.Initiator), DetailOf(poll)));
             while (AdminPolls.Count > 6) AdminPolls.RemoveAt(0);
+            isNew = true;
         }
         RefreshPolls();
+        // (1.8.4) Enquete nova de outra pessoa: avisa no sininho, para ninguém perder o voto (a lista acima da caixa de escrever só aparece com o servidor aberto).
+        if (isNew && poll.Initiator != SelfId && AdminPolls.FirstOrDefault(r => r.Id == poll.Id) is { CanVote: true } fresh)
+            Notifications.Post(new Notice($"enquete-{poll.Id:N}", NoticeKind.Info, $"Enquete em {DisplayName}", fresh.Title));
         _pollTimer ??= new DispatcherTimer(DispatcherPriority.Background, _dispatcher) { Interval = TimeSpan.FromSeconds(1) };
         _pollTimer.Tick -= OnPollTick;
         _pollTimer.Tick += OnPollTick;

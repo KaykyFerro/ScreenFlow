@@ -171,6 +171,16 @@ public partial class ChatPage
         Report(server.StartAdminPoll(request.Action, person, request.Seconds, request.Text));
     }
 
+    /// <summary>(1.8.4) "Criar enquete" do botão "+": escolhe a ação, quem e quanto tempo, e abre. Sem poder, diz o motivo.</summary>
+    internal void StartNewPoll()
+    {
+        var server = AppServices.Room.Active;
+        if (DirectMode || !server.IsSpace) { _shell.Toast("Enquetes só existem dentro de um servidor. Abra um servidor para criar uma.", ToastKind.Info); return; }
+        if (server.PollRefusal() is { } refusal) { _shell.Toast(refusal, ToastKind.Info); return; }
+        if (NewPollDialog.Ask(Window.GetWindow(this), server) is not { } request) return;
+        Report(server.StartAdminPoll(request.Action, request.Target, request.Seconds, request.Text));
+    }
+
     /// <summary>(1.8.3) Abre uma enquete do servidor: renomear, travar um canal ou limpar um chat.</summary>
     internal void StartServerPoll(RoomServer server)
     {

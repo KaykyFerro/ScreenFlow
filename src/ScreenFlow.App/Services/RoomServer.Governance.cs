@@ -56,8 +56,14 @@ public sealed partial class RoomServer
     /// <summary>Você é o dono deste servidor.</summary>
     public bool IsOwner => IsSpace && Rules.IsOwner(SelfId);
 
-    /// <summary>O nome do servidor igual para todo mundo (do perfil), ou o que você deu a ele.</summary>
-    public string SharedName => Rules.Profile?.Name is { Length: > 0 } shared ? shared : DisplayName;
+    /// <summary>O nome do servidor igual para todo mundo (do perfil), ou o guardado neste PC.</summary>
+    public string SharedName => DisplayName;
+
+    /// <summary>
+    /// Você pode mudar o nome do servidor. Com dono, só ele e quem tem "Gerenciar o servidor" (o nome vale para todo mundo);
+    /// sem dono, ninguém manda no servidor e o nome é só seu.
+    /// </summary>
+    public bool CanRename => IsSpace && (!Rules.HasOwner || IsOwner || Rules.Can(SelfId, SpacePermission.ManageServer));
 
     /// <summary>A foto do servidor (null enquanto ninguém pôs ou enquanto ela não chegou).</summary>
     public ImageSource? Icon => Rules.Profile?.Icon is { } icon ? _owner.PhotoFor(icon.Id) : null;

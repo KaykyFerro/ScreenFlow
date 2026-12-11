@@ -300,7 +300,7 @@ public partial class ChatPage : UserControl, IShellPage
             return;
         }
         if (menu.Items.Count > 0) menu.Items.Add(new Separator());
-        menu.Items.Add(MenuItemFor("Mudar o nome…", "", () => RenameServer(server)));
+        if (server.CanRename) menu.Items.Add(MenuItemFor("Mudar o nome…", "", () => RenameServer(server)));
         menu.Items.Add(MenuItemFor("Editar a rede e a conexão…", "", () => EditServer(server)));
         if (space.Secret is not null) menu.Items.Add(MenuItemFor("Copiar o convite…", "", () => ServerDialogs.ShowInvite(Window.GetWindow(this), server)));
         // (1.6.0) Dono, cargos, pessoas e a foto do servidor.
@@ -967,13 +967,20 @@ public partial class ChatPage : UserControl, IShellPage
 
     private void Attach_Click(object sender, RoutedEventArgs e)
     {
+        // (1.8.4) O "+" abre um menu: imagem, arquivo, áudio e (nos servidores) criar uma enquete.
+        var menu = new ContextMenu { PlacementTarget = AttachButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Top };
+        menu.Items.Add(MenuItemFor("Enviar uma imagem…", "\uE91B", () => PickFiles("Escolha as imagens para mandar", "Imagens|*.jpg;*.jpeg;*.jfif;*.png;*.bmp;*.gif;*.webp;*.tif;*.tiff")));
+        menu.Items.Add(MenuItemFor("Enviar um arquivo…", "\uE8A5", () => PickFiles("Escolha os arquivos para mandar", "Todos os arquivos|*.*|Vídeos|*.mp4;*.m4v;*.mov;*.avi;*.wmv;*.mkv;*.webm")));
+        menu.Items.Add(MenuItemFor("Enviar um áudio…", "\uE8D6", () => PickFiles("Escolha os áudios para mandar", "Áudio|*.mp3;*.wav;*.ogg;*.opus;*.m4a;*.aac;*.flac")));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(MenuItemFor("Criar enquete…", "\uE9D2", StartNewPoll));
+        menu.IsOpen = true;
+    }
+
+    private void PickFiles(string title, string filter)
+    {
         // (1.5.0) Qualquer arquivo (vários de uma vez): fotos e vídeos vão com a prévia, tudo no tamanho original.
-        var dialog = new OpenFileDialog
-        {
-            Title = "Escolha os arquivos para mandar",
-            Filter = "Todos os arquivos|*.*|Imagens|*.jpg;*.jpeg;*.jfif;*.png;*.bmp;*.gif;*.webp;*.tif;*.tiff|Vídeos|*.mp4;*.m4v;*.mov;*.avi;*.wmv;*.mkv;*.webm|Áudio|*.mp3;*.wav;*.ogg;*.opus;*.m4a;*.aac;*.flac",
-            Multiselect = true,
-        };
+        var dialog = new OpenFileDialog { Title = title, Filter = filter + "|Todos os arquivos|*.*", Multiselect = true };
         if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
         AttachFiles(dialog.FileNames);
     }

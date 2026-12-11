@@ -214,6 +214,16 @@ A funcionalidade só poderá ser marcada como concluída depois de testes automa
 
 **Até a implementação e validação, os requisitos desta seção são planejamento e não alteram o funcionamento da versão estável.** Consulte a seção de instalação abaixo para o método que funciona hoje.
 
+## Novidades da 1.8.4
+
+<sub>Detalhes em [NOTAS-1.8.4](./docs/NOTAS-1.8.4.md).</sub>
+
+- **Degradê mais suave** em todos os temas (fundo com muitos pontos de cor, brilho suave nos cantos e painéis do chat translúcidos).
+- **Botão "+" do chat** com menu: enviar imagem, arquivo ou áudio, e **criar enquete** (uma janela só para todas as ações; explica por que uma enquete não pode abrir). Enquete nova de outra pessoa também avisa no sininho.
+- **Nome do servidor:** só o dono (ou quem tem "Gerenciar o servidor") muda, e vale para todo mundo; quem entra não edita.
+- **Sala da rede** sai da lista de servidores quando há um servidor de verdade (ela só aparece sozinha quando não há nenhum).
+- **Áudio:** cada saída (voz, avisos, transmissões) agora também ganha ícone e grupo próprios no misturador do Windows.
+
 ## Novidades da 1.8.3
 
 <sub>Detalhes em [NOTAS-1.8.3](./docs/NOTAS-1.8.3.md).</sub>
@@ -245,7 +255,7 @@ A funcionalidade só poderá ser marcada como concluída depois de testes automa
 
 ## Downloads
 
-<sub>Versão estável atual: **v1.8.3**. Os links abaixo usam a release mais recente do GitHub.</sub>
+<sub>Versão estável atual: **v1.8.4**. Os links abaixo usam a release mais recente do GitHub.</sub>
 
 | Pacote | Plataforma | Download |
 |---|---|---|

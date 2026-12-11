@@ -869,6 +869,15 @@ public sealed class ServerRailRow(RoomServer server) : RoomRowBase
     public RoomServer Server { get; } = server;
     public bool IsSpace => Server.IsSpace;
     public bool IsNetworkRoom => !Server.IsSpace;
+
+    private bool _onRail = true;
+
+    /// <summary>
+    /// Aparece na lista de servidores. A sala da rede some dela assim que existe um servidor de verdade (ela só continua
+    /// ali quando não há outro lugar para ir).
+    /// </summary>
+    public bool OnRail { get => _onRail; internal set => Set(ref _onRail, value, nameof(OnRail)); }
+
     public string Name { get => _name; private set => Set(ref _name, value, nameof(Name), nameof(Initials), nameof(Hint)); }
 
     /// <summary>Até duas letras do nome ("Amigos do CS" vira "AC").</summary>

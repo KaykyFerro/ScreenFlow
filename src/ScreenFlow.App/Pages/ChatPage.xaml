@@ -426,7 +426,7 @@
         </Grid.ColumnDefinitions>
 
         <!-- ───────────── Servidores: a sala da rede e os servidores por rede do Radmin (1.5.0) ───────────── -->
-        <Border x:Name="ServerRail" Background="{DynamicResource SurfaceSunken}" Width="72">
+        <Border x:Name="ServerRail" Background="{DynamicResource RailGlass}" Width="72">
             <DockPanel>
                 <ToggleButton x:Name="DirectButton" DockPanel.Dock="Top" Style="{StaticResource DirectRailButton}" Margin="0,8,0,0"
                               ToolTip="Início: amigos, mensagens diretas e transmissões" Click="DirectButton_Click" AutomationProperties.Name="Início"/>
@@ -436,7 +436,7 @@
                     <ItemsControl x:Name="ServerList" Margin="0,6,0,0" Focusable="False">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <StackPanel>
+                                <StackPanel Visibility="{Binding OnRail, Converter={StaticResource BoolToVisibility}}">
                                     <Grid x:Name="Item" Height="56" Background="Transparent" Cursor="Hand" ToolTip="{Binding Hint}"
                                           MouseLeftButtonUp="Server_MouseLeftButtonUp" MouseRightButtonUp="Server_MouseRightButtonUp">
                                         <!-- A marca à esquerda: pequena com mensagens novas, grande no servidor aberto -->
@@ -821,7 +821,7 @@
             <ContentControl x:Name="PageHost" Grid.Column="2" Grid.ColumnSpan="3" Focusable="False" Visibility="Collapsed"/>
 
             <!-- ───────────── Conversa do canal (dá para soltar uma imagem aqui para mandar) ───────────── -->
-            <Border x:Name="ConversationCard" Grid.Column="2" Background="{DynamicResource Background}" AllowDrop="True"
+            <Border x:Name="ConversationCard" Grid.Column="2" Background="{DynamicResource ChatGlass}" AllowDrop="True"
                     PreviewDragOver="Conversation_PreviewDragOver" PreviewDrop="Conversation_PreviewDrop">
                 <Grid>
                     <Grid.RowDefinitions>
@@ -1429,7 +1429,7 @@
                                     </Button>
                                     <Button x:Name="AttachButton" DockPanel.Dock="Left" Style="{StaticResource IconButton}" Content="&#xE710;" Width="34" Height="34" MinHeight="34"
                                             Margin="0,0,2,0" VerticalAlignment="Bottom"
-                                            ToolTip="Anexar arquivos (fotos, vídeos, qualquer arquivo até 4 GB; ou arraste para cá, ou cole com Ctrl+V)" Click="Attach_Click"/>
+                                            ToolTip="Mais: enviar imagem, arquivo ou áudio, ou criar uma enquete (também dá para arrastar arquivos para cá ou colar com Ctrl+V)" Click="Attach_Click"/>
                                     <!-- (1.5.0) Gravar uma mensagem de voz (do microfone escolhido nas Configurações) -->
                                     <Button x:Name="MicButton" DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE720;" Width="34" Height="34" MinHeight="34"
                                             Margin="2,0,0,0" VerticalAlignment="Bottom"

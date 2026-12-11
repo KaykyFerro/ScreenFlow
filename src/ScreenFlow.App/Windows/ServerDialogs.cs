@@ -213,9 +213,13 @@ public static class ServerDialogs
 
         var nameBox = new TextBox { MaxLength = RoomSpace.MaxNameLength, Text = space.Name };
         var extra = new StackPanel();
-        extra.Children.Add(Label("Nome que aparece para você"));
+        var canRename = server.CanRename;
+        nameBox.Text = server.DisplayName;
+        nameBox.IsEnabled = canRename;
+        extra.Children.Add(Label(server.Rules.HasOwner ? "Nome do servidor" : "Nome que aparece para você"));
         extra.Children.Add(nameBox);
-        extra.Children.Add(Caption("Só muda aqui: cada pessoa dá o nome que quiser ao servidor."));
+        extra.Children.Add(Caption(!canRename ? "Só o dono do servidor, ou quem tem o cargo \"Gerenciar o servidor\", muda o nome."
+            : server.Rules.HasOwner ? "Vale para todo mundo no servidor." : "Sem dono, o nome só muda aqui."));
 
         TextBox? networkBox = null;
         PasswordBox? passwordBox = null;
@@ -341,7 +345,7 @@ public static class ServerDialogs
     {
         var box = new TextBox { MaxLength = RoomSpace.MaxNameLength, Text = server.DisplayName };
         var window = Dialog.Create(Dialog.Usable(owner), "", "IconTileCyan", "Mudar o nome do servidor",
-            "O nome só muda para você: cada pessoa dá o nome que quiser ao servidor.", box, "Mudar o nome", "Cancelar", null, out var ok);
+            server.Rules.HasOwner ? "O nome vale para todo mundo no servidor." : "Este servidor ainda não tem dono: o nome só muda para você.", box, "Mudar o nome", "Cancelar", null, out var ok);
         box.TextChanged += (_, _) => ok.IsEnabled = box.Text.Trim().Length > 0;
         ok.Click += (_, _) => window.DialogResult = true;
         window.Loaded += (_, _) =>
