@@ -123,9 +123,12 @@ jobs:
           if (-not $report) { throw "O comando de diagnóstico não gerou relatório." }
           Get-Content $report
           if (-not (Select-String -Path $report -Pattern "FFmpeg n?7\.")) { throw "FFmpeg não carregou no app publicado." }
-      - name: Self-test (music party, network room and PC sound per app)
+      - name: Self-test (music party, network room, PC sound per app and private network adapter)
         timeout-minutes: 20
         shell: pwsh
+        env:
+          # No runner (administrador, com a wintun.dll baixada acima) o adaptador virtual tem de funcionar: ausência é falha, não "pulado".
+          SCREENFLOW_REQUIRE_WINTUN: "1"
         run: |
           # Dois apps tocando fora do ScreenFlow para o teste do som do PC: 440 Hz no powershell.exe (o app que o teste
           # tira da transmissão) e 700 Hz no pwsh.exe (um app que continua nela e o único da festa com um app só). Sem
