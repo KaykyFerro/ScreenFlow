@@ -97,7 +97,7 @@ public sealed record IceCandidate(IceCandidateType Type, IPEndPoint Endpoint, ui
 }
 
 /// <summary>Como o NAT trata o mapeamento desta porta (RFC 4787), visto pelo STUN no socket do túnel.</summary>
-public enum NatMapping
+public enum NatBehavior
 {
     /// <summary>Sem resposta de STUN nessa família (UDP bloqueado, sem servidor, sem endereço).</summary>
     Unknown,
@@ -115,8 +115,8 @@ public enum NatMapping
 public sealed record IceGathering(
     IReadOnlyList<IceCandidate> Candidates,
     IReadOnlyList<TurnAllocation> Relays,
-    NatMapping Ipv4Mapping,
-    NatMapping Ipv6Mapping,
+    NatBehavior Ipv4Mapping,
+    NatBehavior Ipv6Mapping,
     IReadOnlyList<(IPEndPoint Server, IPEndPoint Mapped, double RttMs)> StunObservations,
     IReadOnlyList<string> Problems);
 
@@ -217,14 +217,14 @@ public static class IceGatherer
     }
 
     /// <summary>Compara o que servidores diferentes viram: igual = mapeamento independente do destino; diferente = NAT simétrico.</summary>
-    public static NatMapping Classify(IReadOnlyList<(IPEndPoint Server, IPEndPoint Mapped, double RttMs)> observations, AddressFamily family, ISet<IPAddress> localAddresses, int localPort)
+    public static NatBehavior Classify(IReadOnlyList<(IPEndPoint Server, IPEndPoint Mapped, double RttMs)> observations, AddressFamily family, ISet<IPAddress> localAddresses, int localPort)
     {
         var seen = observations.Where(o => o.Mapped.AddressFamily == family).ToList();
-        if (seen.Count == 0) return NatMapping.Unknown;
-        if (seen.All(o => localAddresses.Contains(o.Mapped.Address) && o.Mapped.Port == localPort)) return NatMapping.NoNat;
+        if (seen.Count == 0) return NatBehavior.Unknown;
+        if (seen.All(o => localAddresses.Contains(o.Mapped.Address) && o.Mapped.Port == localPort)) return NatBehavior.NoNat;
         var distinctServers = seen.Select(o => o.Server.Address).Distinct().Count();
-        if (distinctServers < 2) return NatMapping.SingleObservation;
-        return seen.Select(o => o.Mapped).Distinct().Count() == 1 ? NatMapping.EndpointIndependent : NatMapping.EndpointDependent;
+        if (distinctServers < 2) return NatBehavior.SingleObservation;
+        return seen.Select(o => o.Mapped).Distinct().Count() == 1 ? NatBehavior.EndpointIndependent : NatBehavior.EndpointDependent;
     }
 
     private static async Task<(IPEndPoint Server, IPEndPoint Mapped, double RttMs)?> QueryStun(IceTransport mux, IPEndPoint server, TimeSpan rto, CancellationToken cancellation)

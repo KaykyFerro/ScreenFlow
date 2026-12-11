@@ -322,7 +322,7 @@ public sealed class IceAgent : IStunRequestHandler, IDisposable
 
     /// <summary>O melhor par válido: direto antes de relay; entre eles, o menor RTT medido (prioridade desempata).</summary>
     private IcePair? Best()
-        => _pairs.Where(p => p.Valid)
+        => _pairs.Where(p => p.Valid && p.ConsecutiveLosses < 2)
             .OrderBy(p => p.UsesRelay ? 1 : 0)
             .ThenBy(p => p.Metrics.Snapshot().RttMs ?? double.MaxValue)
             .ThenByDescending(p => p.Priority(_role))
