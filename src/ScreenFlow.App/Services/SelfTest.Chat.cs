@@ -138,9 +138,30 @@ public static partial class SelfTest
             var protectedOwner = governances.All(g => !g.State.IsExcluded(ids[0], DateTimeOffset.UtcNow));
             if (!kicked) line($"FALHOU: com 3 votos o alvo não saiu (votos {poll?.Yes ?? 0} de {poll?.Required ?? 0}).");
 
-            var ok = ownerOk && replyOk && typingOk && recordingOk && stoppedOk && reactionOk && forbidden && deletedOk && ownerSafe && pollOpened && kicked && protectedOwner;
+            // (1.8.3) Enquete de administração: B abre "proibir C de escrever"; o dono e D votam; passa com os pontos (dono = 2) e vale em todos.
+            var muteSpec = new AdminActionSpec(AdminAction.MuteChat, ids[3], 300);
+            var muteStart = rooms[1].StartAdminPoll(muteSpec);
+            var muteOpened = muteStart is null && await WaitAsync(() => rooms.Take(4).All(r => r.AdminBook.Open(DateTimeOffset.UtcNow).Any(p => p.Spec == muteSpec)), 6);
+            var mutePoll = rooms[0].AdminBook.Open(DateTimeOffset.UtcNow).FirstOrDefault(p => p.Spec == muteSpec);
+            var muteVotes = mutePoll is not null && rooms[0].VoteAdminPoll(mutePoll.Id, true) is null;
+            var muted = muteVotes && await WaitAsync(() => governances.Take(4).All(g => g.State.IsChatMuted(ids[3], DateTimeOffset.UtcNow)), 8);
+            var silenced = muted && rooms[3].SendChat("ainda posso escrever?") is null && rooms[0].IsChatMuted(ids[3]);
+            var ownerNotMuted = governances.All(g => !g.State.IsChatMuted(ids[0], DateTimeOffset.UtcNow));
+            if (!muted || !silenced) line($"FALHOU: a enquete de administração não valeu (abriu em todos {muteOpened}; {muteStart}; silenciado em todos {muted}; sem escrever {silenced}).");
+
+            // (1.8.3) Troca de dono por enquete: C abre "passar o servidor para C"; D e o dono votam; a certidão com prova chega a todos.
+            var moveSpec = new AdminActionSpec(AdminAction.TransferOwner, ids[2], 0);
+            var moveStart = rooms[2].StartAdminPoll(moveSpec);
+            var moveOpened = moveStart is null && await WaitAsync(() => rooms.Take(4).All(r => r.AdminBook.Open(DateTimeOffset.UtcNow).Any(p => p.Spec == moveSpec)), 6);
+            var movePoll = rooms[0].AdminBook.Open(DateTimeOffset.UtcNow).FirstOrDefault(p => p.Spec == moveSpec);
+            var moveVotes = movePoll is not null && rooms[0].VoteAdminPoll(movePoll.Id, true) is null && rooms[3].VoteAdminPoll(movePoll.Id, true) is null;
+            var moved = moveVotes && await WaitAsync(() => governances.Take(4).All(g => g.State.IsOwner(ids[2])), 10);
+            if (!moved) line($"FALHOU: a troca de dono por enquete não chegou em todos (abriu {moveOpened}; {moveStart}; votos {moveVotes}).");
+
+            var ok = ownerOk && replyOk && typingOk && recordingOk && stoppedOk && reactionOk && forbidden && deletedOk && ownerSafe && pollOpened && kicked && protectedOwner
+                && muted && silenced && ownerNotMuted && moved;
             line(ok
-                ? "PASSOU: a resposta chegou com a citação, digitando e gravando apareceram e sumiram, a reação assinada chegou e saiu, só quem pode excluiu, a enquete com 3 votos assinados tirou o alvo de todos os PCs e o dono ficou protegido."
+                ? "PASSOU: a resposta chegou com a citação, digitando e gravando apareceram e sumiram, a reação assinada chegou e saiu, só quem pode excluiu, a enquete com 3 votos assinados tirou o alvo de todos os PCs, o dono ficou protegido, a enquete de administração proibiu alguém de escrever (dono vale 2 pontos) e outra passou o servidor para outra pessoa com a prova dos votos."
                 : "FALHOU: o chat do servidor não funcionou como deveria.");
             return ok;
         }
