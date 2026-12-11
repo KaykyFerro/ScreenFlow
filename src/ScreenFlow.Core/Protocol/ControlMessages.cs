@@ -247,6 +247,7 @@ public sealed record RemoteQuality(string Resolution, int Fps);
 /// <param name="SeekEndSeconds">(1.4.0) Fim do trecho em que dá para buscar. 0: o trecho é o vídeo inteiro (0 até a duração).</param>
 /// <param name="Live">(1.4.0) Conteúdo ao vivo: a duração pode crescer e a busca vale só no trecho informado.</param>
 /// <param name="NoSeek">(1.4.0) Por que não dá para buscar (<see cref="MediaSeek"/>), ou null.</param>
+/// <param name="Volume">(1.8.3) O volume do app que está tocando no PC de quem transmite (0 a 1), ou null se não dá para mudar.</param>
 public sealed record MediaStateMessage(
     string AppName,
     string Title,
@@ -263,7 +264,8 @@ public sealed record MediaStateMessage(
     double SeekStartSeconds = 0,
     double SeekEndSeconds = 0,
     bool Live = false,
-    string? NoSeek = null) : ControlMessage
+    string? NoSeek = null,
+    double? Volume = null) : ControlMessage
 {
     public static MediaStateMessage None { get; } = new(string.Empty, string.Empty, string.Empty, false, 0, 0, false, false, false, false);
 
@@ -292,6 +294,9 @@ public sealed record MediaCommandMessage(string Command, double PositionSeconds 
     public const string Previous = "previous";
     public const string Next = "next";
     public const string Seek = "seek";
+
+    /// <summary>(1.8.3) Muda o volume do app que está tocando: o nível (0 a 1) vai em <see cref="PositionSeconds"/>.</summary>
+    public const string SetVolume = "volume";
 
     /// <summary>(1.4.0) Avança ou volta <see cref="DeltaSeconds"/> a partir da posição de agora no host.</summary>
     public const string SkipBy = "skip";

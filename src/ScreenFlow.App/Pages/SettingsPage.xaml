@@ -503,6 +503,14 @@
                                     Click="RefreshSpeakers_Click"/>
                             <ComboBox x:Name="SpeakerCombo" AutomationProperties.Name="Saída do som da voz"/>
                         </DockPanel>
+                        <TextBlock Style="{StaticResource Label}" Text="Saída dos avisos (campainha, notificações, fim de chamada)"/>
+                        <ComboBox x:Name="NotificationSpeakerCombo" Margin="{DynamicResource FieldGap}"
+                                  AutomationProperties.Name="Saída dos avisos do app"/>
+                        <TextBlock Style="{StaticResource Label}" Text="Saída do som das transmissões"/>
+                        <ComboBox x:Name="StreamSpeakerCombo" Margin="{DynamicResource FieldGap}"
+                                  AutomationProperties.Name="Saída do som das transmissões"/>
+                        <TextBlock Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,14"
+                                   Text="São três saídas independentes: a voz da chamada num fone, os avisos na caixa e as transmissões onde você quiser. Se uma saída escolhida estiver desligada (fone desconectado), o som cai na padrão do Windows. A das transmissões vale na hora, mesmo para quem já está assistindo."/>
                         <CheckBox x:Name="PushToTalkToggle" Style="{StaticResource Switch}" Margin="0,0,0,8"
                                   Content="Apertar para falar (a voz só vai enquanto a tecla está apertada, em qualquer app)"/>
                         <DockPanel Margin="0,0,0,14">

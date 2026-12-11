@@ -192,6 +192,20 @@ public sealed class AppSettings
     public bool VoiceSounds { get; set; } = true;
     /// <summary>(1.4.0) Saída de som da voz da sala (fone, caixa). Null = a padrão do Windows.</summary>
     public string? SpeakerId { get; set; }
+    /// <summary>Valor de <see cref="NotificationSpeakerId"/>/<see cref="StreamSpeakerId"/> que segue a saída da voz da chamada.</summary>
+    public const string SameAsVoice = "@voz";
+    /// <summary>(1.8.3) Saída dos avisos do app (campainha, notificações, fim de chamada). <see cref="SameAsVoice"/> (padrão) usa a da voz; null, a padrão do Windows.</summary>
+    public string? NotificationSpeakerId { get; set; } = SameAsVoice;
+    /// <summary>(1.8.3) Saída do som das transmissões que você assiste. Null (padrão) usa a padrão do Windows; <see cref="SameAsVoice"/>, a da voz.</summary>
+    public string? StreamSpeakerId { get; set; }
+
+    /// <summary>O id da saída (do Windows) dos avisos: null quando é a padrão do Windows.</summary>
+    public string? ResolveNotificationSpeaker() => ResolveSpeaker(NotificationSpeakerId, SpeakerId);
+
+    /// <summary>O id da saída (do Windows) das transmissões: null quando é a padrão do Windows.</summary>
+    public string? ResolveStreamSpeaker() => ResolveSpeaker(StreamSpeakerId, SpeakerId);
+
+    private static string? ResolveSpeaker(string? choice, string? voice) => choice == SameAsVoice ? voice : choice;
     /// <summary>(1.4.0) Apertar para falar: a voz só vai enquanto <see cref="PushToTalkKey"/> está apertada, em qualquer app.</summary>
     public bool PushToTalk { get; set; }
     /// <summary>(1.4.0) A tecla (nome da tecla do WPF, como "F8") ou o botão lateral do mouse ("XButton1", "XButton2").</summary>
@@ -443,7 +457,9 @@ public sealed class AppSettings
         RecentHosts ??= [];
         if (InstanceId is null || !Guid.TryParseExact(InstanceId, "N", out _)) InstanceId = Guid.NewGuid().ToString("N");
         if (string.IsNullOrWhiteSpace(MicrophoneId)) MicrophoneId = null;
-        if (string.IsNullOrWhiteSpace(SpeakerId)) SpeakerId = null;
+        if (string.IsNullOrWhiteSpace(SpeakerId) || SpeakerId == SameAsVoice) SpeakerId = null;
+        if (string.IsNullOrWhiteSpace(NotificationSpeakerId)) NotificationSpeakerId = null;
+        if (string.IsNullOrWhiteSpace(StreamSpeakerId)) StreamSpeakerId = null;
         if (string.IsNullOrWhiteSpace(PushToTalkKey) || PushToTalkKey.Length > 32) PushToTalkKey = "F8";
         if (!Enum.IsDefined(Status)) Status = UserStatus.Available;
         AutoIdleMinutes = Presence.PresenceRules.CleanIdleMinutes(AutoIdleMinutes);

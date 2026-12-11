@@ -203,6 +203,8 @@ public static class KickPolls
     public static bool Validate(ReadOnlySpan<byte> tag, GovernanceEntry entry, SpaceSanction sanction, SpaceGovernanceState state)
     {
         if (entry.Kind != GovernanceKind.Sanction || entry.Target is not { } target) return false;
+        // (1.8.3) Expulsão que veio de uma enquete de administração: outro formato de prova.
+        if (sanction.Proof.Length > 0 && sanction.Proof[0] == 'A') return AdminPollEntries.ValidateKick(tag, entry, sanction, state);
         if (sanction.Lifted || sanction.IsPermanent || state.IsOwner(target) || entry.Author == target) return false;
         var length = sanction.Until - entry.Version;
         if (length <= 0 || length > (long)Duration.TotalMilliseconds + 1000) return false;

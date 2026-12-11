@@ -179,3 +179,140 @@ public static class ConfirmDialog
         return window.ShowDialog() == true;
     }
 }
+
+/// <summary>(1.8.3) O que a pessoa pediu numa janela de enquete: a ação, por quanto tempo (se vale por um tempo) e o texto (canal, nome ou cargo).</summary>
+public sealed record AdminPollRequest(AdminAction Action, int Seconds, string Text);
+
+/// <summary>
+/// (1.8.3) Escolhe o que a enquete de administração pede sobre uma pessoa (e por quanto tempo, e qual cargo). Devolve o pedido
+/// ou null se cancelou; quem chama monta o pedido com <see cref="AdminPolls.Make"/>.
+/// </summary>
+public static class AdminPollDialog
+{
+    public static AdminPollRequest? Ask(Window? owner, string name, IReadOnlyList<(AdminAction Action, string? Refusal)> choices, IReadOnlyList<SpaceRole> roles)
+    {
+        var window = Build(owner, name, choices, roles, out var action, out var duration, out var role);
+        if (window.ShowDialog() != true || action.SelectedItem is not ComboBoxItem { Tag: AdminAction chosen }) return null;
+        var seconds = AdminPolls.NeedsDuration(chosen) && duration.SelectedItem is ComboBoxItem { Tag: TimeSpan span } ? (int)span.TotalSeconds : 0;
+        var text = chosen == AdminAction.GiveRole && role.SelectedItem is ComboBoxItem { Tag: string id } ? id : string.Empty;
+        return new AdminPollRequest(chosen, seconds, text);
+    }
+
+    internal static ComboBox DurationBox(int selected = 1)
+    {
+        var durations = new ComboBox { MinHeight = 34, Margin = new Thickness(0, 10, 0, 0) };
+        foreach (var span in AdminPolls.DurationChoices)
+            durations.Items.Add(new ComboBoxItem { Content = $"Por {AdminPollRow.FormatDuration(span)}", Tag = span });
+        durations.SelectedIndex = selected;
+        return durations;
+    }
+
+    internal static TextBlock RulesNote() => new()
+    {
+        Style = (Style)Application.Current.FindResource("Caption"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0),
+        Text = "Quem pode votar vê a pergunta por 1 minuto. O voto do dono vale 2 pontos e o dos outros 1. Passa com mais da metade dos pontos de quem pode votar; num empate vale o lado do dono.",
+    };
+
+    internal static Window Build(Window? owner, string name, IReadOnlyList<(AdminAction Action, string? Refusal)> choices, IReadOnlyList<SpaceRole> roles,
+        out ComboBox actionBox, out ComboBox durationBox, out ComboBox roleBox)
+    {
+        var actions = actionBox = new ComboBox { MinHeight = 34 };
+        foreach (var (action, refusal) in choices)
+            actions.Items.Add(new ComboBoxItem
+            {
+                Content = refusal is null ? $"{AdminPolls.Title(action)} {name}" : $"{AdminPolls.Title(action)} {name} (indisponível)",
+                Tag = action,
+                IsEnabled = refusal is null,
+                ToolTip = refusal,
+            });
+        var durations = durationBox = DurationBox();
+        var roleChoice = roleBox = new ComboBox { MinHeight = 34, Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed };
+        foreach (var role in roles) roleChoice.Items.Add(new ComboBoxItem { Content = role.Name, Tag = role.Id });
+        roleChoice.SelectedIndex = roles.Count > 0 ? 0 : -1;
+        var extra = new StackPanel();
+        extra.Children.Add(actions);
+        extra.Children.Add(roleChoice);
+        extra.Children.Add(durations);
+        extra.Children.Add(RulesNote());
+        var window = Dialog.Create(Dialog.Usable(owner), "", "IconTileAmber", $"Enquete sobre {name}",
+            "Escolha o que o servidor vai decidir votando.", extra, "Abrir a enquete", "Cancelar", null, out var ok);
+        actions.SelectionChanged += (_, _) =>
+        {
+            var picked = actions.SelectedItem is ComboBoxItem { Tag: AdminAction a } ? a : (AdminAction?)null;
+            ok.IsEnabled = picked is not null;
+            durations.Visibility = picked is { } p1 && AdminPolls.NeedsDuration(p1) ? Visibility.Visible : Visibility.Collapsed;
+            roleChoice.Visibility = picked == AdminAction.GiveRole ? Visibility.Visible : Visibility.Collapsed;
+        };
+        actions.SelectedItem = actions.Items.OfType<ComboBoxItem>().FirstOrDefault(i => i.IsEnabled);
+        ok.IsEnabled = actions.SelectedItem is not null;
+        ok.Click += (_, _) => window.DialogResult = true;
+        return window;
+    }
+}
+
+/// <summary>(1.8.3) Enquetes do servidor (não são contra uma pessoa): renomear o servidor, travar um canal, limpar um chat.</summary>
+public static class ServerPollDialog
+{
+    public static AdminPollRequest? Ask(Window? owner, string serverName, IReadOnlyList<string> channels)
+    {
+        var actions = new ComboBox { MinHeight = 34 };
+        foreach (var action in AdminPolls.ServerWide)
+        {
+            var needsChannel = action != AdminAction.RenameServer;
+            actions.Items.Add(new ComboBoxItem
+            {
+                Content = action switch
+                {
+                    AdminAction.RenameServer => "Mudar o nome do servidor",
+                    AdminAction.LockChannel => "Travar um canal (só o dono e quem gerencia escrevem)",
+                    _ => "Limpar um canal (apaga tudo o que já foi dito nele)",
+                },
+                Tag = action,
+                IsEnabled = !needsChannel || channels.Count > 0,
+            });
+        }
+        var channel = new ComboBox { MinHeight = 34, Margin = new Thickness(0, 10, 0, 0) };
+        foreach (var name in channels) channel.Items.Add(new ComboBoxItem { Content = "# " + name, Tag = name });
+        channel.SelectedIndex = channels.Count > 0 ? 0 : -1;
+        var newName = new TextBox { MinHeight = 34, Margin = new Thickness(0, 10, 0, 0), MaxLength = RoomSpace.MaxNameLength, Text = serverName, ToolTip = "O nome novo do servidor" };
+        var durations = AdminPollDialog.DurationBox();
+        var extra = new StackPanel();
+        extra.Children.Add(actions);
+        extra.Children.Add(channel);
+        extra.Children.Add(newName);
+        extra.Children.Add(durations);
+        extra.Children.Add(AdminPollDialog.RulesNote());
+        var window = Dialog.Create(Dialog.Usable(owner), "", "IconTileAmber", $"Enquete do servidor {serverName}",
+            "Escolha o que o servidor vai decidir votando.", extra, "Abrir a enquete", "Cancelar", null, out var ok);
+        void Sync()
+        {
+            var picked = actions.SelectedItem is ComboBoxItem { Tag: AdminAction a } ? a : (AdminAction?)null;
+            channel.Visibility = picked is AdminAction.LockChannel or AdminAction.ClearChat ? Visibility.Visible : Visibility.Collapsed;
+            newName.Visibility = picked == AdminAction.RenameServer ? Visibility.Visible : Visibility.Collapsed;
+            durations.Visibility = picked is { } p && AdminPolls.NeedsDuration(p) ? Visibility.Visible : Visibility.Collapsed;
+            ok.IsEnabled = picked is not null && (picked != AdminAction.RenameServer || RoomSpace.CleanName(newName.Text).Length > 0);
+        }
+        actions.SelectionChanged += (_, _) => Sync();
+        newName.TextChanged += (_, _) => Sync();
+        actions.SelectedItem = actions.Items.OfType<ComboBoxItem>().FirstOrDefault(i => i.IsEnabled);
+        Sync();
+        ok.Click += (_, _) => window.DialogResult = true;
+        if (window.ShowDialog() != true || actions.SelectedItem is not ComboBoxItem { Tag: AdminAction chosen }) return null;
+        var seconds = AdminPolls.NeedsDuration(chosen) && durations.SelectedItem is ComboBoxItem { Tag: TimeSpan span } ? (int)span.TotalSeconds : 0;
+        var text = chosen == AdminAction.RenameServer ? RoomSpace.CleanName(newName.Text) : channel.SelectedItem is ComboBoxItem { Tag: string c } ? c : string.Empty;
+        return new AdminPollRequest(chosen, seconds, text);
+    }
+
+    /// <summary>Pergunta por quanto tempo a mensagem fica fixada para todos (devolve os segundos, ou null se cancelou).</summary>
+    public static int? AskPinDuration(Window? owner)
+    {
+        var durations = AdminPollDialog.DurationBox(2);
+        var extra = new StackPanel();
+        extra.Children.Add(durations);
+        extra.Children.Add(AdminPollDialog.RulesNote());
+        var window = Dialog.Create(Dialog.Usable(owner), "", "IconTileAmber", "Fixar para todos",
+            "O servidor vota se esta mensagem fica fixada para todo mundo.", extra, "Abrir a enquete", "Cancelar", null, out var ok);
+        ok.Click += (_, _) => window.DialogResult = true;
+        return window.ShowDialog() == true && durations.SelectedItem is ComboBoxItem { Tag: TimeSpan span } ? (int)span.TotalSeconds : null;
+    }
+}

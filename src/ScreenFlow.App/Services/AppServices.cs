@@ -165,12 +165,19 @@ public static class AppServices
         Core.Security.SecretProtection.Register(new Infrastructure.Security.WindowsSecretProtector());
         Settings = settingsPath is null ? new SettingsStore() : new SettingsStore(settingsPath);
         AudioMixer.Apply(Settings.Current.Mixer);
-        AppSoundPlayer.Shared.SpeakerId = Settings.Current.SpeakerId;
+        ApplySpeakers(Settings.Current);
         Settings.Saved += settings =>
         {
             AudioMixer.Apply(settings.Mixer);
-            AppSoundPlayer.Shared.SpeakerId = settings.SpeakerId;
+            ApplySpeakers(settings);
         };
+    }
+
+    /// <summary>(1.8.3) Os avisos e os trechos falados (recados de voz) tocam cada um na sua saída; a das transmissões é aplicada ao abrir o player.</summary>
+    private static void ApplySpeakers(AppSettings settings)
+    {
+        AppSoundPlayer.Shared.SpeakerId = settings.ResolveNotificationSpeaker();
+        AppSoundPlayer.Voice.SpeakerId = settings.SpeakerId;
     }
 
     /// <summary>Detecção de hardware em segundo plano (abre encoders de verdade, leva ~1–2 s).</summary>

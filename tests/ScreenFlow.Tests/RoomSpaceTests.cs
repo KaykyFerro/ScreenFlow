@@ -71,16 +71,21 @@ public class RoomSpaceTests
         Assert.Equal(created.Id, renamed!.Id);
         Assert.Equal("música", table.NameOf(RoomChannelKind.Text, created.Id));
 
-        // O "geral" pode mudar de nome, mas nunca ser apagado.
-        Assert.NotNull(table.Rename(RoomChannelKind.Text, "geral", "bate-papo", ana, Now, out _));
-        Assert.Equal("bate-papo", table.NameOf(RoomChannelKind.Text, null));
+        // (1.8.3) O chat "geral" não existe mais nos servidores; a voz "Geral" continua e só muda de nome.
+        Assert.Null(table.NameOf(RoomChannelKind.Text, null));
+        Assert.Null(table.Rename(RoomChannelKind.Text, "geral", "bate-papo", ana, Now, out problem));
+        Assert.NotNull(problem);
         Assert.Null(table.Delete(RoomChannelKind.Text, "geral", ana, Now, out problem));
+        Assert.NotNull(problem);
+        Assert.NotNull(table.Rename(RoomChannelKind.Voice, "geral", "sala", ana, Now, out _));
+        Assert.Null(table.Delete(RoomChannelKind.Voice, "geral", ana, Now, out problem));
         Assert.NotNull(problem);
 
         Assert.NotNull(table.Delete(RoomChannelKind.Text, created.Id, ana, Now.AddSeconds(2), out _));
         Assert.Null(table.NameOf(RoomChannelKind.Text, created.Id));
         Assert.DoesNotContain(table.Visible(RoomChannelKind.Text), c => c.Id == created.Id);
-        Assert.Equal("geral", table.Visible(RoomChannelKind.Text)[0].Id);
+        Assert.Empty(table.Visible(RoomChannelKind.Text));
+        Assert.Equal("geral", table.Visible(RoomChannelKind.Voice)[0].Id);
     }
 
     [Fact]

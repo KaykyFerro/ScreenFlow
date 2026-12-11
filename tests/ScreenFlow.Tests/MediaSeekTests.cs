@@ -198,8 +198,47 @@ public class MediaSeekTests
         var (info, bound) = Bind([new S("Spotify.exe", "Spotify.exe")], current: "Spotify.exe", sharedExe: "chrome.exe");
         Assert.False(bound);
         Assert.Equal("Spotify.exe", info!.Id);
-        // Tela inteira com dois apps tocando: nenhum é ligado sozinho.
-        Assert.False(Bind([new S("A", "a.exe"), new S("B", "b.exe")], current: "B", sharedExe: null).Bound);
+    }
+
+    // (1.8.3) Transmitindo um monitor, quem assiste controla a mídia mesmo com mais de um app tocando.
+    private static (S? Info, bool Bound) BindKeeping(IReadOnlyList<S> sessions, string? current, string? keep)
+        => MediaBindingRules.Bind(sessions, s => s.Id, s => s.AppId, current, null, null, s => s.Shareable, s => s.Playing, keep);
+
+    [Fact]
+    public void MonitorWithSeveralAppsBindsTheOneThatIsPlayingEvenWithoutMediaKeysChoice()
+    {
+        var sessions = new[] { new S("A", "a.exe", Playing: false), new S("B", "b.exe", Playing: true) };
+        var (info, bound) = Bind(sessions, current: "A", sharedExe: null);
+        Assert.True(bound);
+        Assert.Equal("B", info!.Id);
+    }
+
+    [Fact]
+    public void MonitorPrefersTheMediaKeysAppAmongThoseThatPlay()
+    {
+        var both = new[] { new S("A", "a.exe"), new S("B", "b.exe") };
+        Assert.Equal("B", Bind(both, current: "B", sharedExe: null).Info!.Id);
+        Assert.Equal("A", Bind(both, current: "Z", sharedExe: null).Info!.Id); // sem ela, a primeira que toca
+    }
+
+    [Fact]
+    public void MonitorKeepsTheBoundAppWhileItPlaysAndSwitchesWhenItStops()
+    {
+        var bothPlaying = new[] { new S("A", "a.exe"), new S("B", "b.exe") };
+        Assert.Equal("A", BindKeeping(bothPlaying, current: "B", keep: "A").Info!.Id); // não pula de app no meio
+        var aPaused = new[] { new S("A", "a.exe", Playing: false), new S("B", "b.exe") };
+        Assert.Equal("B", BindKeeping(aPaused, current: "A", keep: "A").Info!.Id);     // A parou e B toca: passa para B
+        var nonePlaying = new[] { new S("A", "a.exe", Playing: false), new S("B", "b.exe", Playing: false) };
+        Assert.Equal("A", BindKeeping(nonePlaying, current: "B", keep: "A").Info!.Id); // ninguém toca: fica onde estava
+    }
+
+    [Fact]
+    public void MonitorNeverBindsAnAppWhoseSoundIsNotInTheStream()
+    {
+        var sessions = new[] { new S("A", "a.exe", Shareable: false), new S("B", "b.exe", Shareable: false) };
+        var (info, bound) = Bind(sessions, current: "B", sharedExe: null);
+        Assert.False(bound);
+        Assert.Equal("B", info!.Id);
     }
 
     [Fact]
@@ -219,6 +258,42 @@ public class MediaSeekTests
         Assert.True(bound);
         Assert.Equal("B", info!.Id);
         Assert.Equal((null, false), Bind([], null, null));
+    }
+
+    // ───────── Volume do app (1.8.3) ─────────
+
+    [Fact]
+    public void AppVolumeCommandNeedsAnAppThatReportsVolumeAndALevelBetweenZeroAndOne()
+    {
+        var withVolume = Video with { Volume = 0.5 };
+        Assert.True(RemoteControl.Accepts(On, withVolume, new MediaCommandMessage(MediaCommandMessage.SetVolume, 0.8, 0, "k1")));
+        Assert.True(RemoteControl.Accepts(On, withVolume, new MediaCommandMessage(MediaCommandMessage.SetVolume, 0, 0, "k1")));
+        Assert.False(RemoteControl.Accepts(On, withVolume, new MediaCommandMessage(MediaCommandMessage.SetVolume, 1.2, 0, "k1")));
+        Assert.False(RemoteControl.Accepts(On, withVolume, new MediaCommandMessage(MediaCommandMessage.SetVolume, -0.1, 0, "k1")));
+        Assert.False(RemoteControl.Accepts(On, withVolume, new MediaCommandMessage(MediaCommandMessage.SetVolume, double.NaN, 0, "k1")));
+        Assert.False(RemoteControl.Accepts(On, Video, new MediaCommandMessage(MediaCommandMessage.SetVolume, 0.8, 0, "k1"))); // o host não informa volume
+        Assert.False(RemoteControl.Accepts(On, withVolume, new MediaCommandMessage(MediaCommandMessage.SetVolume, 0.8, 0, "outra"))); // outra sessão
+    }
+
+    [Fact]
+    public void AppVolumeSurvivesTheWireAndOlderHostsStillRead()
+    {
+        var state = Video with { Volume = 0.35 };
+        Assert.Equal(state, RoundTrip(state));
+        Assert.Null(RoundTrip(Video).Volume);
+        var command = new MediaCommandMessage(MediaCommandMessage.SetVolume, 0.35, 0, "k1");
+        Assert.Equal(command, RoundTrip(command));
+    }
+
+    [Fact]
+    public void VolumeChangesAreRepublishedAndTrimmedToTheValidRange()
+    {
+        var a = Video with { Volume = 0.5 };
+        Assert.True(RemoteControl.SameTrack(a, a with { Volume = 0.51 }));
+        Assert.False(RemoteControl.SameTrack(a, a with { Volume = 0.7 }));
+        Assert.False(RemoteControl.SameTrack(a, a with { Volume = null }));
+        Assert.Equal(1.0, RemoteControl.Trim(a with { Volume = 7 }).Volume);
+        Assert.Null(RemoteControl.Trim(a with { Volume = double.NaN }).Volume);
     }
 
     // ───────── Compatibilidade do protocolo ─────────

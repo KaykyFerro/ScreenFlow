@@ -31,6 +31,13 @@ public static class KlipyApi
     /// <summary>Onde pegar a chave grátis.</summary>
     public const string KeyPage = "https://klipy.com/developers";
 
+    /// <summary>
+    /// (1.8.3) A chave do ScreenFlow para todo mundo: quem não colou a própria usa esta, e os GIFs funcionam de primeira.
+    /// Ela vai dentro do programa (e deste repositório público): qualquer pessoa consegue ler. É uma chave grátis só de busca de
+    /// GIFs; se for abusada, é só gerar outra no painel do KLIPY e trocar aqui.
+    /// </summary>
+    public const string BuiltInKey = "qrkJ4CreOIG5twQiDAZN25QARDTgtO0BoGeoLtQoTOmb4xtSQMnnvPJDbYmvx4kM";
+
     /// <summary>O maior arquivo que vai para o chat (o chat aceita imagens até esse tamanho sem pesar a rede).</summary>
     public const long MaxFileBytes = 8 * 1024 * 1024;
 

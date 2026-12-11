@@ -9,6 +9,7 @@ public static partial class RoomPacket
 {
     private const byte GovernanceCharters = 1;
     private const byte GovernanceEntries = 2;
+    private const byte GovernanceCharterStep = 3;
 
     /// <summary>
     /// A corrente de certidões do dono, inteira num pacote só (ela precisa começar na geração 0 para ser conferida; por
@@ -16,7 +17,8 @@ public static partial class RoomPacket
     /// </summary>
     public static byte[] GovernanceCharterChain(Guid sender, IReadOnlyList<SpaceCharter> chain)
     {
-        var count = Math.Min(chain.Count, MaxChartersPerPacket);
+        // (1.8.3) Só as certidões de sempre cabem aqui; o que vem depois de uma troca por enquete vai uma por pacote.
+        var count = Math.Min(chain.TakeWhile(c => c.Proof.Length == 0).Count(), MaxChartersPerPacket);
         var buffer = new byte[HeaderSize + 2 + count * SpaceCharter.WireBytes];
         var offset = WriteHeader(buffer, RoomPacketType.Governance, sender);
         buffer[offset++] = GovernanceCharters;
@@ -27,6 +29,27 @@ public static partial class RoomPacket
             offset += SpaceCharter.WireBytes;
         }
         return buffer;
+    }
+
+    /// <summary>
+    /// (1.8.3) As gerações da corrente que vêm depois da primeira com prova de enquete (inclusive ela), cada uma no seu pacote,
+    /// em ordem: cada PC aceita a seguinte quando confere a anterior.
+    /// </summary>
+    public static IReadOnlyList<byte[]> GovernanceCharterSteps(Guid sender, IReadOnlyList<SpaceCharter> chain)
+    {
+        var packets = new List<byte[]>();
+        var first = chain.TakeWhile(c => c.Proof.Length == 0).Count();
+        for (var i = first; i < chain.Count; i++)
+        {
+            var bytes = chain[i].ToBytes();
+            var buffer = new byte[HeaderSize + 2 + bytes.Length];
+            var offset = WriteHeader(buffer, RoomPacketType.Governance, sender);
+            buffer[offset++] = GovernanceCharterStep;
+            buffer[offset++] = 1;
+            bytes.CopyTo(buffer, offset);
+            packets.Add(buffer);
+        }
+        return packets;
     }
 
     /// <summary>Quantas certidões cabem num pacote (a corrente inteira precisa ir junto).</summary>
@@ -88,6 +111,12 @@ public static partial class RoomPacket
                     list.Add(charter);
                 }
                 charters = list;
+                return true;
+            }
+            case GovernanceCharterStep:
+            {
+                if (count != 1 || SpaceCharter.Read(body[2..]) is not { } step || step.Epoch < 1) return false;
+                charters = [step];
                 return true;
             }
             case GovernanceEntries:

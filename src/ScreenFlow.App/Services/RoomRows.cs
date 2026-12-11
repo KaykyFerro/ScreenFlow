@@ -576,8 +576,16 @@ public sealed class ChatRow : RoomRowBase
         }
     }
 
-    /// <summary>Você fixou esta mensagem (só neste PC).</summary>
-    public bool IsPinned { get => _pinned; set => Set(ref _pinned, value, nameof(IsPinned)); }
+    private bool _sharedPin;
+
+    /// <summary>A mensagem está fixada: por você (só neste PC) ou, por enquete, para todo mundo do servidor.</summary>
+    public bool IsPinned { get => _pinned || _sharedPin; set { if (_pinned != value) { _pinned = value; Notify(nameof(IsPinned), nameof(IsPinnedByMe)); } } }
+
+    /// <summary>Você fixou esta mensagem (só neste PC): é o que "Soltar" desfaz.</summary>
+    public bool IsPinnedByMe => _pinned;
+
+    /// <summary>(1.8.3) Uma enquete fixou esta mensagem para todo mundo (some sozinha no fim do prazo).</summary>
+    public bool IsPinnedForAll { get => _sharedPin; set { if (_sharedPin != value) { _sharedPin = value; Notify(nameof(IsPinnedForAll), nameof(IsPinned)); } } }
 
     /// <summary>A mensagem chama você com @ (ou todos).</summary>
     public bool MentionsMe { get; init; }
@@ -1001,6 +1009,79 @@ public sealed class PollRow : RoomRowBase
         IsOpen = Poll.IsOpen(now);
         CanVote = IsOpen && canVote && !Poll.HasVoted(self);
         Status = Poll.Resolved ? $"{TargetName} foi expulso por {KickPolls.Duration.TotalHours:0} hora." : IsOpen ? string.Empty : "A enquete acabou sem votos suficientes.";
+    }
+}
+
+/// <summary>(1.8.3) Uma enquete de administração na tela: o que pergunta, o placar em pontos e o tempo que falta.</summary>
+public sealed class AdminPollRow : RoomRowBase
+{
+    private int _yes;
+    private bool _open = true;
+    private bool _canVote;
+    private string _status = string.Empty;
+    private string _summary = string.Empty;
+
+    public AdminPollRow(AdminPoll poll, string targetName, string initiatorName, string detail = "")
+    {
+        Poll = poll;
+        TargetName = targetName;
+        InitiatorName = initiatorName;
+        Detail = detail;
+    }
+
+    /// <summary>(1.8.3) O que a ação mexe além da pessoa: o canal, o nome novo, o cargo ou um pedaço da mensagem.</summary>
+    public string Detail { get; }
+
+    public AdminPoll Poll { get; }
+    public Guid Id => Poll.Id;
+    public string TargetName { get; }
+    public string InitiatorName { get; }
+
+    /// <summary>"Silenciar a voz de Ana por 5 min?"</summary>
+    public string Title
+    {
+        get
+        {
+            var spec = Poll.Spec;
+            var subject = spec.Action switch
+            {
+                AdminAction.ClearChat or AdminAction.LockChannel => $"#{Detail}",
+                AdminAction.RenameServer => $"\"{Detail}\"",
+                AdminAction.GiveRole => $"{Detail} a {TargetName}",
+                AdminAction.PinMessage => $"{TargetName}{(Detail.Length > 0 ? $": \"{Detail}\"" : string.Empty)}",
+                _ => TargetName,
+            };
+            var what = $"{AdminPolls.Title(spec.Action)} {subject}";
+            return AdminPolls.NeedsDuration(spec.Action) ? $"{what} por {FormatDuration(spec.Duration)}?" : $"{what}?";
+        }
+    }
+
+    public string Subtitle => $"Aberta por {InitiatorName}";
+    public bool IsOpen { get => _open; private set => Set(ref _open, value, nameof(IsOpen)); }
+    public bool CanVote { get => _canVote; private set => Set(ref _canVote, value, nameof(CanVote)); }
+    public string Status { get => _status; private set => Set(ref _status, value, nameof(Status), nameof(HasStatus)); }
+    public bool HasStatus => _status.Length > 0;
+    public string Summary { get => _summary; private set => Set(ref _summary, value, nameof(Summary)); }
+    public int YesPoints { get => _yes; private set => Set(ref _yes, value, nameof(YesPoints)); }
+
+    /// <summary>"1 min", "5 min", "1 hora", "24 horas".</summary>
+    public static string FormatDuration(TimeSpan duration)
+        => duration.TotalHours >= 2 ? $"{duration.TotalHours:0} horas" : duration.TotalMinutes >= 60 ? "1 hora" : $"{duration.TotalMinutes:0} min";
+
+    public void Refresh(Guid self, bool canVote, DateTimeOffset now)
+    {
+        YesPoints = Poll.YesPoints;
+        var outcome = Poll.OutcomeAt(now);
+        IsOpen = outcome == AdminPollOutcome.Open;
+        CanVote = IsOpen && canVote && !Poll.HasVoted(self);
+        var left = Math.Max(0, (int)Math.Ceiling((Poll.Deadline - now).TotalSeconds));
+        var need = Poll.TotalPoints / 2 + 1;
+        Summary = $"Sim: {Poll.YesPoints} de {Poll.TotalPoints} pontos (precisa de {need}; o dono vale 2){(IsOpen ? $" · {left} s" : string.Empty)}";
+        Status = Poll.Resolved ? "Aprovada: já vale para todo mundo."
+            : outcome == AdminPollOutcome.Passed ? "Aprovada pela maioria dos pontos. Quem abriu está assinando."
+            : outcome == AdminPollOutcome.Rejected ? "Não tem como passar."
+            : outcome == AdminPollOutcome.Expired ? "Acabou sem pontos suficientes. Nada mudou."
+            : string.Empty;
     }
 }
 

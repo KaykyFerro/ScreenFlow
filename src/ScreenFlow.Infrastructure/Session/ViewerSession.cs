@@ -21,7 +21,7 @@ public enum ConnectionState { Idle, Connecting, WaitingApproval, Connected, Reco
 public sealed record ViewerOptions(string Host, int ControlPort, string DeviceName, string? Pin, float Volume, VideoCodec[] Decoders, int MaxWidth, int MaxHeight, int MaxFps,
     bool AudioOutput = true, string? StreamId = null, bool ViaServer = false,
     IReadOnlyList<string>? AlternateHosts = null, string? ServerAccess = null, Func<byte[], Core.Room.StreamMemberProof?>? MemberProof = null,
-    string? SelfViewToken = null);
+    string? SelfViewToken = null, string? SpeakerId = null);
 
 // (1.7.2) SelfViewToken: quem transmite vendo a própria tela (HostSession.SelfViewToken do mesmo processo).
 
@@ -75,6 +75,7 @@ public sealed class ViewerSession : IAsyncDisposable
         _options = options;
         _pin = options.Pin;
         _volume = options.Volume;
+        _speakerId = options.SpeakerId;
     }
 
     public ConnectionState State { get; private set; } = ConnectionState.Idle;
@@ -265,6 +266,15 @@ public sealed class ViewerSession : IAsyncDisposable
         _media = MediaStateMessage.None;
         _apps = new AudioAppsMessage([]);
         RemoteChanged?.Invoke();
+    }
+
+    private string? _speakerId;
+
+    /// <summary>(1.8.3) Troca a saída de som desta transmissão sem reconectar (null: a padrão do Windows).</summary>
+    public void SetSpeaker(string? speakerId)
+    {
+        _speakerId = speakerId;
+        _audio?.SetSpeaker(speakerId);
     }
 
     public float Volume
@@ -713,7 +723,7 @@ public sealed class ViewerSession : IAsyncDisposable
                 if (_owner._audio is { } reused) reused.NewStream();
                 else
                 {
-                    var player = new AudioPlayer(_owner._volume, profile, _owner._options.AudioOutput);
+                    var player = new AudioPlayer(_owner._volume, profile, _owner._options.AudioOutput, _owner._speakerId);
                     // Sem som depois de trocar de dispositivo de saída: o aviso aparece na linha de estado (o vídeo segue).
                     player.Notice += message => { if (_owner.State == ConnectionState.Connected) _owner.SetState(ConnectionState.Connected, message); };
                     _owner._audio = player;

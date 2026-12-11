@@ -484,6 +484,12 @@ public sealed partial class NetworkRoom : IAsyncDisposable
         if (voice is { IsValid: false } or { Key: not null }) voice = null;
         if (sticker is { IsValid: false } or { Key: not null }) sticker = null;
         if (text.Length == 0 && image is null && file is null && voice is null && sticker is null) return null;
+        // (1.8.3) Proibida de escrever por enquete.
+        if (IsChatMuted(SelfId)) return null;
+        // (1.8.3) Canal travado por enquete: só o dono e quem gerencia o servidor escrevem.
+        if (LockBlocks(SelfId, channel, DateTimeOffset.UtcNow)) return null;
+        // Modo lento por enquete: uma mensagem a cada 15 s (a mensagem de agora só conta se sair).
+        if (!SlowChatAllows(SelfId, DateTimeOffset.UtcNow)) return null;
         if (text.Length == 0) text = sticker?.Placeholder ?? voice?.Placeholder ?? file?.Placeholder ?? RoomPacket.ImagePlaceholder;
         string? channelName = null;
         if (!RoomChannels.IsDefaultText(channel))
@@ -581,6 +587,8 @@ public sealed partial class NetworkRoom : IAsyncDisposable
     /// </summary>
     public void JoinVoice(IVoiceInput? input = null, string? channel = null)
     {
+        // (1.8.3) Tirada da chamada por enquete: não entra até acabar o prazo.
+        if (IsVoiceBanned(SelfId)) return;
         var name = CleanVoiceChannel(channel);
         VoiceEngine engine;
         bool alreadyIn;
@@ -706,6 +714,10 @@ public sealed partial class NetworkRoom : IAsyncDisposable
     /// <summary>Muda o mudo e o ensurdecer de uma vez, com um som só.</summary>
     public void SetVoiceState(bool muted, bool deafened)
     {
+        // (1.8.3) Microfone silenciado por enquete: não dá para desmutar até acabar o prazo.
+        if (!muted && IsVoiceMuted(SelfId)) muted = true;
+        // (1.8.3) Ensurdecida por enquete: não dá para voltar a ouvir até acabar o prazo.
+        if (!deafened && IsDeafenedByPoll(SelfId)) deafened = true;
         if (_muted == muted && _deafened == deafened) return;
         _muted = muted;
         _deafened = deafened;
@@ -1150,7 +1162,11 @@ public sealed partial class NetworkRoom : IAsyncDisposable
         else
         {
             SendTo(RoomPacket.ChatAck(SelfId, message.AuthorId, message.MessageId), sender, from);
+            // (1.8.3) Quem está proibido de escrever (por enquete) não é lido.
+            if (IsChatMuted(sender)) return;
+            if (LockBlocks(sender, message.Channel, now)) return;
             if (_history.Contains(message.AuthorId, message.MessageId)) return;
+            if (!SlowChatAllows(sender, now)) return;
             if (!_chatLimit.TryTake(sender, now)) return;
             // A mensagem ao vivo é de quem mandou: o nome e o autor vêm da presença, não do pacote.
             var peer = _peers.Touch(sender, from, now);
@@ -1161,6 +1177,8 @@ public sealed partial class NetworkRoom : IAsyncDisposable
                 Time = Clamp(message.Time, now),
             };
         }
+        // Só o histórico repassado é comparado com a hora da limpeza: o relógio de quem escreve ao vivo pode estar atrasado.
+        if (message.History && WasCleared(message)) return;
         if (_history.Add(message) < 0) return;
         // Quem mandou a mensagem não está mais digitando.
         if (!message.History && Typing.Clear(message.AuthorId)) TypingChanged?.Invoke();
@@ -1194,6 +1212,8 @@ public sealed partial class NetworkRoom : IAsyncDisposable
         var peer = _peers.Touch(sender, from, now);
         // Só toca a voz de quem está no mesmo canal (uma versão antiga na "Geral" manda para todo mundo na voz dela).
         if (peer is null || !peer.Presence.InVoiceChannel(VoiceChannel)) return;
+        // (1.8.3) Silenciada ou tirada da chamada por enquete: a voz dela não toca.
+        if (IsVoiceMuted(sender)) return;
         // (1.8.0) Canal de chamada: só toca o que abre com o segredo da chamada (quadros mexidos, repetidos ou de quem não tem a chave caem aqui).
         if (VoiceChannel is { } mine && CallChannels.IsCall(mine))
         {

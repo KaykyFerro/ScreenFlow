@@ -16,7 +16,7 @@ public sealed class PlayerWindow : Window
 {
     private const uint SwpNoZOrder = 0x0004, SwpNoActivate = 0x0010;
     private bool _fullscreen;
-    private WindowState _previousState;
+    private Services.FullscreenState? _fullscreenState;
 
     public PlayerWindow(PlayerView view)
     {
@@ -73,17 +73,13 @@ public sealed class PlayerWindow : Window
     {
         if (!_fullscreen)
         {
-            _previousState = WindowState;
-            WindowStyle = WindowStyle.None;
-            ResizeMode = ResizeMode.NoResize;
-            WindowState = WindowState.Normal; // necessário para cobrir a barra de tarefas
-            WindowState = WindowState.Maximized;
+            // (1.8.3) Cobre o monitor inteiro (não só a área útil): a barra de tarefas some.
+            _fullscreenState = Services.WindowFullscreen.Enter(this);
         }
         else
         {
-            WindowStyle = WindowStyle.SingleBorderWindow;
-            ResizeMode = ResizeMode.CanResize;
-            WindowState = _previousState;
+            Services.WindowFullscreen.Exit(this, _fullscreenState);
+            _fullscreenState = null;
         }
         _fullscreen = !_fullscreen;
         View.SetFullscreenState(_fullscreen);
@@ -92,7 +88,7 @@ public sealed class PlayerWindow : Window
     /// <summary>Traz o player para a frente (e tira do minimizado).</summary>
     public void BringToFront()
     {
-        if (WindowState == WindowState.Minimized) WindowState = _fullscreen ? WindowState.Maximized : WindowState.Normal;
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; // em tela cheia, ao ativar a janela cobre o monitor de novo
         Show();
         Activate();
     }

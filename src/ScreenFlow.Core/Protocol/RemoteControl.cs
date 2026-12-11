@@ -35,6 +35,7 @@ public static class RemoteControl
             MediaCommandMessage.Previous => media.CanPrevious,
             MediaCommandMessage.Next => media.CanNext,
             MediaCommandMessage.Seek => command.PositionSeconds >= 0 && MediaSeek.Range(media).Contains(command.PositionSeconds),
+            MediaCommandMessage.SetVolume => media.Volume is not null && double.IsFinite(command.PositionSeconds) && command.PositionSeconds is >= 0 and <= 1,
             MediaCommandMessage.SkipBy => !MediaSeek.Range(media).IsEmpty && double.IsFinite(command.DeltaSeconds) && command.DeltaSeconds != 0
                                           && Math.Abs(command.DeltaSeconds) <= MediaSeek.MaxSkipSeconds,
             _ => false,
@@ -64,6 +65,7 @@ public static class RemoteControl
            && a.CanPrevious == b.CanPrevious && a.CanNext == b.CanNext && a.CanPlayPause == b.CanPlayPause && a.CanSeek == b.CanSeek
            && Math.Abs(a.DurationSeconds - b.DurationSeconds) < 1 && a.Cover == b.Cover
            && a.SessionKey == b.SessionKey && a.Live == b.Live && a.NoSeek == b.NoSeek
+           && a.Volume.HasValue == b.Volume.HasValue && Math.Abs((a.Volume ?? 0) - (b.Volume ?? 0)) < 0.02
            && Math.Abs(a.SeekStartSeconds - b.SeekStartSeconds) < 2 && Math.Abs(a.SeekEndSeconds - b.SeekEndSeconds) < 2;
 
     /// <summary>
@@ -95,6 +97,7 @@ public static class RemoteControl
             SeekStartSeconds = double.IsFinite(media.SeekStartSeconds) ? Math.Max(0, media.SeekStartSeconds) : 0,
             SeekEndSeconds = double.IsFinite(media.SeekEndSeconds) ? Math.Max(0, media.SeekEndSeconds) : 0,
             NoSeek = media.NoSeek is { Length: > 0 and <= 32 } reason ? reason : null,
+            Volume = media.Volume is { } level && double.IsFinite(level) ? Math.Clamp(level, 0, 1) : null,
         };
     }
 

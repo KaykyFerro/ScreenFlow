@@ -17,7 +17,7 @@ testado entre PCs reais (lista no fim).
   remoção de quem sair. O áudio é cifrado com um segredo que só os participantes têm. Só funcionam entre quem tem uma sala
   ou servidor em comum; pela internet aberta, não. Detalhes e limites: [CHAMADAS.md](CHAMADAS.md).
 - **Controle remoto mais restrito**: mouse, teclado e controle de jogo são aprovados um a um, a janela abre sem nada
-  marcado, o pedido diz o que a pessoa quer, **Recusar** avisa quem pediu e bloqueia novo pedido por 60 s, e a liberação
+  marcado, o pedido diz o que a pessoa quer, **Recusar** avisa quem pediu e bloqueia novo pedido por 60 s (desde a 1.8.3, 5 s), e a liberação
   pode ter prazo. O "controle de jogo sempre ligado" da 1.7.5 saiu. Detalhes: [CONTROLE-REMOTO.md](CONTROLE-REMOTO.md).
 - **Mídia mais estável**: o controle adaptativo compara o que chegou com o que foi enviado, usa o jitter (RFC 3550) e o RTT
   de cada viewer e tem histerese (menos trocas de qualidade); o orçamento de retransmissão por viewer impede que um

@@ -11,6 +11,7 @@ namespace ScreenFlow.App;
 public partial class MainWindow
 {
     private bool _playerFullscreen;
+    private FullscreenState? _playerFullscreenState;
     private WindowState _playerPreviousState;
     private GridLength _playerPreviousSidebar;
     private double _playerPreviousCaption;
@@ -130,10 +131,8 @@ public partial class MainWindow
             chrome.ResizeBorderThickness = new Thickness(0);
             SidebarColumn.Width = new GridLength(0);
             HeaderBar.Visibility = Visibility.Collapsed;
-            WindowStyle = WindowStyle.None;
-            ResizeMode = ResizeMode.NoResize;
-            WindowState = WindowState.Normal; // necessário para cobrir a barra de tarefas
-            WindowState = WindowState.Maximized;
+            // (1.8.3) Cobre o monitor inteiro (não só a área útil): a barra de tarefas some.
+            _playerFullscreenState = WindowFullscreen.Enter(this);
             Root.Margin = new Thickness(0);
             // (1.7.6) Em tela cheia aparece só o vídeo que pediu, por cima da janela toda: a faixa de 36 px da barra de título (agora
             // escondida) ficava de fora, e os outros quadros da chamada dividiam a tela com ele.
@@ -169,7 +168,8 @@ public partial class MainWindow
             chrome.ResizeBorderThickness = new Thickness(_playerPreviousBorder);
             SidebarColumn.Width = new GridLength(0);
             HeaderBar.Visibility = Visibility.Visible;
-            WindowState = _playerPreviousState;
+            WindowFullscreen.Exit(this, _playerFullscreenState);
+            _playerFullscreenState = null;
             Root.Margin = WindowState == WindowState.Maximized ? SystemParameters.WindowResizeBorderThickness : new Thickness(0);
         }
         foreach (var view in PlayerPaneHost.Views) view.SetFullscreenState(_playerFullscreen);

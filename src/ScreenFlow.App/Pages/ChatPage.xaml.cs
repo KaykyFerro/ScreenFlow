@@ -570,6 +570,9 @@ public partial class ChatPage : UserControl, IShellPage
         // (1.6.0) Quem está digitando é de cada canal.
         UpdateTyping();
         UpdatePolls();
+        ApplyNoChannel(room.Active);
+        _restrictionApplied = false;
+        UpdateRestrictions();
         Dispatcher.BeginInvoke(DispatcherPriority.Loaded, ScrollToEnd);
     }
 
@@ -902,6 +905,23 @@ public partial class ChatPage : UserControl, IShellPage
         }
         _shell.Toast(AppServices.Room.Error ?? "A mensagem não foi enviada.", ToastKind.Warning);
         return false;
+    }
+
+    /// <summary>(1.8.3) Servidor sem nenhum canal de texto: explica e pede para criar um (não há mais o #geral).</summary>
+    private void ApplyNoChannel(RoomServer server)
+    {
+        if (!server.HasNoTextChannel) return;
+        ChannelTitle.Text = "Sem canal de texto";
+        ChannelTopic.Text = string.Empty;
+        EmptyTitle.Text = "Este servidor ainda não tem canal de texto";
+        EmptyText.Text = "Crie um canal de texto no botão + ao lado de \"Canais de texto\" na lista da esquerda. As conversas do servidor acontecem nos canais que você criar.";
+        Composer.IsEnabled = false;
+        AttachButton.IsEnabled = false;
+        MicButton.IsEnabled = false;
+        StickerButton.IsEnabled = false;
+        SendButton.IsEnabled = false;
+        Composer.Tag = "Crie um canal de texto para conversar";
+        NoMessages.Visibility = Visibility.Visible;
     }
 
     private void Composer_TextChanged(object sender, TextChangedEventArgs e)
@@ -1527,9 +1547,9 @@ public partial class ChatPage : UserControl, IShellPage
         message.IsEnabled = person.CanMessage;
         menu.Items.Add(message);
         if (person.IsLive) menu.Items.Add(MenuItemFor(person.ActionText, "\uE768", () => _shell.WatchPerson(person)));
-        // (1.6.0) Num servidor, quem pode abre uma enquete para expulsar a pessoa.
-        if (AppServices.Room.Active.CanStartKickPoll(person.Id))
-            menu.Items.Add(MenuItemFor("Abrir enquete para expulsar", "\uE7BA", () => StartKickPoll(person.Id, person.Name), danger: true));
+        // (1.8.3) Num servidor, quem pode abre uma enquete de administração sobre a pessoa (silenciar, expulsar, passar o servidor...).
+        if (AppServices.Room.Active.CanStartAdminPoll() && person.Id != AppServices.Room.Active.SelfId)
+            menu.Items.Add(MenuItemFor("Abrir enquete sobre essa pessoa…", "\uE7BA", () => StartAdminPoll(person.Id, person.Name), danger: true));
         menu.IsOpen = true;
     }
 

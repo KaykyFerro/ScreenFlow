@@ -66,6 +66,8 @@ public partial class MainWindow : Window
         foreach (RadioButton item in Nav.Children) _navLabels[item] = (string)item.Content;
         UpdateThemeButton();
         ThemeManager.Changed += UpdateThemeButton;
+        ApplyGrain();
+        ThemeManager.Changed += ApplyGrain;
         // (1.7.2) Os ícones da janela (barra de tarefas) e da bandeja seguem a cor do tema.
         ApplyThemeIcons();
         ThemeManager.Changed += ApplyThemeIcons;
@@ -124,6 +126,7 @@ public partial class MainWindow : Window
         {
             ThemeManager.ApplyFrame(this);
             TaskbarIcon.ApplyToWindow(this);
+            TaskbarIcon.SetRelaunch(this, TaskbarIcon.UpdateShortcuts());
         };
         // (1.7.3) Monitor com outra escala: os ícones da barra de tarefas no tamanho novo.
         DpiChanged += (_, _) => TaskbarIcon.ApplyToWindow(this);
@@ -252,6 +255,9 @@ public partial class MainWindow : Window
     /// (1.7.0) Marca no menu a tela que está no centro, ou nenhuma (null: a chamada está no centro). Sem isso, com a chamada
     /// aberta por cima da Transmissão, clicar em "Transmissão" não fazia nada (o item já estava marcado).
     /// </summary>
+    /// <summary>O ruído do fundo no tom certo para o tema (branco no escuro, preto no claro).</summary>
+    private void ApplyGrain() => GrainLayer.Fill = Controls.Grain.For(Controls.Grain.IsLight(TryFindResource("WindowGradient") as Brush ?? Background));
+
     private void MarkNav(UserControl? page)
     {
         _navigating = true;
@@ -279,7 +285,7 @@ public partial class MainWindow : Window
             // (1.7.3) O Window.Icon sozinho não trocava o botão da barra de tarefas: a janela recebe os ícones no tamanho
             // do Windows, e o atalho fixado na barra (que mostra o ícone dele, não o da janela) passa para a cor do tema.
             TaskbarIcon.ApplyToWindow(this);
-            TaskbarIcon.UpdatePinnedShortcut();
+            TaskbarIcon.SetRelaunch(this, TaskbarIcon.UpdateShortcuts());
             _tray?.RefreshTheme();
         }
         catch (Exception exception) { Log.Warn($"Não foi possível redesenhar o ícone na cor do tema: {exception.Message}"); }

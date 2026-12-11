@@ -329,6 +329,13 @@
                     <Button x:Name="BarPrevious" Style="{StaticResource IconButton}" Content="&#xE892;" ToolTip="Voltar (vale para todo mundo)" Click="MediaPrevious_Click"/>
                     <Button x:Name="BarPlayPause" Style="{StaticResource IconButton}" Content="&#xE769;" ToolTip="Pausar (vale para todo mundo)" Click="MediaPlayPause_Click"/>
                     <Button x:Name="BarNext" Style="{StaticResource IconButton}" Content="&#xE893;" ToolTip="Pular (vale para todo mundo)" Click="MediaNext_Click"/>
+                    <!-- (1.8.3) O volume do app que toca no PC de quem transmite: vale para todo mundo -->
+                    <StackPanel x:Name="BarAppVolumeBox" Orientation="Horizontal" Visibility="Collapsed" VerticalAlignment="Center" Margin="4,0,0,0"
+                                ToolTip="Volume do app que está tocando no PC de quem transmite (vale para todo mundo)">
+                        <TextBlock Style="{StaticResource Icon}" Text="&#xE767;" FontSize="13" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                        <Slider x:Name="BarAppVolume" Width="72" Minimum="0" Maximum="1" VerticalAlignment="Center" IsMoveToPointEnabled="True"
+                                AutomationProperties.Name="Volume do app que está tocando" ValueChanged="AppVolume_Changed"/>
+                    </StackPanel>
                     <StackPanel x:Name="BarMediaInfo" VerticalAlignment="Center" Margin="8,0,6,0" Width="0" Visibility="Collapsed">
                         <TextBlock x:Name="BarMediaTitle" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                         <TextBlock x:Name="BarMediaArtist" FontSize="11.5" Foreground="{DynamicResource TextMuted}" TextTrimming="CharacterEllipsis"/>

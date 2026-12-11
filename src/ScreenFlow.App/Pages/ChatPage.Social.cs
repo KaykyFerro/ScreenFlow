@@ -33,14 +33,23 @@ public partial class ChatPage
         {
             old.TypingChanged -= UpdateTyping;
             old.Polls.CollectionChanged -= OnPollsChanged;
+            old.AdminPolls.CollectionChanged -= OnPollsChanged;
             old.GovernanceChanged -= UpdateEmojiButton;
+            old.GovernanceChanged -= UpdateRestrictions;
         }
         _socialServer = server;
         server.TypingChanged += UpdateTyping;
         server.Polls.CollectionChanged += OnPollsChanged;
+        server.AdminPolls.CollectionChanged += OnPollsChanged;
         server.GovernanceChanged += UpdateEmojiButton;
+        server.GovernanceChanged += UpdateRestrictions;
         UpdateEmojiButton();
         PollList.ItemsSource = server.Polls;
+        AdminPollList.ItemsSource = server.AdminPolls;
+        StartRestrictionTimer();
+        // O timer só roda com a página na tela (fora dela não há o que atualizar).
+        Unloaded += (_, _) => _restrictionTimer?.Stop();
+        Loaded += (_, _) => StartRestrictionTimer();
         ClearReply();
         UpdateTyping();
         UpdatePolls();
@@ -49,7 +58,138 @@ public partial class ChatPage
     private void OnPollsChanged(object? sender, NotifyCollectionChangedEventArgs e) => UpdatePolls();
 
     private void UpdatePolls()
-        => PollList.Visibility = !DirectMode && _socialServer?.Polls.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    {
+        PollList.Visibility = !DirectMode && _socialServer?.Polls.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        AdminPollList.Visibility = !DirectMode && _socialServer?.AdminPolls.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // ───────────────────────── Castigos por enquete (1.8.3) ─────────────────────────
+
+    private System.Windows.Threading.DispatcherTimer? _restrictionTimer;
+    private bool _restrictionApplied;
+
+    /// <summary>Confere a cada 2 s se um castigo (silêncio no chat, chat proibido) começou ou acabou.</summary>
+    private void StartRestrictionTimer()
+    {
+        if (_restrictionTimer is null)
+        {
+            _restrictionTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(2) };
+            _restrictionTimer.Tick += (_, _) => UpdateRestrictions();
+        }
+        _restrictionTimer.Start();
+        UpdateRestrictions();
+    }
+
+    /// <summary>
+    /// Quem foi proibido de escrever fica sem a caixa de mensagem; quem foi proibido de ver o chat não vê as mensagens. Os
+    /// outros PCs também deixam de ler quem está proibido de escrever.
+    /// </summary>
+    private void UpdateRestrictions()
+    {
+        if (!IsLoaded || _socialServer is not { } server) return;
+        if (DirectMode || !server.IsSpace)
+        {
+            if (_restrictionApplied) ClearRestrictions();
+            return;
+        }
+        var now = DateTimeOffset.UtcNow;
+        var rules = server.Rules;
+        var banned = rules.IsChatBanned(server.SelfId, now);
+        var muted = rules.IsChatMuted(server.SelfId, now);
+        // (1.8.3) Canal travado por enquete: só o dono e quem gerencia o servidor escrevem nele.
+        var channel = server.CurrentText.IsDefaultText ? null : server.CurrentText.Name;
+        var locked = !banned && !muted && rules.IsChannelLocked(channel, now) && !rules.IsOwner(server.SelfId) && !rules.Can(server.SelfId, SpacePermission.ManageServer);
+        if (!banned && !muted && !locked)
+        {
+            // Modo lento e ensurdecer não tiram o chat: só avisam.
+            var slowed = rules.IsChatSlowed(server.SelfId, now);
+            var deaf = rules.IsDeafened(server.SelfId, now);
+            if (_restrictionApplied) ClearRestrictions();
+            if (slowed || deaf)
+            {
+                RestrictionText.Text = slowed && deaf
+                    ? $"Uma enquete do servidor deixou você em modo lento ({AdminPolls.SlowChatSeconds} s entre mensagens) e sem ouvir a chamada, por um tempo."
+                    : slowed
+                        ? $"Uma enquete do servidor deixou você em modo lento: uma mensagem a cada {AdminPolls.SlowChatSeconds} segundos, por um tempo."
+                        : "Uma enquete do servidor deixou você sem ouvir a chamada por um tempo.";
+                RestrictionBanner.Visibility = Visibility.Visible;
+            }
+            else RestrictionBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+        _restrictionApplied = true;
+        var key = banned ? AdminAction.BanChat : AdminAction.MuteChat;
+        var until = locked
+            ? (rules.Decrees.TryGetValue((AdminPolls.ArgOf(AdminAction.LockChannel, channel ?? RoomChannels.DefaultTextName), AdminAction.LockChannel), out var lockDecree) ? DateTimeOffset.FromUnixTimeMilliseconds(lockDecree.Until) : now)
+            : rules.Decrees.TryGetValue((server.SelfId, key), out var decree) ? DateTimeOffset.FromUnixTimeMilliseconds(decree.Until) : now;
+        var left = until - now;
+        var time = left.TotalMinutes >= 1 ? $"{Math.Ceiling(left.TotalMinutes):0} min" : $"{Math.Max(1, (int)left.TotalSeconds)} s";
+        RestrictionText.Text = locked
+            ? $"Uma enquete do servidor travou este canal por mais {time}: só o dono e quem gerencia o servidor escrevem nele. Você ainda lê."
+            : banned
+                ? $"Uma enquete do servidor tirou o chat de você por mais {time}: você não vê nem escreve mensagens."
+                : $"Uma enquete do servidor proibiu você de escrever por mais {time}. Você ainda lê o chat.";
+        RestrictionBanner.Visibility = Visibility.Visible;
+        Composer.IsEnabled = false;
+        AttachButton.IsEnabled = false;
+        MicButton.IsEnabled = false;
+        StickerButton.IsEnabled = false;
+        SendButton.IsEnabled = false;
+        MessageList.Visibility = banned ? Visibility.Collapsed : Visibility.Visible;
+        if (banned) NoMessages.Visibility = Visibility.Collapsed;
+    }
+
+    private void ClearRestrictions()
+    {
+        _restrictionApplied = false;
+        RestrictionBanner.Visibility = Visibility.Collapsed;
+        MessageList.Visibility = Visibility.Visible;
+        NoMessages.Visibility = _messages is { Count: 0 } ? Visibility.Visible : Visibility.Collapsed;
+        var open = _socialServer?.HasNoTextChannel != true;
+        Composer.IsEnabled = open;
+        AttachButton.IsEnabled = open;
+        MicButton.IsEnabled = open;
+        StickerButton.IsEnabled = open;
+        UpdateComposer();
+    }
+
+    private void AdminPollYes_Click(object sender, RoutedEventArgs e) => AdminVote(sender, yes: true);
+
+    private void AdminPollNo_Click(object sender, RoutedEventArgs e) => AdminVote(sender, yes: false);
+
+    private void AdminVote(object sender, bool yes)
+    {
+        if ((sender as FrameworkElement)?.Tag is not AdminPollRow poll || _socialServer is not { } server) return;
+        if (server.VoteAdminPoll(poll, yes) is { } problem) _shell.Toast(problem, ToastKind.Warning);
+    }
+
+    /// <summary>Abre uma enquete de administração sobre <paramref name="person"/>: pergunta o que fazer e por quanto tempo.</summary>
+    internal void StartAdminPoll(Guid person, string name)
+    {
+        var server = AppServices.Room.Active;
+        if (AdminPollDialog.Ask(Window.GetWindow(this), name, server.AdminChoices(person), server.GiveableRoles()) is not { } request) return;
+        Report(server.StartAdminPoll(request.Action, person, request.Seconds, request.Text));
+    }
+
+    /// <summary>(1.8.3) Abre uma enquete do servidor: renomear, travar um canal ou limpar um chat.</summary>
+    internal void StartServerPoll(RoomServer server)
+    {
+        if (ServerPollDialog.Ask(Window.GetWindow(this), server.DisplayName, server.PollableChannels()) is not { } request) return;
+        Report(server.StartAdminPoll(request.Action, Guid.Empty, request.Seconds, request.Text));
+    }
+
+    /// <summary>(1.8.3) Abre uma enquete para fixar a mensagem para todo mundo.</summary>
+    internal void StartPinPoll(ChatRow row)
+    {
+        if (ServerPollDialog.AskPinDuration(Window.GetWindow(this)) is not { } seconds) return;
+        Report(AppServices.Room.Active.StartPinPoll(row, seconds));
+    }
+
+    private void Report(string? problem)
+    {
+        if (problem is not null) _shell.Toast(problem, ToastKind.Warning);
+        else _shell.Toast("Enquete aberta. Quem pode votar já está vendo (1 minuto).", ToastKind.Success);
+    }
 
     // ───────────────────────── Digitando ─────────────────────────
 

@@ -83,7 +83,24 @@ public sealed partial class RoomServer : IEmojiSource
         _currentText = TextRow(null);
         _currentText.IsSelected = true;
         RebuildChannels();
+        EnsureSpaceText();
     }
+
+    /// <summary>
+    /// (1.8.3) Os servidores não têm mais o chat "geral": sem um canal de texto aberto, abre o primeiro que existir (ou fica sem
+    /// nenhum, e a tela pede para criar um).
+    /// </summary>
+    private void EnsureSpaceText()
+    {
+        if (Space is null || _demo || _table is not { } table) return;
+        if (!_currentText.IsDefaultText && table.NameOf(RoomChannelKind.Text, _currentText.Name) is not null) return;
+        var first = TextChannels.FirstOrDefault(c => !c.IsDefaultText)?.Name;
+        if (first is null && _currentText.IsDefaultText) return;
+        SelectText(first);
+    }
+
+    /// <summary>Num servidor sem nenhum canal de texto aberto: não há onde escrever.</summary>
+    public bool HasNoTextChannel => IsSpace && !_demo && _currentText.IsDefaultText;
 
     /// <summary>(1.5.0) O servidor por rede do Radmin (null: a sala da rede).</summary>
     public RoomSpace? Space { get; }
@@ -1199,11 +1216,11 @@ public sealed partial class RoomServer : IEmojiSource
     private void AfterSpaceChannelsChanged()
     {
         if (_table is not { } table) return;
-        if (!_currentText.IsDefaultText && table.NameOf(RoomChannelKind.Text, _currentText.Name) is null) SelectText(null);
         if (_room is { InVoice: true } room && room.VoiceChannel is { } voice && !RoomChannels.IsDefaultVoice(voice)
             && table.NameOf(RoomChannelKind.Voice, voice) is null)
             room.MoveVoice(null);
         RebuildChannels();
+        EnsureSpaceText();
         QueueRefresh();
         Changed?.Invoke();
     }
@@ -1522,6 +1539,7 @@ public sealed partial class RoomServer : IEmojiSource
             var id = AppServices.Blobs.Put(image.Data);
             attached = new ChatImage(id, image.Data.Length, image.Width, image.Height);
         }
+        if (HasNoTextChannel) return false;
         var channel = _currentText.IsDefaultText ? null : _currentText.Name;
         if (_demo)
         {
@@ -1541,7 +1559,7 @@ public sealed partial class RoomServer : IEmojiSource
     public bool SendVoice(RecordedVoiceNote note, ChatReply? reply = null)
     {
         var voice = new ChatVoice(AppServices.Blobs.Put(note.Data), note.Data.Length, note.DurationMs, note.Waveform);
-        if (!voice.IsValid) return false;
+        if (!voice.IsValid || HasNoTextChannel) return false;
         var channel = _currentText.IsDefaultText ? null : _currentText.Name;
         if (_demo)
         {
@@ -1566,6 +1584,7 @@ public sealed partial class RoomServer : IEmojiSource
         if (data.Length > Sticker.MaxBytes || Sticker.TryRead(data) is not { } parsed) return "A figurinha não abriu.";
         var sticker = ChatStickers.Describe(AppServices.Blobs.Put(data), data.Length, parsed, name);
         if (!sticker.IsValid) return "A figurinha não ficou pronta para mandar.";
+        if (HasNoTextChannel) return "Crie um canal de texto no servidor para conversar.";
         var channel = _currentText.IsDefaultText ? null : _currentText.Name;
         if (_demo)
         {
@@ -1746,6 +1765,8 @@ public sealed partial class RoomServer : IEmojiSource
 
     private ChatRow? AddMessage(RoomChatMessage message, bool fromArchive = false)
     {
+        // (1.8.3) Nos servidores não há mais o chat "geral": o que vier para ele (versão antiga, conversa guardada) não aparece.
+        if (IsSpace && !_demo && message.InDefaultChannel) return null;
         if (!_shown.Add((message.AuthorId, message.MessageId))) return null;
         var name = ChannelOf(message);
         var channel = TextRow(name);
@@ -1760,6 +1781,7 @@ public sealed partial class RoomServer : IEmojiSource
             MentionsMe = message.AuthorId != SelfId && ChatMentions.Mentions(message.Caption, SelfName),
         };
         row.IsPinned = AppServices.Pins.IsPinned(row.AuthorId, row.MessageId);
+        row.IsPinnedForAll = IsSpace && Rules.IsMessagePinned(row.AuthorId, row.MessageId, DateTimeOffset.UtcNow);
         var messages = channel.Messages;
         var index = messages.Count;
         while (index > 0 && messages[index - 1].Time > row.Time) index--;

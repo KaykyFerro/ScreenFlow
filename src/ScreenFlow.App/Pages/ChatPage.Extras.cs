@@ -125,7 +125,9 @@ public partial class ChatPage
         }
         AddServerEmojiItems(reactions.Items, message);
         menu.Items.Add(reactions);
-        menu.Items.Add(MenuItemFor(message.IsPinned ? "Soltar a mensagem" : "Fixar a mensagem", "", () => TogglePin(message)));
+        menu.Items.Add(MenuItemFor(message.IsPinnedByMe ? "Soltar a mensagem" : "Fixar a mensagem (só para você)", "", () => TogglePin(message)));
+        if (server.CanStartAdminPoll() && !message.IsPinnedForAll)
+            menu.Items.Add(MenuItemFor("Fixar para todos (enquete)…", "", () => StartPinPoll(message)));
         if (server.RepliesTo(message).Count > 0) menu.Items.Add(MenuItemFor("Ver as respostas", "", () => ShowReplies(message)));
     }
 
@@ -141,7 +143,7 @@ public partial class ChatPage
     private void PinsButton_Click(object sender, RoutedEventArgs e)
     {
         if (DirectMode || _socialServer is not { } server) return;
-        ShowInfo("Mensagens fixadas", "Só você vê as que fixou (no menu da mensagem, \"Fixar a mensagem\"). Aparecem aqui as que ainda estão na tela.",
+        ShowInfo("Mensagens fixadas", "As que você fixou (só você vê) e as que o servidor fixou por enquete (todos veem). Aparecem aqui as que ainda estão na tela.",
             server.PinnedMessages());
     }
 

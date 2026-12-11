@@ -13,6 +13,7 @@ using ScreenFlow.Core.Control;
 using ScreenFlow.Core.Diagnostics;
 using ScreenFlow.Core.Media;
 using ScreenFlow.Core.Protocol;
+using ScreenFlow.Core.Settings;
 using ScreenFlow.Infrastructure.Media;
 using ScreenFlow.Infrastructure.Rendering;
 using ScreenFlow.Infrastructure.Session;
@@ -139,7 +140,11 @@ public partial class PlayerView : UserControl
         _hideControls.Tick += (_, _) => HideControls();
         _cameraWatch.Tick += (_, _) => UpdateCameraPip();
         Loaded += (_, _) => OnLoaded();
-        Unloaded += (_, _) => DetachFromWindow();
+        Unloaded += (_, _) =>
+        {
+            DetachFromWindow();
+            AppServices.Settings.Saved -= OnStreamSpeakerSaved;
+        };
         IsVisibleChanged += (_, _) =>
         {
             UpdateOverlayVisibility();
@@ -324,8 +329,13 @@ public partial class PlayerView : UserControl
 
     // ───────────────────────── Vídeo ─────────────────────────
 
+    // (1.8.3) Trocar a saída das transmissões nos ajustes vale na hora para quem já está assistindo.
+    private void OnStreamSpeakerSaved(AppSettings settings) => Session.SetSpeaker(settings.ResolveStreamSpeaker());
+
     private void OnLoaded()
     {
+        AppServices.Settings.Saved -= OnStreamSpeakerSaved;
+        AppServices.Settings.Saved += OnStreamSpeakerSaved;
         AttachToWindow();
         StartSystemMedia();
         if (Embedded) Focus();
@@ -1110,7 +1120,7 @@ public partial class PlayerView : UserControl
         var text = running ? $"Controlando ({Describe(scope)}) · Ctrl+Alt+Home para sair"
             : scope != RemoteControlScope.None ? $"Liberado: {Describe(scope)}. Clique no botão para controlar"
             : _controlNote == ControlGrantMessage.NoteNotAllowed ? "Seu cargo neste servidor não deixa pedir controle remoto"
-            : _controlNote == ControlGrantMessage.NoteDenied ? "Quem transmite recusou o pedido. Espere um minuto para pedir de novo"
+            : _controlNote == ControlGrantMessage.NoteDenied ? "Quem transmite recusou o pedido. Dá para pedir de novo em alguns segundos"
             : _controlAsked ? "Pedido enviado: quem transmite decide"
             : _controlCut ? "Quem transmite cortou o controle"
             : _padCapture is { Running: true } ? "Controle de jogo ligado (mouse e teclado: peça ao host)"
@@ -1153,11 +1163,23 @@ public partial class PlayerView : UserControl
     /// <summary>(1.7.0) Os cliques e as teclas desta transmissão: avisa quando o player foi clicado (para a chamada pôr em foco).</summary>
     public event Action<PlayerView>? Clicked;
 
+    private DateTime _lastAskAt = DateTime.MinValue;
+    private static readonly TimeSpan AskInterval = RemoteControlRequests.RenotifyInterval;
+
     private async void Control_Click(object sender, RoutedEventArgs e)
     {
         if (_capture is { Running: true }) { StopControl(); return; }
         if (PcScope(Session.ControlScope) == RemoteControlScope.None)
         {
+            // Pedir de novo tem intervalo (o mesmo do host): sem isso, clicar sem parar encheria a tela de quem transmite de avisos.
+            var sinceAsk = DateTime.UtcNow - _lastAskAt;
+            if (sinceAsk < AskInterval)
+            {
+                ControlLabel.Text = $"Espere {Math.Ceiling((AskInterval - sinceAsk).TotalSeconds):0} s para pedir de novo";
+                ControlLabel.Visibility = Visibility.Visible;
+                return;
+            }
+            _lastAskAt = DateTime.UtcNow;
             _controlNote = null;
             _controlCut = false;
             // O host já vê se a pessoa tem um controle de jogo ligado (aí ele já vem marcado na janela dele).
@@ -1274,6 +1296,7 @@ public partial class PlayerView : UserControl
         BarPrevious.IsEnabled = PartyPrevious.IsEnabled = controls && media.CanPrevious;
         BarNext.IsEnabled = PartyNext.IsEnabled = controls && media.CanNext;
         BarPlayPause.IsEnabled = PartyPlayPause.IsEnabled = controls && media.CanPlayPause;
+        ShowAppVolume(controls ? media.Volume : null);
 
         var partyShown = !video && (playing || (hold && PartyMedia.Visibility == Visibility.Visible));
         PartyMedia.Visibility = partyShown ? Visibility.Visible : Visibility.Collapsed;
@@ -1436,6 +1459,40 @@ public partial class PlayerView : UserControl
         {
             return null;
         }
+    }
+
+    // (1.8.3) Volume do app que toca no PC de quem transmite. Arrastando, o pedido vai a cada 150 ms (não a cada pixel);
+    // o valor que o host manda de volta só mexe no controle quando a pessoa não está com ele na mão.
+    private bool _applyingAppVolume;
+    private double? _pendingAppVolume;
+    private DispatcherTimer? _appVolumeTimer;
+
+    private void ShowAppVolume(double? volume)
+    {
+        BarAppVolumeBox.Visibility = volume is null || !_barMediaShown ? Visibility.Collapsed : Visibility.Visible;
+        if (volume is not { } level || BarAppVolume.IsMouseCaptureWithin || _pendingAppVolume is not null) return;
+        _applyingAppVolume = true;
+        try { BarAppVolume.Value = level; }
+        finally { _applyingAppVolume = false; }
+    }
+
+    private void AppVolume_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_applyingAppVolume || _demo) return;
+        _pendingAppVolume = e.NewValue;
+        _appVolumeTimer ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        _appVolumeTimer.Tick -= SendAppVolume;
+        _appVolumeTimer.Tick += SendAppVolume;
+        _appVolumeTimer.Stop();
+        _appVolumeTimer.Start();
+    }
+
+    private async void SendAppVolume(object? sender, EventArgs e)
+    {
+        _appVolumeTimer?.Stop();
+        if (_pendingAppVolume is not { } level) return;
+        _pendingAppVolume = null;
+        await SendMediaAsync(MediaCommandMessage.SetVolume, level);
     }
 
     private async void MediaPrevious_Click(object sender, RoutedEventArgs e) => await SendMediaAsync(MediaCommandMessage.Previous);

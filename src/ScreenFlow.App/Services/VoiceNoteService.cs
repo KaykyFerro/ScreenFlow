@@ -319,7 +319,7 @@ public sealed class VoiceNoteService
             _pcm = pcm;
         }
         var start = item.Position >= item.Duration - TimeSpan.FromMilliseconds(150) ? TimeSpan.Zero : item.Position;
-        var playback = AppSoundPlayer.Shared.PlayClip(_pcm, channels: 1, AppServices.Settings.Current.VoiceNoteSpeed, start);
+        var playback = AppSoundPlayer.Voice.PlayClip(_pcm, channels: 1, AppServices.Settings.Current.VoiceNoteSpeed, start);
         if (playback is null)
         {
             Problem?.Invoke("O som não abriu. Confira a saída de som em Configurações › Voz e sala.");

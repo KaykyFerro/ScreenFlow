@@ -214,6 +214,13 @@ A funcionalidade só poderá ser marcada como concluída depois de testes automa
 
 **Até a implementação e validação, os requisitos desta seção são planejamento e não alteram o funcionamento da versão estável.** Consulte a seção de instalação abaixo para o método que funciona hoje.
 
+## Novidades da 1.8.3
+
+<sub>Detalhes em [NOTAS-1.8.3](./docs/NOTAS-1.8.3.md).</sub>
+
+- **Enquetes de administração nos servidores:** membros abrem enquetes (dono vale 2 pontos, os outros 1; 1 minuto; empate vale o lado do dono) para silenciar, ensurdecer, modo lento, proibir o chat, expulsar, passar o dono, fixar mensagem para todos, limpar ou travar um canal, renomear o servidor e dar cargo.
+- **Três saídas de áudio** (voz, avisos e transmissões) com entradas próprias no misturador do Windows; **todos os monitores** numa transmissão; controle de mídia e volume do app do monitor transmitido; pedidos de controle remoto com aviso e espera de 5 s; tela cheia sem a barra de tarefas; tema muda o ícone da barra de tarefas; chave de GIFs embutida; o chat `#geral` saiu dos servidores.
+
 ## Novidades da 1.8.2
 
 <sub>Correção da rede privada. Detalhes em [NOTAS-1.8.2](./docs/NOTAS-1.8.2.md).</sub>
@@ -238,7 +245,7 @@ A funcionalidade só poderá ser marcada como concluída depois de testes automa
 
 ## Downloads
 
-<sub>Versão estável atual: **v1.8.2**. Os links abaixo usam a release mais recente do GitHub.</sub>
+<sub>Versão estável atual: **v1.8.3**. Os links abaixo usam a release mais recente do GitHub.</sub>
 
 | Pacote | Plataforma | Download |
 |---|---|---|

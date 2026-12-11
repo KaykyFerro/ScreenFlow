@@ -254,7 +254,7 @@ public partial class SettingsPage : UserControl, IShellPage
         UpdateColorSwatches();
         LoadServer(s);
         LoadMicrophones(s.MicrophoneId);
-        LoadSpeakers(s.SpeakerId);
+        LoadSpeakers(s.SpeakerId, s.NotificationSpeakerId, s.StreamSpeakerId);
         PushToTalkToggle.IsChecked = s.PushToTalk;
         _pushToTalkKey = s.PushToTalkKey;
         ShowPushToTalkKey();
@@ -366,6 +366,8 @@ public partial class SettingsPage : UserControl, IShellPage
         s.PreferredNetwork = Core.Network.NetworkPreference.Clean(NetworkPrefCombo.Value<string>());
         s.MicrophoneId = MicrophoneCombo.Value<string?>();
         s.SpeakerId = SpeakerCombo.Value<string?>();
+        s.NotificationSpeakerId = NotificationSpeakerCombo.Value<string?>();
+        s.StreamSpeakerId = StreamSpeakerCombo.Value<string?>();
         s.PushToTalk = PushToTalkToggle.IsChecked == true;
         s.PushToTalkKey = _pushToTalkKey;
         s.VoiceSensitivity = SensitivitySlider.Value;
@@ -765,19 +767,29 @@ public partial class SettingsPage : UserControl, IShellPage
 
     private void RefreshMicrophones_Click(object sender, RoutedEventArgs e) => LoadMicrophones(MicrophoneCombo.Value<string?>());
 
-    private void LoadSpeakers(string? selected)
+    private void LoadSpeakers(string? voice, string? notifications, string? streams)
     {
         IReadOnlyList<SpeakerInfo> speakers = AppServices.DemoMode
             ? [new SpeakerInfo("demo", "Fone (HyperX Cloud II)")]
             : Speakers.List();
-        var choices = new List<Choice<string?>> { new(null, "Padrão do Windows") };
-        choices.AddRange(speakers.Select(m => new Choice<string?>(m.Id, m.Name)));
-        if (selected is not null && speakers.All(m => m.Id != selected)) choices.Add(new Choice<string?>(selected, "Saída desconectada"));
-        SpeakerCombo.Fill(choices);
-        SpeakerCombo.SelectValue(selected);
+        FillSpeakers(SpeakerCombo, speakers, voice, followsVoice: false);
+        FillSpeakers(NotificationSpeakerCombo, speakers, notifications, followsVoice: true);
+        FillSpeakers(StreamSpeakerCombo, speakers, streams, followsVoice: true);
     }
 
-    private void RefreshSpeakers_Click(object sender, RoutedEventArgs e) => LoadSpeakers(SpeakerCombo.Value<string?>());
+    private static void FillSpeakers(ComboBox combo, IReadOnlyList<SpeakerInfo> speakers, string? selected, bool followsVoice)
+    {
+        var choices = new List<Choice<string?>> { new(null, "Padrão do Windows") };
+        if (followsVoice) choices.Add(new Choice<string?>(AppSettings.SameAsVoice, "Mesma da voz da chamada"));
+        choices.AddRange(speakers.Select(m => new Choice<string?>(m.Id, m.Name)));
+        if (selected is not null && selected != AppSettings.SameAsVoice && speakers.All(m => m.Id != selected))
+            choices.Add(new Choice<string?>(selected, "Saída desconectada"));
+        combo.Fill(choices);
+        combo.SelectValue(selected);
+    }
+
+    private void RefreshSpeakers_Click(object sender, RoutedEventArgs e)
+        => LoadSpeakers(SpeakerCombo.Value<string?>(), NotificationSpeakerCombo.Value<string?>(), StreamSpeakerCombo.Value<string?>());
 
     // Apertar para falar: o botão espera a próxima tecla (ou botão lateral do mouse).
     private string _pushToTalkKey = "F8";
@@ -948,7 +960,7 @@ public partial class SettingsPage : UserControl, IShellPage
             _monitorProcessor = processor;
             var (input, monitor) = await Task.Run(() =>
             {
-                var monitor = new MicrophoneMonitor();
+                var monitor = new MicrophoneMonitor(speakerId: SpeakerCombo.Value<string?>());
                 try
                 {
                     var input = new MicrophoneInput(id);
