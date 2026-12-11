@@ -12,6 +12,10 @@ public enum PathKind
     Ipv4Direct,
     /// <summary>Conexão direta por IPv6.</summary>
     Ipv6Direct,
+    /// <summary>Pelo relay (TURN), com o trecho até o relay em IPv4. Os dados continuam cifrados de ponta a ponta.</summary>
+    RelayIpv4,
+    /// <summary>Pelo relay (TURN), com o trecho até o relay em IPv6.</summary>
+    RelayIpv6,
 }
 
 public enum PeerState { Offline, WaitingApproval, Online, Revoked }
