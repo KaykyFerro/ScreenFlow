@@ -245,10 +245,23 @@ internal sealed class SimTurnServer
     }
 
     public IPEndPoint Endpoint { get; }
+    /// <summary>Com segredo, aceita as credenciais temporárias do coturn (use-auth-secret) em vez do usuário fixo.</summary>
+    public byte[]? RestSecret { get; init; }
     public ConcurrentQueue<byte[]> Forwarded { get; } = new();
     public int Allocations => _allocations.Count;
 
     private byte[] Key => StunMessage.LongTermKey(_user, Realm, _password);
+
+    private byte[]? KeyFor(StunMessage message)
+    {
+        var username = message.GetString(StunAttribute.Username);
+        if (username is null) return null;
+        if (RestSecret is null) return username == _user ? Key : null;
+        var colon = username.IndexOf(':');
+        if (colon <= 0 || !long.TryParse(username[..colon], out var expiry) || DateTimeOffset.FromUnixTimeSeconds(expiry) < DateTimeOffset.UtcNow) return null;
+        var password = Convert.ToBase64String(System.Security.Cryptography.HMACSHA1.HashData(RestSecret, System.Text.Encoding.UTF8.GetBytes(username)));
+        return StunMessage.LongTermKey(username, Realm, password);
+    }
 
     private void OnClient(byte[] data, IPEndPoint from)
     {
@@ -274,7 +287,8 @@ internal sealed class SimTurnServer
             Reply(new StunBuilder(StunMethod.Binding, StunClass.Success, message.TransactionId).AddXorAddress(StunAttribute.XorMappedAddress, from).Build(), from);
             return;
         }
-        if (!message.Has(StunAttribute.MessageIntegrity) || message.GetString(StunAttribute.Username) != _user || !message.VerifyIntegrity(Key))
+        var key = KeyFor(message);
+        if (!message.Has(StunAttribute.MessageIntegrity) || key is null || !message.VerifyIntegrity(key))
         {
             Reply(new StunBuilder(message.Method, StunClass.Error, message.TransactionId).AddError(401, "Unauthorized")
                 .AddString(StunAttribute.Realm, Realm).AddString(StunAttribute.Nonce, Nonce).Build(), from);
@@ -324,7 +338,7 @@ internal sealed class SimTurnServer
                 Error(message, from, 400, "Bad Request");
                 return;
         }
-        Reply(ok.Build(Key), from);
+        Reply(ok.Build(key), from);
     }
 
     private void Error(StunMessage message, IPEndPoint to, int code, string reason)
