@@ -33,7 +33,7 @@ public partial class App : Application
         TaskScheduler.UnobservedTaskException += (_, args) => { Log.Error("Task não observada", args.Exception); args.SetObserved(); };
         // Um link screenflow:// nunca entrega opções ao app: se veio um link, todos os argumentos são descartados (ver DeepLink).
         var safeArgs = SafeArguments(e.Args, out var link);
-        _headless = safeArgs.Any(a => a is "--diagnostico" or "--diagnostics" or "/diag" or "--autoteste" or "--selftest" or "--capturas" or Services.NetworkServiceCommands.InstallFlag or Services.NetworkServiceCommands.RemoveFlag);
+        _headless = safeArgs.Any(a => a is "--diagnostico" or "--diagnostics" or "/diag" or "--autoteste" or "--selftest" or "--capturas" or Services.NetworkServiceCommands.InstallFlag or Services.NetworkServiceCommands.RemoveFlag or Services.NetworkServiceCommands.ClientProbeFlag);
         try
         {
             await StartAsync(safeArgs, link);

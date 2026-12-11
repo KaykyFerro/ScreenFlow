@@ -64,7 +64,7 @@ public sealed class ControlChannelTests : IAsyncDisposable
         var client = Client();
         var answer = await client.CallAsync(new ControlRequest { Op = ControlOp.Ping }, TimeSpan.FromSeconds(3), CancellationToken.None);
         Assert.False(answer.Ok);
-        Assert.Contains("serviço", answer.Message);
+        Assert.Equal(ControlClient.NotRunningMessage, answer.Message);
         Assert.Equal(0, answer.ServiceProtocol);
     }
 
@@ -76,6 +76,7 @@ public sealed class ControlChannelTests : IAsyncDisposable
         var client = Client();
         var answer = await client.CallAsync(new ControlRequest { Op = ControlOp.HostStart, Text = "Intruso" }, TimeSpan.FromSeconds(5), CancellationToken.None);
         Assert.False(answer.Ok);
+        Assert.Contains("não está autorizada", answer.Message);   // a tela diz o motivo, em vez de "caiu"
         Assert.Empty(platform.Devices);                // nada foi executado
         Assert.Equal(NetworkRole.None, controller.Role);
         Assert.True(await Wait.Until(() => server.Rejected >= 1));
@@ -89,6 +90,7 @@ public sealed class ControlChannelTests : IAsyncDisposable
         var client = Client(verify: _ => false);
         var answer = await client.CallAsync(new ControlRequest { Op = ControlOp.HostStart }, TimeSpan.FromSeconds(5), CancellationToken.None);
         Assert.False(answer.Ok);
+        Assert.Equal(ControlClient.NotTheServiceMessage, answer.Message);
         Assert.Empty(platform.Devices);
     }
 

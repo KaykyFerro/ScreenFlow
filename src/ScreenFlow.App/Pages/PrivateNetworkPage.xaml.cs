@@ -20,6 +20,7 @@ public partial class PrivateNetworkPage : UserControl, IShellPage
     private readonly MainWindow _shell;
     private readonly ControlClient _client = new(ControlPipe.Name, ControlPipe.VerifyServer);
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private string? _problem;
     private InstalledState _service = InstalledState.NotInstalled;
     private NetworkSnapshot _snapshot = NetworkSnapshot.Idle;
     private bool _reachable;
@@ -90,6 +91,7 @@ public partial class PrivateNetworkPage : UserControl, IShellPage
         {
             _service = await Task.Run(ServiceSetup.Query);
             _reachable = false;
+            _problem = null;
             if (_service == InstalledState.Running)
             {
                 var response = await _client.CallAsync(new ControlRequest { Op = ControlOp.Snapshot }, TimeSpan.FromSeconds(3), CancellationToken.None);
@@ -102,6 +104,7 @@ public partial class PrivateNetworkPage : UserControl, IShellPage
                 {
                     ShowNotice("O serviço instalado é de outra versão do ScreenFlow. Clique em Ativar a rede privada para atualizá-lo.");
                 }
+                else _problem = response.Message; // a causa de verdade (conta recusada, ACL, serviço que não é o instalado, tempo esgotado...)
             }
             if (!_reachable) _snapshot = NetworkSnapshot.Idle;
             Render();
@@ -125,7 +128,9 @@ public partial class PrivateNetworkPage : UserControl, IShellPage
         {
             InstalledState.NotInstalled => (Gray, "Não ativada neste PC."),
             InstalledState.Running when _reachable => (Green, "Ativa. O serviço está rodando e responde ao ScreenFlow."),
-            InstalledState.Running => (Amber, "O serviço está rodando, mas o ScreenFlow não conseguiu falar com ele. Reative abaixo (sua conta do Windows pode não estar autorizada)."),
+            InstalledState.Running => (Amber, string.IsNullOrWhiteSpace(_problem)
+                ? "O serviço está rodando, mas o ScreenFlow não conseguiu falar com ele. Reative abaixo."
+                : $"O serviço está rodando, mas o ScreenFlow não conseguiu falar com ele. {_problem} Se for a conta, Reativar abaixo corrige."),
             InstalledState.Starting => (Amber, "O serviço está iniciando…"),
             InstalledState.Stopping => (Amber, "O serviço está parando…"),
             InstalledState.Stopped => (Amber, "O serviço está instalado, mas parado. Reative para iniciar."),

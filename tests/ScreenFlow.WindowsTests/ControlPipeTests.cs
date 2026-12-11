@@ -66,6 +66,17 @@ public sealed class ControlPipeTests
     }
 
     [Fact]
+    public async Task A_client_whose_account_is_not_in_the_acl_is_told_so_instead_of_a_generic_failure()
+    {
+        var name = "sf-test-pipe-" + Guid.NewGuid().ToString("N")[..10];
+        using var server = new ControlPipe.Factory(["S-1-5-21-1-2-3-1001"]).Create(name); // só outra conta e o SYSTEM
+        await using var client = new ControlClient(name);
+        var answer = await client.CallAsync(new ControlRequest { Op = ControlOp.Ping }, TimeSpan.FromSeconds(10), CancellationToken.None);
+        Assert.False(answer.Ok);
+        Assert.Equal(ControlClient.AccessDeniedMessage, answer.Message);
+    }
+
+    [Fact]
     public void A_second_server_cannot_take_the_pipe_name_that_the_service_already_owns()
     {
         var name = "sf-test-pipe-" + Guid.NewGuid().ToString("N")[..10];
