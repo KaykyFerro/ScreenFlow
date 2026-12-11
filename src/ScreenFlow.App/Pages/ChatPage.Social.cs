@@ -98,7 +98,20 @@ public partial class ChatPage
         var muted = rules.IsChatMuted(server.SelfId, now);
         if (!banned && !muted)
         {
+            // Modo lento e ensurdecer não tiram o chat: só avisam.
+            var slowed = rules.IsChatSlowed(server.SelfId, now);
+            var deaf = rules.IsDeafened(server.SelfId, now);
             if (_restrictionApplied) ClearRestrictions();
+            if (slowed || deaf)
+            {
+                RestrictionText.Text = slowed && deaf
+                    ? $"Uma enquete do servidor deixou você em modo lento ({AdminPolls.SlowChatSeconds} s entre mensagens) e sem ouvir a chamada, por um tempo."
+                    : slowed
+                        ? $"Uma enquete do servidor deixou você em modo lento: uma mensagem a cada {AdminPolls.SlowChatSeconds} segundos, por um tempo."
+                        : "Uma enquete do servidor deixou você sem ouvir a chamada por um tempo.";
+                RestrictionBanner.Visibility = Visibility.Visible;
+            }
+            else RestrictionBanner.Visibility = Visibility.Collapsed;
             return;
         }
         _restrictionApplied = true;

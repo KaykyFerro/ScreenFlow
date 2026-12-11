@@ -859,6 +859,12 @@ public sealed class SpaceGovernanceState
     /// <summary>Ela não pode mandar mensagens (proibida de escrever ou sem o chat).</summary>
     public bool IsChatMuted(Guid member, DateTimeOffset now) => IsUnder(member, AdminAction.MuteChat, now) || IsUnder(member, AdminAction.BanChat, now);
 
+    /// <summary>Ela está ensurdecida pelo servidor (não ouve a chamada).</summary>
+    public bool IsDeafened(Guid member, DateTimeOffset now) => IsUnder(member, AdminAction.Deafen, now);
+
+    /// <summary>Ela está em modo lento no chat (uma mensagem a cada <see cref="AdminPolls.SlowChatSeconds"/> s).</summary>
+    public bool IsChatSlowed(Guid member, DateTimeOffset now) => IsUnder(member, AdminAction.SlowChat, now);
+
     /// <summary>Ela não vê o chat do servidor.</summary>
     public bool IsChatBanned(Guid member, DateTimeOffset now) => IsUnder(member, AdminAction.BanChat, now);
 

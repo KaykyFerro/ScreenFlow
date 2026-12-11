@@ -77,6 +77,28 @@ public sealed partial class NetworkRoom
     public bool IsVoiceMuted(Guid peer) => Governance is { } governance && IsSpace && governance.State.IsVoiceMuted(peer, DateTimeOffset.UtcNow);
     public bool IsVoiceBanned(Guid peer) => Governance is { } governance && IsSpace && governance.State.IsVoiceBanned(peer, DateTimeOffset.UtcNow);
     public bool IsChatMuted(Guid peer) => Governance is { } governance && IsSpace && governance.State.IsChatMuted(peer, DateTimeOffset.UtcNow);
+    public bool IsDeafenedByPoll(Guid peer) => Governance is { } governance && IsSpace && governance.State.IsDeafened(peer, DateTimeOffset.UtcNow);
+    public bool IsChatSlowed(Guid peer) => Governance is { } governance && IsSpace && governance.State.IsChatSlowed(peer, DateTimeOffset.UtcNow);
+
+    // Modo lento por enquete: quando saiu (ou foi lida) a última mensagem de cada pessoa em modo lento.
+    private readonly Dictionary<Guid, DateTimeOffset> _slowLast = [];
+
+    /// <summary>A pessoa em modo lento pode mandar agora? Conta a mensagem se pode. Quem não está em modo lento sempre pode.</summary>
+    private bool SlowChatAllows(Guid peer, DateTimeOffset now)
+    {
+        if (!IsChatSlowed(peer))
+        {
+            lock (_slowLast) _slowLast.Remove(peer);
+            return true;
+        }
+        lock (_slowLast)
+        {
+            if (_slowLast.TryGetValue(peer, out var last) && now - last < TimeSpan.FromSeconds(AdminPolls.SlowChatSeconds - 1)) return false;
+            _slowLast[peer] = now;
+            return true;
+        }
+    }
+
     public bool IsChatBanned(Guid peer) => Governance is { } governance && IsSpace && governance.State.IsChatBanned(peer, DateTimeOffset.UtcNow);
 
     private DateTimeOffset _nextRestrictionCheck;
@@ -95,6 +117,7 @@ public sealed partial class NetworkRoom
             if (VoiceChannel is not null) _ = LeaveVoiceAsync();
         }
         else if (state.IsVoiceMuted(SelfId, now) && !_muted) SetMuted(true);
+        if (state.IsDeafened(SelfId, now) && !_deafened) SetDeafened(true);
     }
 
     /// <summary>A pessoa está expulsa ou banida deste servidor agora (o que ela manda é ignorado).</summary>

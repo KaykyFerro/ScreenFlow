@@ -315,6 +315,8 @@ public sealed class AdminPollGovernanceTests : IDisposable
     [InlineData(AdminAction.MuteChat)]
     [InlineData(AdminAction.BanChat)]
     [InlineData(AdminAction.VoiceTimeout)]
+    [InlineData(AdminAction.Deafen)]
+    [InlineData(AdminAction.SlowChat)]
     public void ADecreeFromAPassedPollAppliesOnEveryPc(AdminAction action)
     {
         var poll = Passed(action);
@@ -332,6 +334,25 @@ public sealed class AdminPollGovernanceTests : IDisposable
         Assert.Equal(action is AdminAction.MuteChat or AdminAction.BanChat, other.State.IsChatMuted(_members[1], when));
         Assert.Equal(action == AdminAction.BanChat, other.State.IsChatBanned(_members[1], when));
         Assert.Equal(action == AdminAction.VoiceTimeout, other.State.IsVoiceBanned(_members[1], when));
+        Assert.Equal(action == AdminAction.Deafen, other.State.IsDeafened(_members[1], when));
+        Assert.Equal(action == AdminAction.SlowChat, other.State.IsChatSlowed(_members[1], when));
+        // Modo lento e ensurdecer não tiram o chat nem o microfone.
+        if (action is AdminAction.Deafen or AdminAction.SlowChat)
+        {
+            Assert.False(other.State.IsChatMuted(_members[1], when));
+            Assert.False(other.State.IsVoiceMuted(_members[1], when));
+        }
+    }
+
+    [Fact]
+    public void EveryActionHasAScreenNameAndIsOfferedOnce()
+    {
+        foreach (var action in Enum.GetValues<AdminAction>())
+        {
+            Assert.DoesNotContain(action.ToString(), AdminPolls.Title(action));
+            Assert.Contains(action, AdminPolls.All);
+        }
+        Assert.Equal(AdminPolls.All.Count, AdminPolls.All.Distinct().Count());
     }
 
     [Fact]

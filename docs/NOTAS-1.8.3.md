@@ -16,8 +16,10 @@ um tempo, proibir de escrever no chat por um tempo, proibir de ver o chat por um
   dos votos "sim"). O prazo não dá para provar entre PCs, por isso a regra é "mais da metade dos que podem votar", e não "mais votos
   a favor do que contra entre os que votaram".
 - **Limites:** no máximo 4 enquetes abertas ao mesmo tempo; 2 minutos entre duas enquetes da mesma pessoa; castigos de 1 minuto a 24 h.
-- Mais ações (fixar mensagem, limpar chat, travar canal, modo lento, renomear servidor, dar cargos) **não foram feitas**: não existe
-  fixar mensagem, e as outras pedem telas próprias. O mecanismo (decretos assinados) comporta novas ações sem mudar o formato.
+- Duas ações a mais: **ensurdecer** a pessoa na chamada por um tempo (ela não consegue voltar a ouvir até acabar) e **modo lento**
+  só para ela (uma mensagem a cada 15 s; os outros PCs também deixam de ler a segunda mensagem que vier antes disso).
+- Ainda sem: fixar mensagem (não existe no app), limpar chat, travar canal, modo lento do servidor inteiro, renomear servidor e dar
+  cargos. O mecanismo (decretos assinados) comporta novas ações.
 
 ## Chat #geral dos servidores
 

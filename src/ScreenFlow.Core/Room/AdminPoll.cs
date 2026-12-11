@@ -20,6 +20,10 @@ public enum AdminAction : byte
     Kick = 5,
     /// <summary>Tirar a pessoa da chamada de voz e impedir de entrar nela por um tempo.</summary>
     VoiceTimeout = 6,
+    /// <summary>Ensurdecer a pessoa por um tempo: ela não ouve a chamada (e continua podendo ler o chat).</summary>
+    Deafen = 7,
+    /// <summary>Modo lento só para a pessoa: no máximo uma mensagem a cada <see cref="AdminPolls.SlowChatSeconds"/> segundos.</summary>
+    SlowChat = 8,
 }
 
 /// <summary>O que a enquete pede: a ação, a pessoa e, nas que valem por um tempo, quanto tempo (em segundos).</summary>
@@ -191,6 +195,9 @@ public static class AdminPolls
     /// <summary>Veja <see cref="AdminPollEntries.ValidateDecree"/>.</summary>
     public static bool ValidateDecree(ReadOnlySpan<byte> tag, GovernanceEntry entry, SpaceGovernanceState state) => AdminPollEntries.ValidateDecree(tag, entry, state);
 
+    /// <summary>(1.8.3) O modo lento da enquete: uma mensagem a cada tantos segundos.</summary>
+    public const int SlowChatSeconds = 15;
+
     /// <summary>A ação vale por um tempo?</summary>
     public static bool NeedsDuration(AdminAction action) => action != AdminAction.TransferOwner;
 
@@ -206,12 +213,14 @@ public static class AdminPolls
         AdminAction.MuteChat => "Proibir de escrever no chat",
         AdminAction.Kick => "Expulsar",
         AdminAction.VoiceTimeout => "Tirar da chamada de voz",
+        AdminAction.Deafen => "Ensurdecer na chamada",
+        AdminAction.SlowChat => "Modo lento no chat para",
         _ => action.ToString(),
     };
 
     /// <summary>Todas as ações, na ordem da tela.</summary>
     public static IReadOnlyList<AdminAction> All { get; } =
-        [AdminAction.MuteVoice, AdminAction.MuteChat, AdminAction.BanChat, AdminAction.VoiceTimeout, AdminAction.Kick, AdminAction.TransferOwner];
+        [AdminAction.MuteVoice, AdminAction.Deafen, AdminAction.MuteChat, AdminAction.SlowChat, AdminAction.BanChat, AdminAction.VoiceTimeout, AdminAction.Kick, AdminAction.TransferOwner];
 
     /// <summary>Confere a forma do pedido (a ação existe e a duração, quando precisa, cabe nos limites).</summary>
     public static string? CheckShape(AdminActionSpec spec)
