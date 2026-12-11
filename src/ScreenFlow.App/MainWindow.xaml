@@ -19,6 +19,9 @@
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
+        <!-- Ruído fino por cima do degradê do fundo (atrás de tudo): tira as faixas do degradê escuro. -->
+        <Rectangle x:Name="GrainLayer" Grid.ColumnSpan="2" IsHitTestVisible="False" SnapsToDevicePixels="True" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+
         <!-- ───────────── Menu lateral (1.7.1: escondido; a navegação está na coluna de servidores, na voz e no seu cartão, como na prévia) ───────────── -->
         <Border x:Name="LegacySidebar" Visibility="Collapsed" Background="{DynamicResource Sidebar}" BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,1,0">
             <DockPanel Margin="16,0,16,18">

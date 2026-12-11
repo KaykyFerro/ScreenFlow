@@ -2,6 +2,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Text;
+using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -20,8 +21,7 @@ namespace ScreenFlow.App.Services;
 internal static class TaskbarIcon
 {
     private static readonly Dictionary<nint, (nint Small, nint Big)> Handles = [];
-    private static string? _lastIco;
-
+    
     /// <summary>Põe o ícone na cor do tema na janela (barra de tarefas e Alt+Tab).</summary>
     public static void ApplyToWindow(Window window)
     {
@@ -64,26 +64,114 @@ internal static class TaskbarIcon
         }
     }
 
-    /// <summary>Atualiza o atalho fixado na barra de tarefas (se houver um) para o ícone na cor do tema.</summary>
-    public static void UpdatePinnedShortcut()
+    /// <summary>
+    /// Põe o ícone na cor do tema em todo atalho que abre este ScreenFlow.exe: o fixado na barra de tarefas, o do Menu Iniciar e os da
+    /// área de trabalho. Desde a 1.8.0 o app tem um AppUserModelID e o Windows passa a mostrar na barra de tarefas o ícone do atalho
+    /// do Menu Iniciar que tem esse ID, não o da janela; por isso só trocar o ícone da janela não bastava. Devolve o .ico do tema
+    /// (ou null), que também vai para a janela como ícone de "reabrir" (<see cref="SetRelaunch"/>).
+    /// </summary>
+    public static string? UpdateShortcuts()
     {
-        if (AppServices.DemoMode || Environment.ProcessPath is not { } exe) return;
+        if (AppServices.DemoMode || Environment.ProcessPath is not { } exe) return null;
+        string ico;
+        try { ico = WriteThemeIco(Path.Combine(AppInfo.DataDirectory, "icones")); }
+        catch (Exception exception)
+        {
+            Log.Warn($"Não deu para gravar o ícone do tema: {exception.Message}");
+            return null;
+        }
+        // Varrer as pastas e mexer nos atalhos (COM) não trava a janela: vai numa thread própria (STA, como o shell espera).
+        var worker = new Thread(() => ApplyToShortcuts(exe, ico)) { IsBackground = true, Name = "Atalhos com o ícone do tema" };
+        worker.SetApartmentState(ApartmentState.STA);
+        worker.Start();
+        return ico;
+    }
+
+    private static void ApplyToShortcuts(string exe, string ico)
+    {
         try
         {
-            var pinned = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar");
-            if (!Directory.Exists(pinned)) return;
-            var shortcuts = Directory.EnumerateFiles(pinned, "*.lnk").Take(200).Where(path => PointsTo(path, exe)).ToList();
-            if (shortcuts.Count == 0) return;
-            var ico = WriteThemeIco(Path.Combine(AppInfo.DataDirectory, "icones"));
-            if (ico is null || string.Equals(ico, _lastIco, StringComparison.OrdinalIgnoreCase)) return;
-            foreach (var shortcut in shortcuts) SetIcon(shortcut, ico);
-            _lastIco = ico;
-            SHChangeNotify(ShcneAssocChanged, ShcnfIdList, 0, 0);
-            Log.Info($"Atalho fixado na barra de tarefas com o ícone do tema ({Path.GetFileName(ico)}).");
+            var changed = 0;
+            foreach (var folder in ShortcutFolders())
+            {
+                List<string> files;
+                try { files = Directory.EnumerateFiles(folder, "*.lnk").Take(200).ToList(); }
+                catch (Exception) { continue; }
+                foreach (var shortcut in files)
+                {
+                    try
+                    {
+                        if (!PointsTo(shortcut, exe)) continue;
+                        if (string.Equals(IconOf(shortcut), ico, StringComparison.OrdinalIgnoreCase)) continue;
+                        SetIcon(shortcut, ico);
+                        changed++;
+                    }
+                    // Atalho de todos os usuários sem permissão de escrita, ou aberto por outro programa: segue com os demais.
+                    catch (Exception exception) { Log.Debug($"Atalho {Path.GetFileName(shortcut)} sem o ícone do tema: {exception.Message}"); }
+                }
+            }
+            if (changed > 0)
+            {
+                SHChangeNotify(ShcneAssocChanged, ShcnfIdList, 0, 0);
+                Log.Info($"{changed} atalho(s) do ScreenFlow com o ícone do tema ({Path.GetFileName(ico)}).");
+            }
         }
-        catch (Exception exception) { Log.Warn($"Não deu para pôr a cor do tema no atalho da barra de tarefas: {exception.Message}"); }
+        catch (Exception exception) { Log.Warn($"Não deu para pôr a cor do tema nos atalhos: {exception.Message}"); }
     }
+
+    /// <summary>Onde ficam os atalhos que a pessoa vê: barra de tarefas e Menu Iniciar (fixados), Menu Iniciar e área de trabalho.</summary>
+    internal static IEnumerable<string> ShortcutFolders()
+    {
+        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var pinned = Path.Combine(appData, "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned");
+        yield return Path.Combine(pinned, "TaskBar");
+        yield return Path.Combine(pinned, "StartMenu");
+        foreach (var programs in new[] { Environment.GetFolderPath(Environment.SpecialFolder.Programs), Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms) })
+        {
+            if (string.IsNullOrEmpty(programs)) continue;
+            yield return programs;
+            string[] subfolders;
+            try { subfolders = Directory.Exists(programs) ? Directory.GetDirectories(programs).Take(100).ToArray() : []; }
+            catch (Exception) { subfolders = []; }
+            foreach (var subfolder in subfolders) yield return subfolder;
+        }
+        foreach (var desktop in new[] { Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory) })
+            if (!string.IsNullOrEmpty(desktop)) yield return desktop;
+    }
+
+    /// <summary>
+    /// Diz à barra de tarefas qual ícone usar para este botão (RelaunchIconResource, junto com o comando e o nome, que o Windows exige
+    /// em conjunto). Vale também para quem fixa o ScreenFlow enquanto ele está aberto.
+    /// </summary>
+    public static void SetRelaunch(Window window, string? ico)
+    {
+        var hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == 0 || ico is null || Environment.ProcessPath is not { } exe) return;
+        IPropertyStore? store = null;
+        try
+        {
+            var iid = typeof(IPropertyStore).GUID;
+            if (SHGetPropertyStoreForWindow(hwnd, ref iid, out store) != 0 || store is null) return;
+            SetString(store, 5, AppInfo.AppUserModelId);
+            SetString(store, 2, $"\"{exe}\"");
+            SetString(store, 3, $"{ico},0");
+            SetString(store, 4, "ScreenFlow");
+            store.Commit();
+        }
+        catch (Exception exception) { Log.Debug($"Ícone de reabrir da janela: {exception.Message}"); }
+        finally { if (store is not null) Marshal.FinalReleaseComObject(store); }
+    }
+
+    private static void SetString(IPropertyStore store, uint property, string value)
+    {
+        var key = new PropertyKey { FormatId = AppUserModelFormat, Property = property };
+        var variant = new PropVariant { Type = VtLpwstr, Pointer = Marshal.StringToCoTaskMemUni(value) };
+        try { store.SetValue(ref key, ref variant); }
+        finally { PropVariantClear(ref variant); }
+    }
+
+    private static readonly Guid AppUserModelFormat = new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+    private const ushort VtLpwstr = 31;
 
     /// <summary>Grava o .ico da cor atual (16 a 256 pixels) e apaga os de outras cores. Devolve o caminho.</summary>
     internal static string WriteThemeIco(string folder)
@@ -98,9 +186,12 @@ internal static class TaskbarIcon
             File.WriteAllBytes(temp, IcoFile.Build(images));
             File.Move(temp, path, overwrite: true);
         }
-        foreach (var other in Directory.EnumerateFiles(folder, "screenflow-*.ico"))
+        // Os das últimas cores ficam: um atalho que não deu para trocar (todos os usuários, sem permissão) ainda aponta para um deles.
+        var others = Directory.EnumerateFiles(folder, "screenflow-*.ico")
+            .Where(other => !string.Equals(other, path, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(File.GetLastWriteTimeUtc).Skip(7).ToList();
+        foreach (var other in others)
         {
-            if (string.Equals(other, path, StringComparison.OrdinalIgnoreCase)) continue;
             try { File.Delete(other); }
             catch (IOException) { } // o Windows ainda está lendo: fica para a próxima troca
             catch (UnauthorizedAccessException) { }
@@ -199,6 +290,37 @@ internal static class TaskbarIcon
     [DllImport("user32.dll")] private static extern int GetSystemMetricsForDpi(int index, uint dpi);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool DestroyIcon(nint icon);
     [DllImport("shell32.dll")] private static extern void SHChangeNotify(int eventId, uint flags, nint item1, nint item2);
+
+    [DllImport("shell32.dll")]
+    private static extern int SHGetPropertyStoreForWindow(nint hwnd, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
+
+    [DllImport("ole32.dll")]
+    private static extern int PropVariantClear(ref PropVariant variant);
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct PropertyKey
+    {
+        public Guid FormatId;
+        public uint Property;
+    }
+
+    /// <summary>PROPVARIANT: o tipo e, no deslocamento 8, o ponteiro (o resto da união não é usado aqui).</summary>
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    private struct PropVariant
+    {
+        [FieldOffset(0)] public ushort Type;
+        [FieldOffset(8)] public nint Pointer;
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+    private interface IPropertyStore
+    {
+        void GetCount(out uint count);
+        void GetAt(uint index, out PropertyKey key);
+        void GetValue(ref PropertyKey key, out PropVariant value);
+        void SetValue(ref PropertyKey key, ref PropVariant value);
+        void Commit();
+    }
 
     [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
     private class ShellLink;
