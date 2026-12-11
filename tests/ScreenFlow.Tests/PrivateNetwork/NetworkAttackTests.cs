@@ -153,6 +153,27 @@ public class NetworkAttackTests
     }
 
     [Fact]
+    public void Off_curve_ephemeral_key_is_rejected_without_throwing_on_any_platform()
+    {
+        // (1,1) não está na curva P-256. O OpenSSL (Linux) e o CNG (Windows) reagem com exceções diferentes; nenhuma pode escapar.
+        var offCurve = new byte[HandshakeCodec.EphemeralKeyBytes];
+        offCurve[0] = 0x04;
+        offCurve[32] = 1;
+        offCurve[64] = 1;
+        using var local = System.Security.Cryptography.ECDiffieHellman.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        Assert.Null(HandshakeCodec.Agree(local, offCurve));
+
+        // Um Hello com MAC1 válido (o MAC só depende da chave pública do host) e chave efêmera inválida.
+        using var host = SpaceSigner.Create();
+        using var guest = SpaceSigner.Create();
+        using var initiator = new HandshakeInitiator(guest, host.PublicKey, 5, "x", null);
+        var hello = initiator.CreateHello();
+        offCurve.CopyTo(hello, 7);
+        HandshakeCodec.Mac(HandshakeCodec.MacKey(host.PublicKey), hello.AsSpan(0, HandshakeCodec.HelloSigned)).CopyTo(hello, HandshakeCodec.HelloSigned);
+        Assert.Null(HandshakeResponder.Begin(host, hello, 9, out _));
+    }
+
+    [Fact]
     public async Task Join_from_a_different_address_than_the_hello_is_ignored()
     {
         await using var host = new TestHost();

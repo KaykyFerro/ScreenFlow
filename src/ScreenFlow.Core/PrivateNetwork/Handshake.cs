@@ -201,7 +201,9 @@ internal static class HandshakeCodec
             using var peer = ECDiffieHellman.Create(parameters);
             return local.DeriveRawSecretAgreement(peer.PublicKey);
         }
-        catch (CryptographicException)
+        // OpenSSL (Linux) recusa um ponto fora da curva com CryptographicException; o CNG do Windows responde com
+        // PlatformNotSupportedException. Os dois significam "chave inválida", e a chave vem da rede.
+        catch (Exception exception) when (exception is CryptographicException or PlatformNotSupportedException)
         {
             return null;
         }
