@@ -39,13 +39,14 @@ public sealed class ReviewFixesTests
         var requests = new RemoteControlRequests();
         var at = new DateTimeOffset(2026, 12, 9, 20, 0, 0, TimeSpan.Zero);
         var real = new RemoteControlRequest(Guid.NewGuid(), "Ana", RemoteControlScope.Mouse, at, "26.1.2.3", IdentityVerified: false);
-        var impostor = real with { ViewerId = Guid.NewGuid(), Address = "26.9.9.9", At = at.AddSeconds(5) };
+        var impostor = real with { ViewerId = Guid.NewGuid(), Address = "26.9.9.9", At = at.AddSeconds(1) };
         Assert.Equal(RequestOutcome.New, requests.Submit(real));
         Assert.Equal(RequestOutcome.New, requests.Submit(impostor));
         // Recusar o impostor não bloqueia a pessoa de verdade (outro endereço) quando ela reconecta.
-        requests.Deny(impostor.ViewerId, impostor.Name, at.AddSeconds(6));
-        Assert.Equal(RequestOutcome.Duplicate, requests.Submit(real with { ViewerId = Guid.NewGuid(), At = at.AddSeconds(7) }));
-        Assert.Equal(RequestOutcome.Blocked, requests.Submit(impostor with { ViewerId = Guid.NewGuid(), At = at.AddSeconds(8) }));
+        requests.Deny(impostor.ViewerId, impostor.Name, at.AddSeconds(2));
+        // (dentro do intervalo de 5 s do último aviso da pessoa de verdade, por isso entra calado)
+        Assert.Equal(RequestOutcome.Duplicate, requests.Submit(real with { ViewerId = Guid.NewGuid(), At = at.AddSeconds(3) }));
+        Assert.Equal(RequestOutcome.Blocked, requests.Submit(impostor with { ViewerId = Guid.NewGuid(), At = at.AddSeconds(4) }));
     }
 
     [Fact]
