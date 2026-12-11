@@ -70,7 +70,7 @@ internal static class NetworkServiceCommands
                 ? client.CallAsync(new Core.PrivateNetwork.ControlRequest { Op = Core.PrivateNetwork.ControlOp.Snapshot }, TimeSpan.FromSeconds(10), CancellationToken.None).GetAwaiter().GetResult()
                 : ping;
             code = ping.Ok && snapshot.Ok && snapshot.Snapshot is not null ? 0 : 1;
-            text = $"administrador={elevated}, ping={(ping.Ok ? "OK" : "FALHOU")}, estado={(snapshot.Ok ? "OK" : "FALHOU")}{(code == 0 ? "" : $", motivo: {snapshot.Message}")}";
+            text = $"administrador={elevated}, ping={(ping.Ok ? "OK" : "FALHOU")}, estado={(snapshot.Ok ? "OK" : "FALHOU")}{(code == 0 ? "" : $", motivo: {snapshot.Message}")}, verificacao_antiga={ControlPipe.LegacyCheckDiagnostic()}";
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {

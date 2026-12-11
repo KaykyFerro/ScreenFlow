@@ -63,7 +63,7 @@ public static partial class SelfTest
             catch (Exception e) when (e is System.ComponentModel.Win32Exception or PlatformNotSupportedException or InvalidOperationException) { return Fail($"não consegui rodar um processo sem administrador: {e.Message}"); }
             var probeText = File.Exists(probeFile) ? File.ReadAllText(probeFile) : "sem resultado (o processo não escreveu o arquivo)";
             try { File.Delete(probeFile); } catch (IOException) { }
-            line($"Serviço da rede privada: app SEM administrador (grupo Administradores desligado, integridade média), código {(probeExit?.ToString() ?? "sem fim")}: {probeText}.{ScreenFlow.Platform.PrivateNetwork.UnelevatedProcess.LastNotes}");
+            line($"Serviço da rede privada: app SEM administrador (grupo Administradores desligado, integridade média), código {(probeExit?.ToString() ?? "sem fim")}: {probeText}. (mesma conferência antiga feita aqui, elevado: {ControlPipe.LegacyCheckDiagnostic()}).{ScreenFlow.Platform.PrivateNetwork.UnelevatedProcess.LastNotes}");
             if (probeExit != 0 || !probeText.Contains("administrador=False", StringComparison.Ordinal)) return Fail($"um app sem administrador não conseguiu falar com o serviço: {probeText}. {LastLogLines()}");
 
             // 3. Abrir uma rede: o adaptador é criado pelo SERVIÇO (este processo não tem nada a ver com ele).

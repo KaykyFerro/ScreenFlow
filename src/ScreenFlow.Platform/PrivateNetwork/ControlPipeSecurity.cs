@@ -115,11 +115,44 @@ public static class ControlPipe
         return space < 0 ? raw : raw[..space];
     }
 
+    /// <summary>
+    /// Só diagnóstico (o produto não usa): refaz a conferência ANTIGA (abrir o processo do serviço e comparar o caminho do executável) e diz
+    /// o que aconteceu, para o autoteste saber se ela falhava num app sem administrador. Devolve "ok", "negado(código)", "caminho_diferente"
+    /// ou "sem_servico".
+    /// </summary>
+    public static string LegacyCheckDiagnostic()
+    {
+        var pid = ServiceProcessId();
+        var expected = ServiceImagePath();
+        if (pid is null or 0 || expected is null) return "sem_servico";
+        var process = OpenProcess(ProcessQueryLimitedInformation, false, pid.Value);
+        if (process == IntPtr.Zero) return $"negado(OpenProcess {Marshal.GetLastWin32Error()})";
+        try
+        {
+            var buffer = new char[1024];
+            var size = buffer.Length;
+            if (!QueryFullProcessImageName(process, 0, buffer, ref size)) return $"negado(QueryFullProcessImageName {Marshal.GetLastWin32Error()})";
+            var actual = new string(buffer, 0, size);
+            return string.Equals(Path.GetFullPath(actual), Path.GetFullPath(expected), StringComparison.OrdinalIgnoreCase) ? "ok" : $"caminho_diferente({actual} x {expected})";
+        }
+        finally { CloseHandle(process); }
+    }
+
+    private const uint ProcessQueryLimitedInformation = 0x1000;
     private const uint ScManagerConnect = 0x0001;
     private const uint ServiceQueryStatus = 0x0004;
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint serverProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool QueryFullProcessImageName(IntPtr process, int flags, [Out] char[] name, ref int size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
 
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern IntPtr OpenSCManagerW(string? machine, string? database, uint access);
