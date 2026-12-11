@@ -50,11 +50,13 @@ public sealed class ControlPipeTests
         var reject = ControlPipe.Authorizer(["S-1-5-21-1-2-3-1001"]);
 
         using var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
-        var connecting = client.ConnectAsync(5000);
-        await server.WaitForConnectionAsync();
+        // Todas as esperas têm limite: se a ACL do pipe recusar o cliente, o teste falha com uma mensagem em vez de travar o CI.
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var connecting = client.ConnectAsync(5000, limit.Token);
+        await server.WaitForConnectionAsync(limit.Token);
         await connecting;
-        await ControlCodec.WriteAsync(client, new ControlRequest { Op = ControlOp.Ping }, CancellationToken.None);
-        Assert.NotNull(await ControlCodec.ReadAsync<ControlRequest>(server, CancellationToken.None)); // a personificação só vale depois de ler
+        await ControlCodec.WriteAsync(client, new ControlRequest { Op = ControlOp.Ping }, limit.Token);
+        Assert.NotNull(await ControlCodec.ReadAsync<ControlRequest>(server, limit.Token)); // a personificação só vale depois de ler
 
         Assert.True(authorize(server));
         Assert.False(reject(server));

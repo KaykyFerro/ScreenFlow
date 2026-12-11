@@ -44,8 +44,11 @@ jobs:
           }
       - name: Build Release
         run: dotnet build ScreenFlow.sln --configuration Release --no-restore
+      # A suíte leva cerca de 1 minuto. Se algum teste travar (pipe, serviço, adaptador), o --blame-hang mata o processo de teste depois
+      # de 5 minutos e diz QUAL teste estava rodando, em vez de segurar o CI por horas sem nenhuma pista.
       - name: Run automated tests
-        run: dotnet test ScreenFlow.sln --configuration Release --no-build --logger "trx;LogFileName=screenflow-tests.trx"
+        timeout-minutes: 25
+        run: dotnet test ScreenFlow.sln --configuration Release --no-build --blame-hang-timeout 5m --blame-hang-dump-type none --logger "trx;LogFileName=screenflow-tests.trx"
       - name: Publish self-contained Windows x64 app
         run: dotnet publish src/ScreenFlow.App/ScreenFlow.App.csproj --configuration Release --runtime win-x64 --self-contained true --output artifacts/publish
       # O serviço da rede privada vai junto do app, na pasta "rede": a instalação elevada o copia para Arquivos de Programas

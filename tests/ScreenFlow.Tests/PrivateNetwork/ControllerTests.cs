@@ -14,8 +14,14 @@ internal sealed class FakePlatform : INetworkPlatform
     public bool FailDevice { get; set; }
     public (Ipv4Prefix Prefix, uint Address, int Mtu)? LastDevice { get; private set; }
 
+    /// <summary>Portas que já estão em uso neste "PC" (a abertura delas falha como num bind de verdade).</summary>
+    public HashSet<int> PortsInUse { get; } = [];
+    public List<int> RequestedPorts { get; } = [];
+
     public IDatagramTransport OpenTransport(int port)
     {
+        RequestedPorts.Add(port);
+        if (PortsInUse.Contains(port)) throw new System.Net.Sockets.SocketException(10048);
         var transport = new SwitchableTransport();
         Transports.Add(transport);
         return transport;
@@ -64,6 +70,21 @@ public sealed class ControllerTests : IDisposable
         Assert.Equal(device.Prefix.ToString(), snapshot.Prefix);
         Assert.Empty(snapshot.Members);
         Assert.False(snapshot.PortMapped); // sem UPnP confirmado nada é dito como mapeado
+    }
+
+    [Fact]
+    public async Task The_host_tries_the_documented_port_first_and_falls_back_to_any_free_one()
+    {
+        var free = new FakePlatform();
+        await using (var first = Make("host-port-a", free, 20))
+        {
+            Assert.True((await first.StartHostAsync("Rede", null, 0, CancellationToken.None)).Ok);
+            Assert.Equal([NetworkController.DefaultHostPort], free.RequestedPorts);
+        }
+        var busy = new FakePlatform { PortsInUse = { NetworkController.DefaultHostPort } };
+        await using var second = Make("host-port-b", busy, 21);
+        Assert.True((await second.StartHostAsync("Rede", null, 0, CancellationToken.None)).Ok);
+        Assert.Equal([NetworkController.DefaultHostPort, 0], busy.RequestedPorts);
     }
 
     [Fact]

@@ -133,7 +133,7 @@ public sealed class NetworkController : IAsyncDisposable
             IPacketDevice? device = null;
             try
             {
-                transport = _platform.OpenTransport(wantedPort);
+                transport = OpenPreferredTransport(wantedPort);
                 var leases = new LeaseTable(finalPrefix);
                 device = _platform.OpenDevice(finalPrefix, leases.HostAddress, NetProtocol.DefaultMtu);
                 var members = new MemberBook(leases);
@@ -172,6 +172,22 @@ public sealed class NetworkController : IAsyncDisposable
             return ControllerResult.Success;
         }
         finally { _gate.Release(); }
+    }
+
+    /// <summary>
+    /// A porta UDP que o anfitrião tenta primeiro quando ninguém escolheu uma (e a rede nunca foi aberta): fixa, para o guia do modem poder
+    /// mostrar o número antes de abrir a rede. Se estiver ocupada, o sistema escolhe outra (o convite e a tela mostram a porta real).
+    /// </summary>
+    public const int DefaultHostPort = 47820;
+
+    private IDatagramTransport OpenPreferredTransport(int wanted)
+    {
+        if (wanted != 0) return _platform.OpenTransport(wanted);
+        try { return _platform.OpenTransport(DefaultHostPort); }
+        catch (Exception e) when (e is System.Net.Sockets.SocketException or IOException)
+        {
+            return _platform.OpenTransport(0);
+        }
     }
 
     /// <summary>Prefixos aceitos: dentro de 10.0.0.0/8, tamanho entre /8 e /30 (a máscara que o serviço aceita) e sem colidir com redes do PC.</summary>

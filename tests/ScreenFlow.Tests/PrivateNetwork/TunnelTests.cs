@@ -30,6 +30,26 @@ public class TunnelTests
     }
 
     [Fact]
+    public void A_disposed_session_sends_and_opens_nothing_and_never_throws()
+    {
+        // Corrida real (apareceu em teste): o host revoga e a sessão é apagada enquanto a pessoa clica em "sair" e o app manda o aviso de saída.
+        using var host = SpaceSigner.Create();
+        using var guest = SpaceSigner.Create();
+        var (g, h, _, _) = Handshake(host, guest);
+        var packet = new byte[NetProtocol.MaxDatagram];
+        var size = g.Seal(InnerKind.IpPacket, new byte[] { 1, 2, 3 }, packet);
+        Assert.True(size > 0);
+        g.Dispose();
+        Assert.Equal(0, g.Seal(InnerKind.IpPacket, new byte[] { 1, 2, 3 }, packet));
+        Assert.True(h.TryOpen(packet.AsSpan(0, size), new byte[64], out _, out _)); // o outro lado continua abrindo o que foi enviado antes
+        var reply = new byte[NetProtocol.MaxDatagram];
+        var replySize = h.Seal(InnerKind.IpPacket, new byte[] { 9 }, reply);
+        Assert.False(g.TryOpen(reply.AsSpan(0, replySize), new byte[64], out _, out _));
+        g.Dispose(); // apagar duas vezes é inofensivo
+        h.Dispose();
+    }
+
+    [Fact]
     public void Handshake_derives_matching_keys_and_carries_identity_and_decision()
     {
         using var host = SpaceSigner.Create();

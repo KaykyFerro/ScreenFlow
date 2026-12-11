@@ -119,6 +119,8 @@ public sealed class TunnelSession : IDisposable
 
     private readonly AesGcm _send;
     private readonly AesGcm _receive;
+    private bool _sendDisposed;
+    private bool _receiveDisposed;
     private readonly object _sendGate = new();
     private readonly object _receiveGate = new();
     private readonly ReplayWindow _window = new();
@@ -162,6 +164,8 @@ public sealed class TunnelSession : IDisposable
         Span<byte> nonce = stackalloc byte[12];
         lock (_sendGate)
         {
+            // Sessão já descartada (a rede acabou ou o host revogou durante este envio): nada a mandar, e nunca usar a chave depois de apagada.
+            if (_sendDisposed) return 0;
             var counter = _sendCounter++;
             destination[0] = DataType;
             BinaryPrimitives.WriteUInt32BigEndian(destination[1..], RemoteIndex);
@@ -191,7 +195,7 @@ public sealed class TunnelSession : IDisposable
         Span<byte> plain = cipherLength < 2000 ? stackalloc byte[cipherLength] : new byte[cipherLength];
         lock (_receiveGate)
         {
-            if (_window.WouldReject(counter)) return false;
+            if (_receiveDisposed || _window.WouldReject(counter)) return false;
             try
             {
                 _receive.Decrypt(nonce, datagram.Slice(HeaderSize, cipherLength), datagram.Slice(HeaderSize + cipherLength, TagSize), plain, datagram[..HeaderSize]);
@@ -209,9 +213,18 @@ public sealed class TunnelSession : IDisposable
         return true;
     }
 
+    /// <summary>Apaga as chaves. Espera um envio ou uma abertura em andamento terminar (as travas) e, depois disso, a sessão só devolve "nada" (nunca lança).</summary>
     public void Dispose()
     {
-        _send.Dispose();
-        _receive.Dispose();
+        lock (_sendGate)
+        {
+            _sendDisposed = true;
+            _send.Dispose();
+        }
+        lock (_receiveGate)
+        {
+            _receiveDisposed = true;
+            _receive.Dispose();
+        }
     }
 }
