@@ -63,6 +63,15 @@ Com GPU e rede compatíveis, a transmissão pode chegar a **4K (3840 × 2160) e 
 - Voz com ganho automático, compressor e limitador, e um **mixer** com volumes separados para a voz, as transmissões e os sons do app, sem mexer no volume do Windows.
 - Histórico de conversas em arquivos locais, inclusive em uma pasta sincronizada pelo Google Drive para computador.
 
+### Rede privada (ScreenFlow Network, experimental)
+
+Uma rede virtual criada dentro do ScreenFlow, por link de convite (`screenflow://network/join/…`), como terceira opção ao lado do Radmin e do Tailscale. **Ainda não foi testada entre dois PCs de verdade**; o que existe, o que foi provado no CI do Windows e o que falta está em [docs/REDE-PRIVADA.md](./docs/REDE-PRIVADA.md).
+
+- Túnel cifrado e autenticado dos dois lados (protocolo próprio, que ainda precisa de revisão criptográfica externa), só para o prefixo virtual: **não troca a rota padrão e não expõe a rede da sua casa**.
+- Um serviço do Windows pequeno cria o adaptador virtual (Wintun); ativar pede a permissão do Windows uma vez e o desinstalador remove tudo.
+- A tela mostra o **caminho real** (IPv6 direto, IPv4 direto ou desconectado) e um diagnóstico que diz, com grau de certeza, se há CGNAT, NAT duplo, IPv6 ou firewall no caminho. Quem está atrás de CGNAT ou de NAT simétrico **não conecta** nesta versão: não há furo de NAT (hole punching) nem relay.
+- Tutorial ilustrado para abrir a porta no roteador, com um roteiro para o modem Claro Fibra + ZTE ZXHN F6600P (descrito pelo que se sabe do modelo, não conferido num aparelho real). O ScreenFlow nunca pede a senha do modem nem manda usar DMZ ou desligar o firewall.
+
 ## Como funciona
 
 O modo recomendado é ponto a ponto: host e viewers precisam estar na mesma rede lógica do **Radmin VPN** ou do **Tailscale** (ou em uma LAN confiável). O vídeo e o áudio seguem diretamente do PC que transmite para cada PC que assiste.
