@@ -83,8 +83,15 @@ simulado), servidores STUN e IGD falsos e entradas de diagnóstico fabricadas. P
 dotnet test tests/ScreenFlow.Tests --filter "FullyQualifiedName~PrivateNetwork"
 ```
 
-Eles **não** provam NAT, CGNAT, UPnP, firewall, Wintun, serviço, desempenho nem o modem real de ninguém; a lista do que falta
-está em [REDE-PRIVADA.md](REDE-PRIVADA.md).
+Eles **não** provam NAT, CGNAT, UPnP, firewall, desempenho nem o modem real de ninguém. O que só o Windows prova roda no CI:
+
+- `tests/ScreenFlow.WindowsTests` (pipe de comando com ACL, conferência do Wintun, estruturas do IP Helper);
+- o passo **Self-test** (`ScreenFlow.exe --autoteste` com `SCREENFLOW_REQUIRE_WINTUN=1`, no runner como administrador): cria o
+  adaptador Wintun, confere endereço, MTU, rotas e tráfego, e instala, usa, mata e remove o **serviço** de verdade;
+- o passo **Check the private network service payload**, que lista `artifacts/publish/rede` e falha se faltar `wintun\wintun.dll`;
+- o passo de testes usa `--blame-hang-timeout 5m`: se um teste de pipe ou de serviço travar, o CI diz qual, em vez de ficar parado.
+
+A lista do que continua sem teste (dois PCs, NAT/CGNAT/UPnP reais, desempenho, modem real) está em [REDE-PRIVADA.md](REDE-PRIVADA.md).
 
 O projeto do app (WPF) também **compila** no Linux com `dotnet build src/ScreenFlow.App -p:EnableWindowsTargeting=true`. Isso só
 confere que o código fecha; não roda nada do Windows.

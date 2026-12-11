@@ -21,6 +21,9 @@ O texto abaixo diz só o que muda para quem usa e o que continua sem prova.
 - **Passo a passo do modem**, com um guia genérico e um para **Claro Fibra + ZTE ZXHN F6600P**, ilustrações originais (não são
   capturas do seu modem), valores reais deste PC prontos para copiar e "Testar novamente". Nunca manda usar DMZ, desligar o
   firewall nem digitar a senha do modem, e o ScreenFlow nunca pede essa senha.
+- **Endereço público informado por você**: quem já encaminhou a porta no modem pode digitar o IPv4 público ao criar a rede (ou usar o
+  que o teste da conexão viu, se for público de verdade). Ele entra no convite como mais um caminho a tentar; o ScreenFlow não
+  confirma que a porta está aberta. Endereço de rede interna e de CGNAT é recusado.
 - **UPnP é uma escolha**: só pede ao roteador para abrir a porta UDP do ScreenFlow se a pessoa marcar, confere o mapeamento e remove
   ao encerrar a rede.
 - **Instalador**: registra `screenflow://` para a sua conta e tem uma opção (desmarcada) que só abre a tela da rede privada. **O
@@ -35,6 +38,8 @@ O texto abaixo diz só o que muda para quem usa e o que continua sem prova.
   (sair da rede enquanto o anfitrião revogava) lançava `ObjectDisposedException`.
 - O app descarta **todos** os outros argumentos quando é aberto por um link `screenflow://` (antes de decidir se roda como
   diagnóstico, autoteste ou instalação do serviço): aspas dentro do endereço não viram opções.
+- Publicação do serviço em arquivo único: a `wintun.dll` agora é copiada por um alvo explícito do projeto, porque o SDK a deixava
+  de fora (aviso `NETSDK1236`) e a instalação recusava o serviço. O CI confere o conteúdo da pasta `rede` antes do autoteste.
 - CI: o passo de testes ganhou `--blame-hang-timeout 5m` e limite de 25 min.
 - `StartupOptions`: `--rede-privada` (só abre a tela).
 
