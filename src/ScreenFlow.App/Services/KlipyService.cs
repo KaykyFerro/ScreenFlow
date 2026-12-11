@@ -22,7 +22,14 @@ public static class KlipyService
 
     static KlipyService() => Http.DefaultRequestHeaders.UserAgent.ParseAdd($"ScreenFlow/{AppInfo.DisplayVersion}");
 
-    public static bool HasKey => KlipyApi.IsValidKey(AppServices.Settings.Current.KlipyApiKey);
+    /// <summary>Tem chave para buscar: a que a pessoa colou ou, sem ela, a do ScreenFlow (1.8.3).</summary>
+    public static bool HasKey => ActiveKey() is not null;
+
+    /// <summary>A pessoa colou a própria chave (então pode voltar para a do ScreenFlow).</summary>
+    public static bool HasOwnKey => KlipyApi.IsValidKey(AppServices.Settings.Current.KlipyApiKey);
+
+    private static string? ActiveKey()
+        => HasOwnKey ? AppServices.Settings.Current.KlipyApiKey : KlipyApi.IsValidKey(KlipyApi.BuiltInKey) ? KlipyApi.BuiltInKey : null;
 
     /// <summary>Guarda a chave colada (só se tiver cara de chave). Devolve se guardou.</summary>
     public static bool SaveKey(string key)
@@ -55,7 +62,7 @@ public static class KlipyService
     /// <summary>Os em alta (sem busca) ou o resultado da busca. Erros saem como <see cref="InvalidOperationException"/> com uma frase pronta.</summary>
     public static async Task<KlipyPage> SearchAsync(KlipyKind kind, string? query, int page, CancellationToken token)
     {
-        if (AppServices.Settings.Current.KlipyApiKey is not { } key || !KlipyApi.IsValidKey(key))
+        if (ActiveKey() is not { } key)
             throw new InvalidOperationException("Cole a sua chave do KLIPY para buscar.");
         var locale = RegionInfo.CurrentRegion.TwoLetterISORegionName;
         var uri = KlipyApi.SearchUri(key, kind, query, page, CustomerId(), locale);

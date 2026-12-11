@@ -136,7 +136,7 @@ public partial class ChatPage
         _webCredit = new TextBlock { Text = "Powered by KLIPY", FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
         _webCredit.SetResourceReference(TextBlock.ForegroundProperty, "TextSubtle");
         footer.Children.Add(_webCredit);
-        _webChangeKey = new Button { Content = "Trocar a chave", FontSize = 11.5, Margin = new Thickness(10, 0, 0, 0) };
+        _webChangeKey = new Button { Content = "Usar a chave do ScreenFlow", FontSize = 11.5, Margin = new Thickness(10, 0, 0, 0) };
         _webChangeKey.SetResourceReference(StyleProperty, "LinkButton");
         _webChangeKey.Click += (_, _) =>
         {
@@ -201,7 +201,7 @@ public partial class ChatPage
         _webSearch.Tag = klipy ? KlipyApi.SearchPlaceholder : "Buscar emoji (em inglês: smile, heart, cat…)";
         if (changed) _webSearch.Text = string.Empty;
         _webCredit!.Visibility = klipy ? Visibility.Visible : Visibility.Collapsed;
-        _webChangeKey!.Visibility = klipy && KlipyService.HasKey ? Visibility.Visible : Visibility.Collapsed;
+        _webChangeKey!.Visibility = klipy && KlipyService.HasOwnKey ? Visibility.Visible : Visibility.Collapsed;
         _webOwnStickers!.Visibility = tab == WebTab.Stickers || tab == WebTab.Emojis ? Visibility.Visible : Visibility.Collapsed;
         _webSearch.Visibility = klipy && !KlipyService.HasKey ? Visibility.Collapsed : Visibility.Visible;
         RefreshWebContent();

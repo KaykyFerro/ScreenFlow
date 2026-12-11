@@ -39,12 +39,12 @@ public sealed class AppSoundPlayer : IDisposable
     public static AppSoundPlayer Shared { get; } = new();
 
     /// <summary>(1.8.3) A segunda saída do app: os trechos falados (recados de voz, figurinhas com som) tocam na saída da voz da chamada, não na dos avisos.</summary>
-    public static AppSoundPlayer Voice { get; } = new() { Purpose = "a voz" };
+    public static AppSoundPlayer Voice { get; } = new() { Purpose = "a voz", Role = AudioRole.Voice };
 
     private readonly object _gate = new();
     private readonly MixingSampleProvider _mixer = new(Format) { ReadFully = true };
     private readonly System.Threading.Timer _idle;
-    private WasapiOut? _output;
+    private IWavePlayer? _output;
     private string? _openedOn;
     private long _lastSoundTick;
     private bool _disposed;
@@ -56,6 +56,9 @@ public sealed class AppSoundPlayer : IDisposable
 
     /// <summary>O que toca aqui, para o registro.</summary>
     public string Purpose { get; init; } = "os avisos";
+
+    /// <summary>A entrada que o Windows mostra no misturador de volume para este player.</summary>
+    public AudioRole Role { get; init; } = AudioRole.Notifications;
 
     /// <summary>Toca um aviso curto.</summary>
     public void Play(AppSound sound) => Add(new ToneClip(sound));
@@ -97,10 +100,7 @@ public sealed class AppSoundPlayer : IDisposable
     {
         if (_output is not null && _openedOn == SpeakerId) return;
         Close();
-        var output = AudioOutputs.Open(SpeakerId, 60, Purpose);
-        output.Init(new GainSampleProvider(_mixer, AudioMixer.AppSounds));
-        output.Play();
-        _output = output;
+        _output = AudioOutputs.Start(new GainSampleProvider(_mixer, AudioMixer.AppSounds), SpeakerId, 60, Purpose, Role);
         _openedOn = SpeakerId;
     }
 

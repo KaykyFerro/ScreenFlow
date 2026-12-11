@@ -65,3 +65,15 @@ public class AudioOutputSettingsTests
         finally { File.Delete(path); }
     }
 }
+
+public class KlipyBuiltInKeyTests
+{
+    [Fact]
+    public void BuiltInKeyIsUsableAndNeverChangesTheUrlPath()
+    {
+        Assert.True(ScreenFlow.Core.Chat.KlipyApi.IsValidKey(ScreenFlow.Core.Chat.KlipyApi.BuiltInKey));
+        var uri = ScreenFlow.Core.Chat.KlipyApi.SearchUri(ScreenFlow.Core.Chat.KlipyApi.BuiltInKey, ScreenFlow.Core.Chat.KlipyKind.Gifs, "gato", 1, "cliente", "BR");
+        Assert.StartsWith(ScreenFlow.Core.Chat.KlipyApi.BaseUrl, uri.AbsoluteUri);
+        Assert.Contains(ScreenFlow.Core.Chat.KlipyApi.BuiltInKey, uri.AbsolutePath);
+    }
+}

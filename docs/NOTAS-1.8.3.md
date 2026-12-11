@@ -31,9 +31,17 @@ Ajustes → Voz: a saída da **voz da chamada**, a dos **avisos** (campainha, no
 Se a saída escolhida estiver desligada, o som cai na padrão do Windows. Os avisos seguem a voz por padrão (como antes) e as
 transmissões, a padrão do Windows. Trocar a saída das transmissões vale na hora para quem já está assistindo.
 
-**Limite:** com duas saídas no mesmo dispositivo, o Windows ainda mostra o ScreenFlow uma vez só no misturador de volume (o
-NAudio abre todas na mesma sessão de áudio). Mostrar três entradas pede abrir a saída com identificadores de sessão próprios, o que
-a biblioteca atual não oferece e não foi feito.
+Cada função abre a saída com **sessão de áudio própria** (`SessionWasapiOut`, no lugar do `WasapiOut` do NAudio, que usa sempre a
+sessão padrão do processo): o Windows pode mostrar "ScreenFlow · Voz da chamada", "· Avisos" e "· Transmissões" como entradas
+separadas no misturador, cada uma com o volume dela. **Não verificado no Windows:** que o nome apareça no misturador do Windows 11
+(o volume separado vem do identificador da sessão; o nome é um enfeite que o Windows pode ignorar) e que o som toque bem em todos os
+dispositivos (o formato é convertido pelo próprio Windows). Se a saída com sessão própria não abrir, o app usa a saída comum.
+
+## GIFs
+
+O app já traz uma chave do KLIPY: quem não colou a própria usa essa, e os GIFs e figurinhas da web funcionam de primeira. Quem colou
+a sua continua com ela (e pode voltar para a do ScreenFlow). A chave está no código (`KlipyApi.BuiltInKey`), então fica pública no
+repositório; é uma chave grátis só de busca, e se for abusada basta gerar outra no painel do KLIPY.
 
 ## Todos os monitores numa transmissão
 

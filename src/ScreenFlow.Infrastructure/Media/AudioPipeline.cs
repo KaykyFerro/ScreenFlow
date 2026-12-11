@@ -927,7 +927,7 @@ public sealed unsafe class AudioPlayer : IDisposable
     private readonly bool _outputEnabled;
     private readonly DeviceWatcher? _watcher;
     private string? _speakerId;
-    private WasapiOut? _output;
+    private IWavePlayer? _output;
     private AVCodecContext* _decoder;
     private AVPacket* _packet;
     private AVFrame* _frame;
@@ -1027,10 +1027,8 @@ public sealed unsafe class AudioPlayer : IDisposable
 
     private void OpenOutput()
     {
-        _output = AudioOutputs.Open(_speakerId, 20, "o som das transmissões");
         // (1.5.0) O volume "Transmissões" do mixer, por cima do volume deste player.
-        _output.Init(new GainSampleProvider(_buffer, AudioMixer.Streams));
-        _output.Play();
+        _output = AudioOutputs.Start(new GainSampleProvider(_buffer, AudioMixer.Streams), _speakerId, 20, "o som das transmissões", AudioRole.Streams);
     }
 
     private void CloseOutput()
