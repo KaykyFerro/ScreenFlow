@@ -182,7 +182,12 @@ public sealed class SessionWasapiOut : IWavePlayer
             var client = _client!;
             Fill(client.BufferSize);
             client.Start();
-            NameSession(); // com o fluxo rodando o Windows já lista a sessão: confirma o nome, o ícone e o grupo
+            // Com o fluxo rodando o Windows já lista a sessão: confirma nome, ícone e grupo. Fora desta thread, que não pode atrasar o som.
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(400).ConfigureAwait(false);
+                if (_state != PlaybackState.Stopped && !_disposed) NameSession();
+            });
             var wait = TimeSpan.FromMilliseconds(Math.Max(200, _latencyMs * 4));
             while (_state != PlaybackState.Stopped)
             {

@@ -175,6 +175,7 @@ public sealed class RoomService
     public void OpenChannel(Guid? serverId, string? channel)
     {
         var server = serverId is { } id ? _spaces.FirstOrDefault(s => s.Space!.Id == id) ?? Open : Open;
+        if (server == Open && !Open.Row.OnRail) return; // a sala da rede está escondida: não leva para uma tela sem item na lista
         ShowServer(server);
         server.SelectText(channel);
     }
@@ -253,22 +254,21 @@ public sealed class RoomService
     }
 
     /// <summary>
-    /// Muda o nome do servidor. Com dono, só ele e quem tem "Gerenciar o servidor" mudam, e o nome vale para todo mundo
-    /// (vai no perfil assinado do servidor); sem dono, é só o nome guardado neste PC.
+    /// Muda o nome do servidor para todo mundo (vai no perfil assinado do servidor). Só o dono e quem tem "Gerenciar o
+    /// servidor" mudam; os outros recebem o motivo.
     /// </summary>
     public string? RenameServer(RoomServer server, string name)
     {
         if (server.Space is not { } space) return "A sala da rede não muda de nome.";
-        if (!server.CanRename) return "Só o dono do servidor, ou quem tem o cargo certo, muda o nome.";
+        if (!server.CanRename)
+            return server.Rules.HasOwner ? "Só o dono do servidor, ou quem tem o cargo certo, muda o nome." : "Este servidor ainda não tem dono. Reivindique-o em Cargos para mudar o nome.";
         var clean = RoomSpace.CleanName(name);
-        if (server.Rules.HasOwner)
+        if (clean != server.DisplayName && server.SetProfile(clean, null, server.Rules.Profile?.Color ?? space.Color) is { } problem) return problem;
+        if (clean != space.Name)
         {
-            var color = server.Rules.Profile?.Color ?? space.Color;
-            if (server.SetProfile(clean, null, color) is { } problem) return problem;
+            space.Name = clean;
+            SaveSpacesSoon();
         }
-        if (clean == space.Name) { AfterRename(server); return null; }
-        space.Name = clean;
-        SaveSpacesSoon();
         AfterRename(server);
         return null;
     }
@@ -286,10 +286,10 @@ public sealed class RoomService
         if (secret is not null && _store.FindByTag(SpaceKeys.TagText(secret)) is { } other && other.Id != space.Id)
             return $"Você já tem esse servidor (\"{other.Name}\").";
         var peers = edit.Peers.Select(RoomSpace.CleanPeer).OfType<string>().Distinct().Take(RoomSpace.MaxManualPeers).ToList();
-        // O nome só muda para quem pode: o dono (vale para todo mundo) ou, sem dono, cada um no seu PC.
+        // O nome só muda para quem pode: o dono e quem gerencia o servidor (vale para todo mundo).
         var name = server.CanRename ? RoomSpace.CleanName(edit.Name) : space.Name;
         var renamed = name != space.Name;
-        if (renamed && server.Rules.HasOwner && server.SetProfile(name, null, server.Rules.Profile?.Color ?? space.Color) is { } renameProblem)
+        if (server.CanRename && name != server.DisplayName && server.SetProfile(name, null, server.Rules.Profile?.Color ?? space.Color) is { } renameProblem)
             return renameProblem;
         var connection = space.Adapter != edit.Adapter || !space.ManualPeers.SequenceEqual(peers);
         var sameKey = secret is null || (space.Secret is { } current && current.AsSpan().SequenceEqual(secret));
@@ -597,7 +597,7 @@ public sealed class RoomService
     // ───────────────────────── Juntando todos ─────────────────────────
 
     /// <summary>Mensagens de outras pessoas que chegaram sem ninguém ver, somando todos os servidores e canais.</summary>
-    public int Unread => AllServers.Sum(s => s.Unread);
+    public int Unread => AllServers.Where(s => s != Open || Open.Row.OnRail).Sum(s => s.Unread);
 
     /// <summary>A tela do chat está aberta e na frente (quem decide é a janela principal).</summary>
     public Func<bool>? IsChatInFront { get; set; }

@@ -176,7 +176,13 @@ public partial class ChatPage
     {
         var server = AppServices.Room.Active;
         if (DirectMode || !server.IsSpace) { _shell.Toast("Enquetes só existem dentro de um servidor. Abra um servidor para criar uma.", ToastKind.Info); return; }
-        if (server.PollRefusal() is { } refusal) { _shell.Toast(refusal, ToastKind.Info); return; }
+        if (server.PollRefusal() is { } refusal)
+        {
+            if (server.IsSpace && !server.Rules.HasOwner && server.Space?.Secret is not null)
+                _shell.Toast(refusal, ToastKind.Info, "Cargos", () => ServerRolesWindow.Show(Window.GetWindow(this), server));
+            else _shell.Toast(refusal, ToastKind.Info);
+            return;
+        }
         if (NewPollDialog.Ask(Window.GetWindow(this), server) is not { } request) return;
         Report(server.StartAdminPoll(request.Action, request.Target, request.Seconds, request.Text));
     }

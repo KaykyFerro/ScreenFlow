@@ -301,6 +301,8 @@ public partial class ChatPage : UserControl, IShellPage
         }
         if (menu.Items.Count > 0) menu.Items.Add(new Separator());
         if (server.CanRename) menu.Items.Add(MenuItemFor("Mudar o nome…", "", () => RenameServer(server)));
+        else if (!server.Rules.HasOwner && space.Secret is not null)
+            menu.Items.Add(MenuItemFor("Reivindicar o servidor (para mudar o nome)…", "\ue734", () => ServerRolesWindow.Show(Window.GetWindow(this), server)));
         menu.Items.Add(MenuItemFor("Editar a rede e a conexão…", "", () => EditServer(server)));
         if (space.Secret is not null) menu.Items.Add(MenuItemFor("Copiar o convite…", "", () => ServerDialogs.ShowInvite(Window.GetWindow(this), server)));
         // (1.6.0) Dono, cargos, pessoas e a foto do servidor.

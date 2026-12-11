@@ -220,7 +220,7 @@ A funcionalidade só poderá ser marcada como concluída depois de testes automa
 
 - **Degradê mais suave** em todos os temas (fundo com muitos pontos de cor, brilho suave nos cantos e painéis do chat translúcidos).
 - **Botão "+" do chat** com menu: enviar imagem, arquivo ou áudio, e **criar enquete** (uma janela só para todas as ações; explica por que uma enquete não pode abrir). Enquete nova de outra pessoa também avisa no sininho.
-- **Nome do servidor:** só o dono (ou quem tem "Gerenciar o servidor") muda, e vale para todo mundo; quem entra não edita.
+- **Nome do servidor:** só o dono (ou quem tem "Gerenciar o servidor") muda, e vale para todo mundo; quem entra não edita (servidor da rede do Radmin sem dono: reivindique em Cargos primeiro).
 - **Sala da rede** sai da lista de servidores quando há um servidor de verdade (ela só aparece sozinha quando não há nenhum).
 - **Áudio:** cada saída (voz, avisos, transmissões) agora também ganha ícone e grupo próprios no misturador do Windows.
 
