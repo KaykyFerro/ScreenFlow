@@ -1297,7 +1297,7 @@ public partial class TransmitPage : UserControl, IShellPage
         }
         _hostSeek.Tick(Environment.TickCount64);
         var sessions = media.Sessions;
-        var binding = media.Bind(SharedAppExe(), _mediaPinned ? _mediaId : null, info => SoundGoesWithStream(session, info));
+        var binding = media.Bind(SharedAppExe(), _mediaPinned ? _mediaId : null, info => SoundGoesWithStream(session, info), _mediaBound ? _mediaId : null);
         if (binding.Info is not { } info)
         {
             MediaCard.Visibility = Visibility.Collapsed;

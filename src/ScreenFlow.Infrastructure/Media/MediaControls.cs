@@ -93,9 +93,9 @@ public sealed class MediaControls : IDisposable
     /// quem transmite (<paramref name="pinnedId"/>) ou, transmitindo a tela inteira, ser a única com som indo junto
     /// (<paramref name="shareable"/>). Fora isso, devolve a sessão para mostrar só a quem transmite, sem ligar.
     /// </summary>
-    public MediaBinding Bind(string? sharedExe, string? pinnedId, Func<MediaSessionInfo, bool> shareable)
+    public MediaBinding Bind(string? sharedExe, string? pinnedId, Func<MediaSessionInfo, bool> shareable, string? keepId = null)
     {
-        var (info, bound) = MediaBindingRules.Bind(Sessions, s => s.Id, s => s.AppId, CurrentId, sharedExe, pinnedId, shareable, s => s.Playing);
+        var (info, bound) = MediaBindingRules.Bind(Sessions, s => s.Id, s => s.AppId, CurrentId, sharedExe, pinnedId, shareable, s => s.Playing, keepId);
         return new MediaBinding(info, bound);
     }
 

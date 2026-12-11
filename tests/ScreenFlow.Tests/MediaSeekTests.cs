@@ -198,8 +198,47 @@ public class MediaSeekTests
         var (info, bound) = Bind([new S("Spotify.exe", "Spotify.exe")], current: "Spotify.exe", sharedExe: "chrome.exe");
         Assert.False(bound);
         Assert.Equal("Spotify.exe", info!.Id);
-        // Tela inteira com dois apps tocando: nenhum é ligado sozinho.
-        Assert.False(Bind([new S("A", "a.exe"), new S("B", "b.exe")], current: "B", sharedExe: null).Bound);
+    }
+
+    // (1.8.3) Transmitindo um monitor, quem assiste controla a mídia mesmo com mais de um app tocando.
+    private static (S? Info, bool Bound) BindKeeping(IReadOnlyList<S> sessions, string? current, string? keep)
+        => MediaBindingRules.Bind(sessions, s => s.Id, s => s.AppId, current, null, null, s => s.Shareable, s => s.Playing, keep);
+
+    [Fact]
+    public void MonitorWithSeveralAppsBindsTheOneThatIsPlayingEvenWithoutMediaKeysChoice()
+    {
+        var sessions = new[] { new S("A", "a.exe", Playing: false), new S("B", "b.exe", Playing: true) };
+        var (info, bound) = Bind(sessions, current: "A", sharedExe: null);
+        Assert.True(bound);
+        Assert.Equal("B", info!.Id);
+    }
+
+    [Fact]
+    public void MonitorPrefersTheMediaKeysAppAmongThoseThatPlay()
+    {
+        var both = new[] { new S("A", "a.exe"), new S("B", "b.exe") };
+        Assert.Equal("B", Bind(both, current: "B", sharedExe: null).Info!.Id);
+        Assert.Equal("A", Bind(both, current: "Z", sharedExe: null).Info!.Id); // sem ela, a primeira que toca
+    }
+
+    [Fact]
+    public void MonitorKeepsTheBoundAppWhileItPlaysAndSwitchesWhenItStops()
+    {
+        var bothPlaying = new[] { new S("A", "a.exe"), new S("B", "b.exe") };
+        Assert.Equal("A", BindKeeping(bothPlaying, current: "B", keep: "A").Info!.Id); // não pula de app no meio
+        var aPaused = new[] { new S("A", "a.exe", Playing: false), new S("B", "b.exe") };
+        Assert.Equal("B", BindKeeping(aPaused, current: "A", keep: "A").Info!.Id);     // A parou e B toca: passa para B
+        var nonePlaying = new[] { new S("A", "a.exe", Playing: false), new S("B", "b.exe", Playing: false) };
+        Assert.Equal("A", BindKeeping(nonePlaying, current: "B", keep: "A").Info!.Id); // ninguém toca: fica onde estava
+    }
+
+    [Fact]
+    public void MonitorNeverBindsAnAppWhoseSoundIsNotInTheStream()
+    {
+        var sessions = new[] { new S("A", "a.exe", Shareable: false), new S("B", "b.exe", Shareable: false) };
+        var (info, bound) = Bind(sessions, current: "B", sharedExe: null);
+        Assert.False(bound);
+        Assert.Equal("B", info!.Id);
     }
 
     [Fact]
