@@ -117,8 +117,8 @@ tráfego (o tamanho dos pacotes aparece) e ataques à implementação do .NET.
 
 ## Testes
 
-Rodam no Linux e no CI do Windows (`windows-build.yml`), e **só aí**. Em 11/12/2026, 141 testes da rede privada (a suíte
-toda do Linux tem 1413; o CI do Windows passou com 1366 numa execução anterior a estes últimos 47, que ainda não rodaram lá), incluindo:
+Rodam no Linux e no CI do Windows (`windows-build.yml`), e **só aí**. Em 11/12/2026, 141 testes da rede privada, dentro de uma
+suíte de 1413 que passa igual no Linux e no CI do Windows (commit `d4277db`), incluindo:
 
 - dois nós reais por UDP em loopback: entrada, tráfego nos dois sentidos, reconexão depois de queda de rede, rekey, 20
   convidados e a recusa do 21º, aprovação e recusa, revogação, rede pausada e fechada, saída do convidado;
@@ -134,7 +134,12 @@ toda do Linux tem 1413; o CI do Windows passou com 1366 numa execução anterior
 - candidatos: IPv6 estável antes do temporário, nada de Radmin/Tailscale/loopback/link-local/6to4/Teredo, UPnP só com
   endereço público (CGNAT não vira "endereço de contato").
 
-**O que o CI do Windows achou e o Linux não:** ao importar um ponto fora da curva P-256 o CNG lança
+**O que o CI do Windows achou e o Linux não** (dois casos):
+
+1. Mensagem grande no canal do deep link: o servidor descarta e fecha o pipe com dados não lidos, e no Windows o `Write`
+   síncrono do cliente lança `IOException` (no Linux o buffer do socket absorve). O produto já se comportava certo; o teste é
+   que presumia o contrário.
+2. Ao importar um ponto fora da curva P-256 o CNG lança
 `PlatformNotSupportedException` e o OpenSSL lança `CryptographicException`. O código só tratava a segunda, então no Windows um
 Hello com MAC1 válido e chave efêmera inválida escaparia como exceção. Corrigido com teste determinístico
 (`Off_curve_ephemeral_key_is_rejected_without_throwing_on_any_platform`).
