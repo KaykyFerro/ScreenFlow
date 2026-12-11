@@ -42,6 +42,9 @@ public sealed class SessionWasapiOut : IWavePlayer
 
     public event EventHandler<StoppedEventArgs>? PlaybackStopped;
 
+    /// <summary>Quem abriu a saída já tem certeza de que ela serve: ao descartar, devolve também o dispositivo ao Windows.</summary>
+    public bool OwnsDevice { get; set; }
+
     public PlaybackState PlaybackState => _state;
     public WaveFormat OutputWaveFormat => _source?.WaveFormat ?? new WaveFormat();
     public float Volume
@@ -187,6 +190,7 @@ public sealed class SessionWasapiOut : IWavePlayer
         try { _render?.Dispose(); } catch { }
         try { _client?.Dispose(); } catch { }
         try { _frameEvent?.Dispose(); } catch { }
+        if (OwnsDevice) try { _device.Dispose(); } catch { }
         _render = null;
         _client = null;
         _frameEvent = null;

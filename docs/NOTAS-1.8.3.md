@@ -1,7 +1,7 @@
-# ScreenFlow 1.8.3 (rascunho, ainda não lançada)
+# ScreenFlow 1.8.3
 
 Nada aqui foi testado em um PC Windows de verdade: o que existe é teste automático (Linux e CI do Windows, sem placa de som,
-com um monitor no máximo) e leitura do código. A versão em `Directory.Build.props` continua 1.8.2 até a pessoa pedir o lançamento.
+com um monitor no máximo) e leitura do código.
 
 ## Enquetes de administração
 

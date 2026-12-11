@@ -1165,8 +1165,8 @@ public sealed partial class NetworkRoom : IAsyncDisposable
             // (1.8.3) Quem está proibido de escrever (por enquete) não é lido.
             if (IsChatMuted(sender)) return;
             if (LockBlocks(sender, message.Channel, now)) return;
-            if (!SlowChatAllows(sender, now)) return;
             if (_history.Contains(message.AuthorId, message.MessageId)) return;
+            if (!SlowChatAllows(sender, now)) return;
             if (!_chatLimit.TryTake(sender, now)) return;
             // A mensagem ao vivo é de quem mandou: o nome e o autor vêm da presença, não do pacote.
             var peer = _peers.Touch(sender, from, now);
@@ -1177,7 +1177,8 @@ public sealed partial class NetworkRoom : IAsyncDisposable
                 Time = Clamp(message.Time, now),
             };
         }
-        if (WasCleared(message)) return;
+        // Só o histórico repassado é comparado com a hora da limpeza: o relógio de quem escreve ao vivo pode estar atrasado.
+        if (message.History && WasCleared(message)) return;
         if (_history.Add(message) < 0) return;
         // Quem mandou a mensagem não está mais digitando.
         if (!message.History && Typing.Clear(message.AuthorId)) TypingChanged?.Invoke();

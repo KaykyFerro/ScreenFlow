@@ -44,6 +44,7 @@ public static class AudioOutputs
             own = new SessionWasapiOut(device, SessionOf(role), NameOf(role), latencyMs);
             own.Init(wave);
             own.Play();
+            own.OwnsDevice = true;
             return own;
         }
         catch (Exception exception)
