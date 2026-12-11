@@ -96,7 +96,10 @@ public partial class ChatPage
         var rules = server.Rules;
         var banned = rules.IsChatBanned(server.SelfId, now);
         var muted = rules.IsChatMuted(server.SelfId, now);
-        if (!banned && !muted)
+        // (1.8.3) Canal travado por enquete: só o dono e quem gerencia o servidor escrevem nele.
+        var channel = server.CurrentText.IsDefaultText ? null : server.CurrentText.Name;
+        var locked = !banned && !muted && rules.IsChannelLocked(channel, now) && !rules.IsOwner(server.SelfId) && !rules.Can(server.SelfId, SpacePermission.ManageServer);
+        if (!banned && !muted && !locked)
         {
             // Modo lento e ensurdecer não tiram o chat: só avisam.
             var slowed = rules.IsChatSlowed(server.SelfId, now);
@@ -116,12 +119,16 @@ public partial class ChatPage
         }
         _restrictionApplied = true;
         var key = banned ? AdminAction.BanChat : AdminAction.MuteChat;
-        var until = rules.Decrees.TryGetValue((server.SelfId, key), out var decree) ? DateTimeOffset.FromUnixTimeMilliseconds(decree.Until) : now;
+        var until = locked
+            ? (rules.Decrees.TryGetValue((AdminPolls.ArgOf(AdminAction.LockChannel, channel ?? RoomChannels.DefaultTextName), AdminAction.LockChannel), out var lockDecree) ? DateTimeOffset.FromUnixTimeMilliseconds(lockDecree.Until) : now)
+            : rules.Decrees.TryGetValue((server.SelfId, key), out var decree) ? DateTimeOffset.FromUnixTimeMilliseconds(decree.Until) : now;
         var left = until - now;
         var time = left.TotalMinutes >= 1 ? $"{Math.Ceiling(left.TotalMinutes):0} min" : $"{Math.Max(1, (int)left.TotalSeconds)} s";
-        RestrictionText.Text = banned
-            ? $"Uma enquete do servidor tirou o chat de você por mais {time}: você não vê nem escreve mensagens."
-            : $"Uma enquete do servidor proibiu você de escrever por mais {time}. Você ainda lê o chat.";
+        RestrictionText.Text = locked
+            ? $"Uma enquete do servidor travou este canal por mais {time}: só o dono e quem gerencia o servidor escrevem nele. Você ainda lê."
+            : banned
+                ? $"Uma enquete do servidor tirou o chat de você por mais {time}: você não vê nem escreve mensagens."
+                : $"Uma enquete do servidor proibiu você de escrever por mais {time}. Você ainda lê o chat.";
         RestrictionBanner.Visibility = Visibility.Visible;
         Composer.IsEnabled = false;
         AttachButton.IsEnabled = false;
@@ -160,9 +167,27 @@ public partial class ChatPage
     internal void StartAdminPoll(Guid person, string name)
     {
         var server = AppServices.Room.Active;
-        if (AdminPollDialog.Ask(Window.GetWindow(this), name, server.AdminChoices(person)) is not { } spec) return;
-        spec = spec with { Target = person };
-        if (server.StartAdminPoll(spec) is { } problem) _shell.Toast(problem, ToastKind.Warning);
+        if (AdminPollDialog.Ask(Window.GetWindow(this), name, server.AdminChoices(person), server.GiveableRoles()) is not { } request) return;
+        Report(server.StartAdminPoll(request.Action, person, request.Seconds, request.Text));
+    }
+
+    /// <summary>(1.8.3) Abre uma enquete do servidor: renomear, travar um canal ou limpar um chat.</summary>
+    internal void StartServerPoll(RoomServer server)
+    {
+        if (ServerPollDialog.Ask(Window.GetWindow(this), server.DisplayName, server.PollableChannels()) is not { } request) return;
+        Report(server.StartAdminPoll(request.Action, Guid.Empty, request.Seconds, request.Text));
+    }
+
+    /// <summary>(1.8.3) Abre uma enquete para fixar a mensagem para todo mundo.</summary>
+    internal void StartPinPoll(ChatRow row)
+    {
+        if (ServerPollDialog.AskPinDuration(Window.GetWindow(this)) is not { } seconds) return;
+        Report(AppServices.Room.Active.StartPinPoll(row, seconds));
+    }
+
+    private void Report(string? problem)
+    {
+        if (problem is not null) _shell.Toast(problem, ToastKind.Warning);
         else _shell.Toast("Enquete aberta. Quem pode votar já está vendo (1 minuto).", ToastKind.Success);
     }
 

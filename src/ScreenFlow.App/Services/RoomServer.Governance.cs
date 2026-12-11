@@ -274,6 +274,7 @@ public sealed partial class RoomServer
         SaveGovernance();
         _room?.ApplyExclusions();
         _room?.ApplyClears();
+        RefreshSharedPins();
         var state = Rules;
         if (state.ActiveSanction(SelfId, DateTimeOffset.UtcNow) is { } sanction && !_excludedNoticed)
         {

@@ -219,7 +219,7 @@ public sealed partial class NetworkRoom
         var startSignature = signer.Sign(AdminPolls.StartData(governance.Tag, id, spec, started, eligible, SelfId));
         var vote = new AdminVote(true, signer.Sign(AdminPolls.VoteData(governance.Tag, id, spec, started, SelfId, true)));
         if (AdminBook.Start(state, governance.Tag, SelfId, id, spec, started, eligible, vote, now, out var problem, text) is not { } poll) return problem;
-        SendToMany(RoomPacket.ChatControl(SelfId, new AdminPollStartNotice(id, spec, started, eligible, startSignature, vote.Signature, AdminPolls.NeedsText(spec.Action) ? AdminPolls.CleanText(spec.Action, text) : string.Empty)), _peers.All().ToList());
+        SendToMany(RoomPacket.ChatControl(SelfId, new AdminPollStartNotice(id, spec, started, eligible, startSignature, vote.Signature, AdminPolls.NeedsText(spec.Action) ? text.Trim() : string.Empty)), _peers.All().ToList());
         FinishAdminPoll(poll, now);
         return null;
     }

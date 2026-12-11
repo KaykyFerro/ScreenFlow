@@ -301,6 +301,8 @@ public static class AdminPolls
             AdminAction.GiveRole => "Escolha o cargo.",
             _ => "Escolha o canal.",
         };
+        if (System.Text.Encoding.UTF8.GetByteCount(text!.Trim()) > GovernancePayload.MaxDecreeTextBytes || System.Text.Encoding.UTF8.GetByteCount(clean) > GovernancePayload.MaxDecreeTextBytes)
+            return "O texto é grande demais.";
         if (spec.Action == AdminAction.GiveRole)
         {
             if (!state.Roles.TryGetValue(clean, out var role) || role.IsEveryone) return "Esse cargo não existe mais.";

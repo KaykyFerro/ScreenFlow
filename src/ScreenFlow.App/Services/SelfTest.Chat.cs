@@ -149,6 +149,15 @@ public static partial class SelfTest
             var ownerNotMuted = governances.All(g => !g.State.IsChatMuted(ids[0], DateTimeOffset.UtcNow));
             if (!muted || !silenced) line($"FALHOU: a enquete de administração não valeu (abriu em todos {muteOpened}; {muteStart}; silenciado em todos {muted}; sem escrever {silenced}).");
 
+            // (1.8.3) Renomear o servidor por enquete: o dono abre, B e C votam; o nome novo chega a todos os PCs.
+            var renameSpec = AdminPolls.Make(AdminAction.RenameServer, Guid.Empty, 0, "Casa do teste");
+            var renameStart = rooms[0].StartAdminPoll(renameSpec, "Casa do teste");
+            var renameOpened = renameStart is null && await WaitAsync(() => rooms.Take(4).All(r => r.AdminBook.Open(DateTimeOffset.UtcNow).Any(p => p.Spec == renameSpec)), 6);
+            var renamePoll = rooms[1].AdminBook.Open(DateTimeOffset.UtcNow).FirstOrDefault(p => p.Spec == renameSpec);
+            var renameVotes = renamePoll is not null && rooms[1].VoteAdminPoll(renamePoll.Id, true) is null && rooms[2].VoteAdminPoll(renamePoll.Id, true) is null;
+            var renamed = renameVotes && await WaitAsync(() => governances.Take(4).All(g => g.State.Profile?.Name == "Casa do teste"), 8);
+            if (!renamed) line($"FALHOU: o nome novo por enquete não chegou em todos (abriu {renameOpened}; {renameStart}; votos {renameVotes}).");
+
             // (1.8.3) Troca de dono por enquete: C abre "passar o servidor para C"; D e o dono votam; a certidão com prova chega a todos.
             var moveSpec = new AdminActionSpec(AdminAction.TransferOwner, ids[2], 0);
             var moveStart = rooms[2].StartAdminPoll(moveSpec);
@@ -159,9 +168,9 @@ public static partial class SelfTest
             if (!moved) line($"FALHOU: a troca de dono por enquete não chegou em todos (abriu {moveOpened}; {moveStart}; votos {moveVotes}).");
 
             var ok = ownerOk && replyOk && typingOk && recordingOk && stoppedOk && reactionOk && forbidden && deletedOk && ownerSafe && pollOpened && kicked && protectedOwner
-                && muted && silenced && ownerNotMuted && moved;
+                && muted && silenced && ownerNotMuted && renamed && moved;
             line(ok
-                ? "PASSOU: a resposta chegou com a citação, digitando e gravando apareceram e sumiram, a reação assinada chegou e saiu, só quem pode excluiu, a enquete com 3 votos assinados tirou o alvo de todos os PCs, o dono ficou protegido, a enquete de administração proibiu alguém de escrever (dono vale 2 pontos) e outra passou o servidor para outra pessoa com a prova dos votos."
+                ? "PASSOU: a resposta chegou com a citação, digitando e gravando apareceram e sumiram, a reação assinada chegou e saiu, só quem pode excluiu, a enquete com 3 votos assinados tirou o alvo de todos os PCs, o dono ficou protegido, a enquete de administração proibiu alguém de escrever (dono vale 2 pontos), outra mudou o nome do servidor para todos e outra passou o servidor para outra pessoa com a prova dos votos."
                 : "FALHOU: o chat do servidor não funcionou como deveria.");
             return ok;
         }

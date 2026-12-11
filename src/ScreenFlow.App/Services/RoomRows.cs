@@ -576,8 +576,16 @@ public sealed class ChatRow : RoomRowBase
         }
     }
 
-    /// <summary>Você fixou esta mensagem (só neste PC).</summary>
-    public bool IsPinned { get => _pinned; set => Set(ref _pinned, value, nameof(IsPinned)); }
+    private bool _sharedPin;
+
+    /// <summary>A mensagem está fixada: por você (só neste PC) ou, por enquete, para todo mundo do servidor.</summary>
+    public bool IsPinned { get => _pinned || _sharedPin; set { if (_pinned != value) { _pinned = value; Notify(nameof(IsPinned), nameof(IsPinnedByMe)); } } }
+
+    /// <summary>Você fixou esta mensagem (só neste PC): é o que "Soltar" desfaz.</summary>
+    public bool IsPinnedByMe => _pinned;
+
+    /// <summary>(1.8.3) Uma enquete fixou esta mensagem para todo mundo (some sozinha no fim do prazo).</summary>
+    public bool IsPinnedForAll { get => _sharedPin; set { if (_sharedPin != value) { _sharedPin = value; Notify(nameof(IsPinnedForAll), nameof(IsPinned)); } } }
 
     /// <summary>A mensagem chama você com @ (ou todos).</summary>
     public bool MentionsMe { get; init; }
@@ -1013,12 +1021,16 @@ public sealed class AdminPollRow : RoomRowBase
     private string _status = string.Empty;
     private string _summary = string.Empty;
 
-    public AdminPollRow(AdminPoll poll, string targetName, string initiatorName)
+    public AdminPollRow(AdminPoll poll, string targetName, string initiatorName, string detail = "")
     {
         Poll = poll;
         TargetName = targetName;
         InitiatorName = initiatorName;
+        Detail = detail;
     }
+
+    /// <summary>(1.8.3) O que a ação mexe além da pessoa: o canal, o nome novo, o cargo ou um pedaço da mensagem.</summary>
+    public string Detail { get; }
 
     public AdminPoll Poll { get; }
     public Guid Id => Poll.Id;
@@ -1031,7 +1043,15 @@ public sealed class AdminPollRow : RoomRowBase
         get
         {
             var spec = Poll.Spec;
-            var what = $"{AdminPolls.Title(spec.Action)} {TargetName}";
+            var subject = spec.Action switch
+            {
+                AdminAction.ClearChat or AdminAction.LockChannel => $"#{Detail}",
+                AdminAction.RenameServer => $"\"{Detail}\"",
+                AdminAction.GiveRole => $"{Detail} a {TargetName}",
+                AdminAction.PinMessage => $"{TargetName}{(Detail.Length > 0 ? $": \"{Detail}\"" : string.Empty)}",
+                _ => TargetName,
+            };
+            var what = $"{AdminPolls.Title(spec.Action)} {subject}";
             return AdminPolls.NeedsDuration(spec.Action) ? $"{what} por {FormatDuration(spec.Duration)}?" : $"{what}?";
         }
     }

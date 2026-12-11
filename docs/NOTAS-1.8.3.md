@@ -18,8 +18,14 @@ um tempo, proibir de escrever no chat por um tempo, proibir de ver o chat por um
 - **Limites:** no máximo 4 enquetes abertas ao mesmo tempo; 2 minutos entre duas enquetes da mesma pessoa; castigos de 1 minuto a 24 h.
 - Duas ações a mais: **ensurdecer** a pessoa na chamada por um tempo (ela não consegue voltar a ouvir até acabar) e **modo lento**
   só para ela (uma mensagem a cada 15 s; os outros PCs também deixam de ler a segunda mensagem que vier antes disso).
-- Ainda sem: fixar mensagem (não existe no app), limpar chat, travar canal, modo lento do servidor inteiro, renomear servidor e dar
-  cargos. O mecanismo (decretos assinados) comporta novas ações.
+- Cinco ações que não são só contra uma pessoa (menu da mensagem, do servidor e da pessoa):
+  - **Fixar para todos** uma mensagem por um tempo (a fixada só para você continua existindo, e as duas aparecem no alfinete).
+  - **Limpar o chat** de um canal: some tudo o que já foi dito nele, em todos os PCs (e do histórico que alguém repassar depois).
+  - **Travar um canal** por um tempo: só o dono e quem gerencia o servidor escrevem nele.
+  - **Renomear o servidor**: vale até o dono (ou quem gerencia o servidor) mudar de novo, o registro mais novo ganha.
+  - **Dar um cargo** a uma pessoa: só cargos sem poderes de administração (nada de expulsar, banir, cargos, servidor); o dono
+    pode tirar depois pela tela de cargos, o registro mais novo ganha.
+- Ainda sem: modo lento do servidor inteiro e mexer em canais de voz.
 
 ## Chat #geral dos servidores
 

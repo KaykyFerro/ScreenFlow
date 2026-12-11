@@ -1781,6 +1781,7 @@ public sealed partial class RoomServer : IEmojiSource
             MentionsMe = message.AuthorId != SelfId && ChatMentions.Mentions(message.Caption, SelfName),
         };
         row.IsPinned = AppServices.Pins.IsPinned(row.AuthorId, row.MessageId);
+        row.IsPinnedForAll = IsSpace && Rules.IsMessagePinned(row.AuthorId, row.MessageId, DateTimeOffset.UtcNow);
         var messages = channel.Messages;
         var index = messages.Count;
         while (index > 0 && messages[index - 1].Time > row.Time) index--;
