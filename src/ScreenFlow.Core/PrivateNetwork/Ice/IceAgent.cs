@@ -96,6 +96,7 @@ public sealed class IcePair
     internal long LastResponse { get; set; }
     internal int ConsecutiveLosses { get; set; }
     internal int InFlight;
+    internal IPEndPoint? LastMapped { get; set; }
     public IcePathMetrics Metrics { get; } = new();
     public bool UsesRelay => Relay is not null || Remote.Type == IceCandidateType.Relayed;
     public AddressFamily Family => Remote.Endpoint.AddressFamily;
@@ -145,6 +146,9 @@ public sealed class IceAgent : IStunRequestHandler, IDisposable
     private IceRole _role;
     private IceState _state = IceState.New;
     private int _betterStreak;
+    private long _streakSamples;
+    private IcePair? _streakPair;
+    private readonly HashSet<IcePair> _nominateNext = [];
 
     public IceAgent(IceTransport mux, IceRole role, IReadOnlyList<IceCandidate> localCandidates, IReadOnlyList<TurnAllocation> relays, IceAgentOptions? options = null)
     {
@@ -222,6 +226,8 @@ public sealed class IceAgent : IStunRequestHandler, IDisposable
     private void AddRemoteLocked(IceCandidate candidate)
     {
         if (_remote.Any(r => r.Endpoint.Equals(candidate.Endpoint)) || _remote.Count >= _options.MaxRemoteCandidates) return;
+        // A sinalização não é confiável: nada de mandar verificações para loopback, multicast, link-local etc. deste PC.
+        if (candidate.Endpoint.Port == 0 || !IceCandidate.IsAcceptableRemote(candidate.Endpoint.Address) && !IsLocalNetwork(candidate.Endpoint.Address)) return;
         _remote.Add(candidate);
         foreach (var (local, relay) in BasesFor(candidate.Endpoint.AddressFamily))
         {
@@ -274,7 +280,11 @@ public sealed class IceAgent : IStunRequestHandler, IDisposable
             lock (_gate)
             {
                 if (_remotePassword is null) continue;
-                if (_triggered.Count > 0) next = _triggered.Dequeue();
+                if (_triggered.Count > 0)
+                {
+                    next = _triggered.Dequeue();
+                    nominate = _nominateNext.Remove(next) && _role == IceRole.Controlling;
+                }
                 else
                 {
                     next = _pairs.Where(p => p.State == IcePairState.Waiting).OrderByDescending(p => p.Priority(_role)).FirstOrDefault();
@@ -329,22 +339,30 @@ public sealed class IceAgent : IStunRequestHandler, IDisposable
             .FirstOrDefault();
 
     /// <summary>
-    /// Troca de caminho com histerese (só quem controla): o atual perdeu o consentimento de vez, ou é relay e apareceu um direto
-    /// válido, ou outro direto ficou pelo menos 30% e 15 ms mais rápido em 3 avaliações seguidas.
+    /// Troca de caminho com histerese (só quem controla): o atual parou de responder, ou é relay e apareceu um direto válido, ou
+    /// outro direto ficou pelo menos 30% e 15 ms mais rápido em 3 medidas novas seguidas (não 3 voltas do laço sobre a mesma medida).
     /// </summary>
     private bool ConsiderSwitchLocked(ref IcePair? next)
     {
         if (_selected is null || next is not null) return false;
         var best = Best();
-        if (best is null || best == _selected) { _betterStreak = 0; return false; }
+        if (best is null || best == _selected) { _betterStreak = 0; _streakPair = null; return false; }
         var current = _selected.Metrics.Snapshot().RttMs ?? double.MaxValue;
-        var candidate = best.Metrics.Snapshot().RttMs ?? double.MaxValue;
-        var reason = _selected.ConsecutiveLosses >= 3 && best.ConsecutiveLosses == 0 ? "o caminho atual parou de responder"
-            : _selected.UsesRelay && !best.UsesRelay ? "apareceu um caminho direto"
-            : !best.UsesRelay && candidate < current * 0.7 && current - candidate >= 15 && ++_betterStreak >= 3 ? "outro caminho ficou mais rápido"
-            : null;
+        var snapshot = best.Metrics.Snapshot();
+        var candidate = snapshot.RttMs ?? double.MaxValue;
+        string? reason = null;
+        if (_selected.ConsecutiveLosses >= 3 && best.ConsecutiveLosses == 0) reason = "o caminho atual parou de responder";
+        else if (_selected.UsesRelay && !best.UsesRelay) reason = "apareceu um caminho direto";
+        else if (!best.UsesRelay && candidate < current * 0.7 && current - candidate >= 15)
+        {
+            if (_streakPair != best) { _streakPair = best; _betterStreak = 0; _streakSamples = snapshot.Samples; }
+            else if (snapshot.Samples > _streakSamples) { _streakSamples = snapshot.Samples; _betterStreak++; }
+            if (_betterStreak >= 3) reason = "outro caminho ficou mais rápido";
+        }
+        else { _betterStreak = 0; _streakPair = null; }
         if (reason is null) return false;
         _betterStreak = 0;
+        _streakPair = null;
         Log.Info($"Rede privada: trocando de caminho ({reason}): {_selected.Path} → {best.Path}.");
         next = best;
         return true;
@@ -360,6 +378,8 @@ public sealed class IceAgent : IStunRequestHandler, IDisposable
         lost.Nominated = false;
         var backup = _pairs.Where(p => p.Valid && p != lost && Stopwatch.GetElapsedTime(p.LastResponse) < _options.ConsentTimeout).OrderBy(p => p.UsesRelay ? 1 : 0).FirstOrDefault();
         _selected = null;
+        // Sem par escolhido não é "conectado": volta a verificar até alguém nomear outro par (ou desiste).
+        _state = IceState.Checking;
         if (backup is null)
         {
             _state = IceState.Disconnected;
@@ -375,7 +395,12 @@ public sealed class IceAgent : IStunRequestHandler, IDisposable
     private async Task Check(IcePair pair, bool nominate, CancellationToken cancellation)
     {
         // Uma transação por par de cada vez: a retransmissão já cobre a perda.
-        if (Interlocked.Exchange(ref pair.InFlight, 1) == 1) return;
+        if (Interlocked.Exchange(ref pair.InFlight, 1) == 1)
+        {
+            // Uma nomeação não pode se perder porque havia uma verificação de consentimento em andamento: tenta de novo.
+            if (nominate) lock (_gate) { _nominateNext.Add(pair); _triggered.Enqueue(pair); }
+            return;
+        }
         try { await CheckOnce(pair, nominate, cancellation).ConfigureAwait(false); }
         finally { Volatile.Write(ref pair.InFlight, 0); }
     }
@@ -432,6 +457,15 @@ public sealed class IceAgent : IStunRequestHandler, IDisposable
             }
             pair.Metrics.Rtt(rtt);
             pair.ConsecutiveLosses = 0;
+            var mappedNow = response.GetMappedAddress() is { } seen ? Normalize(seen) : null;
+            if (pair == _selected && _role == IceRole.Controlling && !nominate && pair.LastMapped is { } before && mappedNow is not null && !before.Equals(mappedNow))
+            {
+                // O roteador trocou a porta (ou o endereço) deste lado: o outro lado só vai achar o caminho novo se nomearmos de novo.
+                Log.Info("Rede privada: o endereço externo deste PC mudou; nomeando o caminho de novo.");
+                _nominateNext.Add(pair);
+                _triggered.Enqueue(pair);
+            }
+            if (mappedNow is not null) pair.LastMapped = mappedNow;
             pair.LastResponse = Stopwatch.GetTimestamp();
             var wasValid = pair.Valid;
             pair.State = IcePairState.Succeeded;

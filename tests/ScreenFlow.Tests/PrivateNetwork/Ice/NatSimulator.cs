@@ -24,6 +24,8 @@ internal sealed class SimInternet : ISimNetwork
     private readonly object _gate = new();
     public double Loss { get; set; }
     public TimeSpan Latency { get; set; }
+    /// <summary>Atraso de um sentido por enlace (origem, destino); null = <see cref="Latency"/>.</summary>
+    public Func<IPEndPoint, IPEndPoint, TimeSpan?>? LinkLatency { get; set; }
     public long Delivered;
     /// <summary>Descarta o que essa regra mandar (ex.: cortar só o caminho direto entre dois NATs).</summary>
     public Func<IPEndPoint, IPEndPoint, bool>? Drop { get; set; }
@@ -37,8 +39,9 @@ internal sealed class SimInternet : ISimNetwork
         if (Drop?.Invoke(from, to) == true) return;
         if (!_bound.TryGetValue(to, out var receive)) return;
         Interlocked.Increment(ref Delivered);
-        if (Latency <= TimeSpan.Zero) receive(data, from);
-        else _ = Task.Delay(Latency).ContinueWith(_ => receive(data, from), TaskScheduler.Default);
+        var latency = LinkLatency?.Invoke(from, to) ?? Latency;
+        if (latency <= TimeSpan.Zero) receive(data, from);
+        else _ = Task.Delay(latency).ContinueWith(_ => receive(data, from), TaskScheduler.Default);
     }
 }
 

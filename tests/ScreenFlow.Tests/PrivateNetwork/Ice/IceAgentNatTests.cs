@@ -388,4 +388,128 @@ public sealed class IceAgentNatTests
         Assert.Null(results[0]);
         Assert.Null(results[1]);
     }
+
+    [Fact]
+    public async Task A_router_that_changes_the_port_is_followed_without_a_false_connected_state()
+    {
+        var world = new World();
+        var natA = world.Nat("203.0.113.10", SimMapping.EndpointIndependent, SimFiltering.AddressRestricted);
+        var natB = world.Nat("203.0.113.20", SimMapping.EndpointIndependent, SimFiltering.AddressRestricted);
+        using var a = await Peer.Create(world, Host(natA, "192.168.1.10"), IceRole.Controlling);
+        using var b = await Peer.Create(world, Host(natB, "192.168.0.20"), IceRole.Controlled);
+        var (pa, pb) = await Connect(a, b);
+        var oldPort = pb!.Remote.Endpoint.Port;
+
+        natA.Rebind();
+
+        // B passa a usar a porta nova do A (nomeada de novo pelo A), e nunca fica "conectado" sem caminho.
+        var states = new List<(IceState State, bool HasSelection)>();
+        var followed = await Wait.Until(() =>
+        {
+            lock (states) states.Add((b.Agent.State, b.Agent.Selected is not null));
+            return b.Agent.Selected is { } s && s.Remote.Endpoint.Port != oldPort && b.Agent.State == IceState.Connected;
+        }, 10000);
+        Assert.True(followed, $"B não seguiu a porta nova (estado {b.Agent.State}, par {b.Agent.Selected})");
+        lock (states) Assert.DoesNotContain(states, s => s.State == IceState.Connected && !s.HasSelection);
+        b.Selected = b.Agent.Selected;
+        a.Selected = a.Agent.Selected;
+        await AssertTunnelData(a, b, "porta nova");
+        await AssertTunnelData(b, a, "volta pela porta nova");
+    }
+
+    private static async Task<(Peer A, Peer B)> DualStack(World world, IceAgentOptions? options = null)
+    {
+        var natA = world.Nat("203.0.113.10", SimMapping.EndpointIndependent, SimFiltering.PortRestricted);
+        var natB = world.Nat("203.0.113.20", SimMapping.EndpointIndependent, SimFiltering.PortRestricted);
+        var fwA = new SimNat(world.Internet, IPAddress.IPv6None, SimMapping.EndpointIndependent, SimFiltering.PortRestricted, translate: false);
+        var fwB = new SimNat(world.Internet, IPAddress.IPv6None, SimMapping.EndpointIndependent, SimFiltering.PortRestricted, translate: false);
+        var a = await Peer.Create(world, Host(natA, "192.168.1.10", v6Network: fwA, v6: "2804:14c:5a:1::10"), IceRole.Controlling, options);
+        var b = await Peer.Create(world, Host(natB, "192.168.0.20", v6Network: fwB, v6: "2804:7f4:a:2::20"), IceRole.Controlled, options);
+        return (a, b);
+    }
+
+    [Fact]
+    public async Task The_path_with_the_lowest_measured_rtt_is_chosen_even_against_candidate_priority()
+    {
+        var world = new World(v6Stun: true);
+        // IPv6 tem prioridade maior pelo RFC, mas aqui ele é bem mais lento: vence o IPv4, que foi medido mais rápido.
+        world.Internet.LinkLatency = (from, to) => from.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 && to.Port == 47820 || from.Port == 47820 && to.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6
+            ? TimeSpan.FromMilliseconds(40) : TimeSpan.FromMilliseconds(5);
+        var (a, b) = await DualStack(world);
+        using var _a = a;
+        using var _b = b;
+
+        var (pa, pb) = await Connect(a, b);
+
+        Assert.Equal(PathKind.Ipv4Direct, pa?.Path);
+        Assert.Equal(PathKind.Ipv4Direct, pb?.Path);
+    }
+
+    [Fact]
+    public async Task A_faster_path_takes_over_only_after_several_new_measurements()
+    {
+        var world = new World(v6Stun: true);
+        var v4Slow = false;
+        world.Internet.LinkLatency = (from, to) =>
+        {
+            var tunnel = from.Port != 3478 && to.Port != 3478;
+            if (!tunnel) return TimeSpan.FromMilliseconds(2);
+            var v6 = to.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6;
+            return v6 ? TimeSpan.FromMilliseconds(30) : TimeSpan.FromMilliseconds(v4Slow ? 80 : 3);
+        };
+        var (a, b) = await DualStack(world);
+        using var _a = a;
+        using var _b = b;
+        var (pa, _) = await Connect(a, b);
+        Assert.Equal(PathKind.Ipv4Direct, pa?.Path);
+        var v6Pair = a.Agent.Pairs.First(p => p.Path == PathKind.Ipv6Direct && p.State == IcePairState.Succeeded);
+        var samplesBefore = v6Pair.Metrics.Snapshot().Samples;
+
+        v4Slow = true;
+
+        Assert.True(await Wait.Until(() => a.Agent.Selected?.Path == PathKind.Ipv6Direct, 10000), "não trocou para o caminho mais rápido");
+        // Trocou só depois de medidas novas do caminho candidato, não por voltas do laço sobre a mesma medida.
+        Assert.True(v6Pair.Metrics.Snapshot().Samples >= samplesBefore + 3);
+    }
+
+    [Fact]
+    public async Task With_production_timings_a_punched_direct_path_is_chosen_without_flipping()
+    {
+        var world = new World().WithTurn();
+        world.Internet.Latency = TimeSpan.FromMilliseconds(15);
+        var natA = world.Nat("203.0.113.10", SimMapping.EndpointIndependent, SimFiltering.PortRestricted);
+        var natB = world.Nat("203.0.113.20", SimMapping.EndpointIndependent, SimFiltering.PortRestricted);
+        var defaults = new IceAgentOptions();
+        using var a = await Peer.Create(world, Host(natA, "192.168.1.10"), IceRole.Controlling, defaults);
+        using var b = await Peer.Create(world, Host(natB, "192.168.0.20"), IceRole.Controlled, defaults);
+        var changes = 0;
+        b.Agent.SelectionChanged += _ => Interlocked.Increment(ref changes);
+
+        var (pa, pb) = await Connect(a, b);
+        await Task.Delay(1500);
+
+        Assert.False(pa!.UsesRelay);
+        Assert.False(pb!.UsesRelay);
+        Assert.Equal(1, Volatile.Read(ref changes));
+    }
+
+    [Fact]
+    public void Signaled_candidates_pointing_at_this_pc_or_reserved_ranges_are_dropped()
+    {
+        var world = new World();
+        using var socket = Host(world.Internet, "203.0.113.30");
+        using var mux = new IceTransport(socket);
+        using var agent = new IceAgent(mux, IceRole.Controlling, [new IceCandidate(IceCandidateType.Host, new IPEndPoint(IPAddress.Parse("203.0.113.30"), 47820), 100, "h")], [], Fast);
+
+        agent.SetRemote("abcd", new string('p', 24), [
+            new IceCandidate(IceCandidateType.Host, new IPEndPoint(IPAddress.Loopback, 47820), 1, "a"),
+            new IceCandidate(IceCandidateType.Host, new IPEndPoint(IPAddress.Parse("224.0.0.251"), 5353), 1, "b"),
+            new IceCandidate(IceCandidateType.Host, new IPEndPoint(IPAddress.Parse("169.254.1.1"), 47820), 1, "c"),
+            new IceCandidate(IceCandidateType.Host, new IPEndPoint(IPAddress.Parse("100.100.1.1"), 47820), 1, "d"),
+            new IceCandidate(IceCandidateType.ServerReflexive, new IPEndPoint(IPAddress.Parse("203.0.113.40"), 47820), 1, "e"),
+        ]);
+
+        var remote = Assert.Single(agent.Pairs);
+        Assert.Equal(IPAddress.Parse("203.0.113.40"), remote.Remote.Endpoint.Address);
+    }
 }
