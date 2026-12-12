@@ -214,6 +214,12 @@ A funcionalidade só poderá ser marcada como concluída depois de testes automa
 
 **Até a implementação e validação, os requisitos desta seção são planejamento e não alteram o funcionamento da versão estável.** Consulte a seção de instalação abaixo para o método que funciona hoje.
 
+## ScreenFlow no celular (Android, experimental)
+
+**[Baixar ScreenFlow-Android.apk](https://github.com/Morfy3D/ScreenFlow/releases/latest/download/ScreenFlow-Android.apk)**
+
+Primeira versão: **assistir à transmissão de um PC** no celular (vídeo e som), usando o mesmo protocolo e a mesma segurança do PC. Transmitir a tela do celular, chat, voz, aviso de ligação e o modo vinculado ao PC **ainda não existem**, e o app **não foi testado num celular de verdade**. Detalhes em [android/README.md](./android/README.md).
+
 ## Novidades da 1.8.5
 
 <sub>Detalhes em [NOTAS-1.8.5](./docs/NOTAS-1.8.5.md).</sub>
