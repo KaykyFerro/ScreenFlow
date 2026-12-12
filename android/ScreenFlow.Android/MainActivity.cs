@@ -14,7 +14,7 @@ namespace ScreenFlow.Android;
 /// Tela única: endereço do PC, porta, PIN e nome; "Assistir" abre a transmissão em tela cheia (deitado). O vídeo vai do
 /// MediaCodec direto para a SurfaceView. Voltar fecha a transmissão.
 /// </summary>
-[Activity(Label = "ScreenFlow", MainLauncher = true, Theme = "@android:style/Theme.DeviceDefault.NoActionBar",
+[Activity(Name = "com.morfy3d.screenflow.MainActivity", Label = "ScreenFlow", MainLauncher = true, Exported = true, Icon = "@mipmap/ic_launcher", Theme = "@android:style/Theme.DeviceDefault.NoActionBar",
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden)]
 public sealed class MainActivity : Activity, ISurfaceHolderCallback
 {
