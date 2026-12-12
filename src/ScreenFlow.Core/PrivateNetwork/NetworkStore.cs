@@ -17,7 +17,8 @@ namespace ScreenFlow.Core.PrivateNetwork;
 public sealed class IdentityUnreadableException(string message, Exception? inner = null) : Exception(message, inner);
 
 /// <summary>A rede que este PC hospeda: o que não muda entre aberturas do app.</summary>
-public sealed record HostSettings(string NetworkName, byte[] NetworkId, Ipv4Prefix Prefix, int Port, DateTimeOffset Created);
+/// <param name="Rendezvous">Servidor de sinalização do P2P (wss://) escolhido pela pessoa; null = sem P2P.</param>
+public sealed record HostSettings(string NetworkName, byte[] NetworkId, Ipv4Prefix Prefix, int Port, DateTimeOffset Created, string? Rendezvous = null);
 
 /// <summary>
 /// Uma rede em que este PC já entrou. Guarda só o que serve para voltar (a chave do host e os endereços de contato dele): o
@@ -163,7 +164,7 @@ public sealed class NetworkStore
 
     // ---- host ----
 
-    private sealed record HostFile(string Name, string NetworkId, string Prefix, int Port, DateTimeOffset Created);
+    private sealed record HostFile(string Name, string NetworkId, string Prefix, int Port, DateTimeOffset Created, string? Rendezvous = null);
 
     public HostSettings? LoadHostSettings()
     {
@@ -174,13 +175,13 @@ public sealed class NetworkStore
         {
             var id = Convert.FromHexString(file.NetworkId);
             if (id.Length != 16 || !Ipv4Prefix.TryParse(file.Prefix, out var prefix) || file.Port is < 1024 or > 65535) return null;
-            return new HostSettings(Invite.CleanNetworkName(file.Name), id, prefix, file.Port, file.Created);
+            return new HostSettings(Invite.CleanNetworkName(file.Name), id, prefix, file.Port, file.Created, Invite.IsValidRendezvous(file.Rendezvous) ? file.Rendezvous : null);
         }
         catch (FormatException) { return null; }
     }
 
     public void SaveHostSettings(HostSettings settings)
-        => WriteJson("host.json", new HostFile(settings.NetworkName, Convert.ToHexString(settings.NetworkId), settings.Prefix.ToString(), settings.Port, settings.Created));
+        => WriteJson("host.json", new HostFile(settings.NetworkName, Convert.ToHexString(settings.NetworkId), settings.Prefix.ToString(), settings.Port, settings.Created, settings.Rendezvous));
 
     /// <summary>Apaga a configuração, os convites e os membros: a rede deixa de existir neste PC.</summary>
     public void DeleteHost()

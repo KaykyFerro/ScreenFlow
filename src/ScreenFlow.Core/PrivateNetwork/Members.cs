@@ -95,6 +95,23 @@ public sealed class InviteBook
         return true;
     }
 
+    /// <summary>
+    /// Confere o HMAC que um convidado novo põe na oferta de P2P (chave = SHA256 do segredo do convite, que é o que o host guarda).
+    /// Não gasta vaga: só prova que quem pede um caminho tem um convite válido, para estranhos não fazerem o host abrir relay e
+    /// mandar verificações a qualquer endereço. A entrada de verdade continua pelo handshake.
+    /// </summary>
+    public bool VerifyOfferMac(ReadOnlySpan<byte> inviteId, ReadOnlySpan<byte> data, ReadOnlySpan<byte> mac, DateTimeOffset now)
+    {
+        if (inviteId.Length != InviteCredential.IdBytes || mac.Length != 32) return false;
+        byte[] key;
+        lock (_gate)
+        {
+            if (!_entries.TryGetValue(Convert.ToHexString(inviteId), out var entry) || entry.Revoked || entry.Expires <= now || entry.Uses >= entry.MaxUses) return false;
+            key = entry.SecretHash;
+        }
+        return CryptographicOperations.FixedTimeEquals(HMACSHA256.HashData(key, data), mac);
+    }
+
     public bool Revoke(string inviteId)
     {
         lock (_gate)

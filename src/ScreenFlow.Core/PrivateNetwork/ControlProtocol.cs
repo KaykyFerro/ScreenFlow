@@ -26,6 +26,8 @@ public sealed class ControlRequest
     public int Minutes { get; set; }           // validade do convite
     public bool Flag { get; set; }             // exige aprovação / esquecer a rede / pausar / pedir UPnP (HostStart)
     public string? Extra { get; set; }         // IPv4 público informado pela pessoa (HostStart, porta encaminhada no modem)
+    /// <summary>HostStart: servidor de sinalização do P2P (wss://). null = manter o salvo; "" = desligar o P2P.</summary>
+    public string? Rendezvous { get; set; }
 }
 
 public sealed class ControlResponse
@@ -132,7 +134,10 @@ public sealed class ControlDispatcher(NetworkController controller)
                     if (!IPAddress.TryParse(request.Extra.Trim(), out publicAddress) || !Connectivity.IsPublicIpv4(publicAddress))
                         return Bad("O endereço público precisa ser um IPv4 público (não vale 192.168.x.x, 10.x.x.x nem 100.64.x.x: esses são de rede interna ou de CGNAT).");
                 }
-                return Reply(await controller.StartHostAsync(request.Text, prefix, request.Number, cancellation, useUpnp: request.Flag, publicAddress: publicAddress).ConfigureAwait(false));
+                if (!string.IsNullOrWhiteSpace(request.Rendezvous) && !Invite.IsValidRendezvous(request.Rendezvous.Trim()))
+                    return Bad("O servidor P2P precisa ser um endereço wss:// (ex.: wss://sinal.seudominio.com.br/v1).");
+                return Reply(await controller.StartHostAsync(request.Text, prefix, request.Number, cancellation, useUpnp: request.Flag, publicAddress: publicAddress,
+                    rendezvous: request.Rendezvous?.Trim()).ConfigureAwait(false));
             }
             case ControlOp.HostStop:
                 return Reply(await controller.StopHostAsync(request.Flag).ConfigureAwait(false));

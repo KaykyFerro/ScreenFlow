@@ -28,6 +28,12 @@ public static class ConnectivityProbe
 
         var stun = await StunAsync(stunTimeout ?? TimeSpan.FromSeconds(2), cancellation).ConfigureAwait(false);
         var upnp = await ReadUpnpAsync(upnpTimeout ?? TimeSpan.FromSeconds(3), cancellation).ConfigureAwait(false);
+        if (upnp.ExternalAddress is null && DefaultGateway() is { } gateway)
+        {
+            // Sem UPnP: pergunta o WAN por NAT-PMP (opcode 0, só leitura; nenhuma porta é pedida).
+            var wan = await ReadNatPmpWanAsync(GatewayPortMapper.UdpExchange(gateway, attempts: 3), cancellation).ConfigureAwait(false);
+            if (wan is not null) upnp = new UpnpStatus(UpnpState.NotTried, wan, 0, "Endereço WAN lido do roteador por NAT-PMP (só leitura; nenhuma porta pedida).");
+        }
 
         var report = Connectivity.Analyze(new ConnectivityInputs(ipv4, ipv6, stun.Mapped, stun.Mapping, upnp, StunTried: true));
         var context = ContextFor(port, exePath, ipv6.FirstOrDefault(Connectivity.IsGlobalIpv6));
@@ -93,6 +99,34 @@ public static class ConnectivityProbe
         }
     }
 
+    /// <summary>Lê o endereço WAN por NAT-PMP (RFC 6886, opcode 0). Não cria mapeamento. null se o roteador não responde ou recusa.</summary>
+    internal static async Task<IPAddress?> ReadNatPmpWanAsync(GatewayExchange exchange, CancellationToken cancellation)
+    {
+        try
+        {
+            var reply = await exchange(NatPmpCodec.ExternalAddressRequest(), data => NatPmpCodec.TryParseExternalAddress(data, out _), cancellation).ConfigureAwait(false);
+            if (reply is null || !NatPmpCodec.TryParseExternalAddress(reply, out var response) || response.Result != 0 || response.Address.Equals(IPAddress.Any)) return null;
+            return response.Address;
+        }
+        catch (Exception e) when (e is SocketException or OperationCanceledException && !cancellation.IsCancellationRequested) { return null; }
+    }
+
+    private static IPAddress? DefaultGateway()
+    {
+        try
+        {
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
+                var gateway = nic.GetIPProperties().GatewayAddresses.Select(g => g.Address)
+                    .FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && ScreenFlow.Core.Network.LocalNetworks.IsPrivate(a));
+                if (gateway is not null) return gateway;
+            }
+        }
+        catch (Exception e) when (e is NetworkInformationException or PlatformNotSupportedException) { }
+        return null;
+    }
+
     /// <summary>Os valores reais deste PC para os guias: gateway, endereço, máscara e MAC da placa que sai pela internet. O que não existe fica nulo.</summary>
     public static GuideContext ContextFor(int port, string? exePath, IPAddress? globalIpv6)
     {
@@ -119,7 +153,7 @@ public static class ConnectivityProbe
     }
 
     /// <summary>O relatório em texto para a pessoa guardar ou mandar a quem ajuda. Os endereços públicos saem mascarados e não há nenhum segredo.</summary>
-    public static string Export(ProbeResult result, string? guideName = null)
+    public static string Export(ProbeResult result, string? guideName = null, NetworkSnapshot? network = null)
     {
         var report = result.Report;
         var lines = new List<string>
@@ -139,8 +173,35 @@ public static class ConnectivityProbe
         lines.AddRange((report.Actions.Count == 0 ? [NextAction.None] : report.Actions).Select(a => "- " + ActionText(a)));
         if (guideName is not null) lines.Add("Guia escolhido: " + guideName);
         lines.Add($"Porta UDP: {result.Context.UdpPort}");
+        if (network is not null && network.Role != NetworkRole.None) lines.AddRange(NetworkSection(network));
         lines.Add("Nenhum IP completo, senha ou chave está neste arquivo.");
         return string.Join(Environment.NewLine, lines);
+    }
+
+    /// <summary>O estado da rede aberta no relatório: etapa do P2P (e onde falhou), caminho medido, NAT, mapeamento. Sem IP completo.</summary>
+    public static IEnumerable<string> NetworkSection(NetworkSnapshot s)
+    {
+        yield return "";
+        yield return s.Role == NetworkRole.Host ? "Rede aberta neste PC (anfitrião):" : "Conexão a uma rede (convidado):";
+        if (s.Role == NetworkRole.Guest) yield return $"- Caminho medido: {NetworkTexts.Path(s.Path)}" + (s.RttMs is { } rtt ? $", latência {rtt:0.#} ms" : "");
+        if (s.Role == NetworkRole.Host && s.Port != 0) yield return "- Porta UDP: " + NetworkTexts.PortMapping(s.Port, s.Mapping);
+        if (s.Role == NetworkRole.Host) yield return "- Alcance de fora: " + NetworkTexts.InboundReach(s.Members);
+        foreach (var m in s.Members.Where(m => m.State == PeerState.Online)) yield return $"- Convidado conectado: {NetworkTexts.Path(m.Path)}" + (m.RttMs is { } r ? $", {r:0.#} ms" : "");
+        if (s.P2P is not { } p)
+        {
+            yield return "- P2P: sem servidor de sinalização (só os endereços do convite).";
+            yield break;
+        }
+        yield return $"- Servidor de sinalização: {p.Server ?? "?"} ({(p.SignalingOnline ? "conectado" : "sem conexão")})";
+        if (s.Role == NetworkRole.Guest)
+        {
+            yield return $"- Etapa do P2P: {NetworkTexts.Stage(p.Stage)}. {p.Status}";
+            yield return $"- NAT IPv4: {NetworkTexts.Nat(p.Ipv4Nat)}; NAT IPv6: {NetworkTexts.Nat(p.Ipv6Nat)}";
+            yield return $"- Relays alocados: {p.Relays}";
+            if (p.RttMs is not null) yield return $"- Qualidade: RTT {p.RttMs:0.#} ms, variação {p.JitterMs ?? 0:0.#} ms, perda {p.LossPercent ?? 0:0.#}%";
+        }
+        else yield return $"- Negociações: {p.ConnectedSessions} com caminho de {p.Sessions}. {p.Status}";
+        foreach (var problem in p.Problems) yield return "- Problema: " + problem;
     }
 
     /// <summary>A ação recomendada em português. Abrir porta nunca aparece como solução para CGNAT (o diagnóstico nem recomenda isso nesse caso).</summary>
@@ -153,7 +214,7 @@ public static class ConnectivityProbe
         NextAction.AskIspForPublicIpv4OrIpv6 => "Pedir à operadora um IPv4 público ou IPv6. Abrir porta no modem não resolve CGNAT.",
         NextAction.AllowIpv6InFirewall => "Liberar a porta UDP do ScreenFlow no firewall IPv6 do modem, sem desligá-lo.",
         NextAction.CheckModemWanAddress => "Conferir o endereço WAN na página do modem e comparar com o endereço público.",
-        NextAction.UseRelayIfAvailable => "Só um relay resolveria, e este ScreenFlow ainda não tem relay.",
+        NextAction.UseRelayIfAvailable => "Configurar um servidor de sinalização com relay TURN (veja docs/REDE-PRIVADA.md): o P2P tenta direto (inclusive por IPv6) e só usa o relay se nada direto funcionar.",
         _ => "Nada a fazer: este PC tem como receber conexões.",
     };
 

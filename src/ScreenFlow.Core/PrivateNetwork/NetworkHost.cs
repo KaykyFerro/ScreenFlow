@@ -29,6 +29,12 @@ public sealed class HostOptions
 
     /// <summary>Mostrar aos convidados o nome e o estado dos outros membros (sem endereços, a menos que possam falar entre si).</summary>
     public bool ShareMemberList { get; init; } = true;
+
+    /// <summary>Quem diz se o endereço de um membro é direto ou por relay (o transporte do ICE). null = deduz pela família.</summary>
+    public Ice.IPathClassifier? Paths { get; init; }
+
+    /// <summary>O servidor de sinalização (wss://) que vai no convite para o P2P. null = convite sem P2P (SFN1, como antes).</summary>
+    public Func<string?>? Rendezvous { get; init; }
 }
 
 /// <summary>
@@ -90,7 +96,7 @@ public sealed class NetworkHost : IAsyncDisposable
     {
         var now = _o.Time.GetUtcNow();
         if (Invites.Create(now, lifetime, maxUses, requiresApproval) is not { } created) return null;
-        var invite = new Invite(_o.NetworkId, created.Credential.Id, created.Credential.Secret, now + lifetime, _o.Signer.PublicKey, _o.NetworkName, _o.Candidates(), requiresApproval);
+        var invite = new Invite(_o.NetworkId, created.Credential.Id, created.Credential.Secret, now + lifetime, _o.Signer.PublicKey, _o.NetworkName, _o.Candidates(), requiresApproval, _o.Rendezvous?.Invoke());
         return (invite, invite.Link(_o.Signer));
     }
 
@@ -129,7 +135,8 @@ public sealed class NetworkHost : IAsyncDisposable
                 _ => online ? PeerState.Online : PeerState.Offline,
             };
             result.Add(new PeerStatus(member.Id, member.Name, member.Fingerprint, state, member.Lease, online ? link!.Path : PathKind.None,
-                online ? link!.RttMs : null, link?.LastSeen ?? (member.State == MemberState.Pending ? member.LastSeen : null), link?.BytesIn ?? 0, link?.BytesOut ?? 0, member.Permissions));
+                online ? link!.RttMs : null, link?.LastSeen ?? (member.State == MemberState.Pending ? member.LastSeen : null), link?.BytesIn ?? 0, link?.BytesOut ?? 0, member.Permissions,
+                FromInternet: online && link!.DirectFromInternet));
         }
         return result;
     }
@@ -256,7 +263,7 @@ public sealed class NetworkHost : IAsyncDisposable
             }
             else
             {
-                link = new PeerLink(session, from) { Member = member };
+                link = new PeerLink(session, from, _o.Paths) { Member = member };
                 _byMember[member.Id] = link;
             }
             _byIndex[session.LocalIndex] = link;

@@ -12,6 +12,13 @@ public enum PathKind
     Ipv4Direct,
     /// <summary>Conexão direta por IPv6.</summary>
     Ipv6Direct,
+    /// <summary>
+    /// Pelo relay (TURN), com o trecho entre o relay e o outro lado em IPv4. Os dados continuam cifrados de ponta a ponta. A família
+    /// descreve o endereço de relay em uso, não a ligação deste PC até o servidor TURN (que pode ser de outra família).
+    /// </summary>
+    RelayIpv4,
+    /// <summary>Pelo relay (TURN), com o trecho entre o relay e o outro lado em IPv6 (ver <see cref="RelayIpv4"/>).</summary>
+    RelayIpv6,
 }
 
 public enum PeerState { Offline, WaitingApproval, Online, Revoked }
@@ -19,7 +26,7 @@ public enum PeerState { Offline, WaitingApproval, Online, Revoked }
 /// <summary>Um membro como a tela do host mostra: estado, endereço, caminho e latência medidos de verdade (null = N/D).</summary>
 public sealed record PeerStatus(
     string Id, string Name, string Fingerprint, PeerState State, uint Address, PathKind Path, double? RttMs,
-    DateTimeOffset? LastSeen, long BytesIn, long BytesOut, MemberPermissions Permissions);
+    DateTimeOffset? LastSeen, long BytesIn, long BytesOut, MemberPermissions Permissions, bool FromInternet = false);
 
 public enum ConnectionState { Stopped, Connecting, WaitingApproval, Connected, Reconnecting, Refused, Closed }
 

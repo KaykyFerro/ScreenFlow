@@ -99,6 +99,16 @@ public static class Connectivity
         return (b[0] & 0xE0) == 0x20;                                                       // 2000::/3
     }
 
+    /// <summary>
+    /// Endereço de alguém na internet (não LAN, não CGNAT/Tailscale, não Radmin 26/8): IPv4 público ou IPv6 global. Um par autenticado
+    /// que chegou direto de um desses comprova que este PC recebe conexões diretas de fora.
+    /// </summary>
+    public static bool IsInternetAddress(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
+        return address.AddressFamily == AddressFamily.InterNetwork ? IsPublicIpv4(address) && !RadminAddress.IsRadmin(address) : IsGlobalIpv6(address);
+    }
+
     public static bool IsPublicIpv4(IPAddress address)
     {
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();

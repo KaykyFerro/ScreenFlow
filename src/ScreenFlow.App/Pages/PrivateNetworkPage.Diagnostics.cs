@@ -162,7 +162,7 @@ public partial class PrivateNetworkPage
         if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
         try
         {
-            File.WriteAllText(dialog.FileName, ConnectivityProbe.Export(_probe, guide?.Name), new UTF8Encoding(false));
+            File.WriteAllText(dialog.FileName, ConnectivityProbe.Export(_probe, guide?.Name, _reachable ? _snapshot : null), new UTF8Encoding(false));
             ShowNotice("Diagnóstico salvo. Os endereços públicos estão mascarados e não há senha nem chave nele.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
