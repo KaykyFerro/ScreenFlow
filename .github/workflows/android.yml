@@ -1,0 +1,55 @@
+name: Android
+
+# Gera o APK do app de celular (android/ScreenFlow.Android) e o anexa à release mais recente como ScreenFlow-Android.apk.
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', 'src/ScreenFlow.Core/**', 'src/ScreenFlow.Infrastructure/Session/ViewerSession.cs', '.github/workflows/android.yml']
+  pull_request:
+    paths: ['android/**', 'src/ScreenFlow.Core/**', 'src/ScreenFlow.Infrastructure/Session/ViewerSession.cs', '.github/workflows/android.yml']
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Workload Android
+        run: dotnet workload install android
+      - name: Dependências do Android SDK
+        run: dotnet build android/ScreenFlow.Android/ScreenFlow.Android.csproj -t:InstallAndroidDependencies -f net10.0-android -p:AndroidSdkDirectory="$ANDROID_SDK_ROOT" -p:AcceptAndroidSDKLicenses=True
+      - name: APK
+        run: |
+          dotnet publish android/ScreenFlow.Android/ScreenFlow.Android.csproj -c Release -f net10.0-android -p:AndroidSdkDirectory="$ANDROID_SDK_ROOT" -o out
+          apk=$(ls out/*-Signed.apk | head -1)
+          cp "$apk" ScreenFlow-Android.apk
+          ls -la ScreenFlow-Android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ScreenFlow-Android
+          path: ScreenFlow-Android.apk
+      - name: Anexar à release
+        if: github.event_name == 'release' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ github.event.release.tag_name }}"
+          if [ -z "$tag" ]; then tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName); fi
+          gh release upload "$tag" ScreenFlow-Android.apk --clobber --repo "$GITHUB_REPOSITORY"
