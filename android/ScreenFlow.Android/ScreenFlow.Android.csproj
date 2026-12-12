@@ -16,12 +16,14 @@
     <RootNamespace>ScreenFlow.Android</RootNamespace>
     <!-- O Core já é testado; avisos de nulidade do código linkado não devem quebrar o build do APK. -->
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
-    <!-- Sem corte de código: o protocolo usa System.Text.Json por reflexão. -->
-    <AndroidLinkMode>None</AndroidLinkMode>
+    <!-- Com o corte desligado (AndroidLinkMode None) o Mono abortava ao abrir (class-init.c: instance_size, visto no
+         emulador). Corte normal, mas o Core inteiro é preservado e o System.Text.Json continua por reflexão. -->
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\ScreenFlow.Core\ScreenFlow.Core.csproj" />
     <PackageReference Include="Concentus" Version="2.2.2" />
+    <TrimmerRootAssembly Include="ScreenFlow.Core" />
     <Compile Include="..\..\src\ScreenFlow.Infrastructure\Session\ViewerSession.cs" Link="Linked\ViewerSession.cs" />
   </ItemGroup>
 </Project>
