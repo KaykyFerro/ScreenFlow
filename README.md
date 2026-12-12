@@ -214,6 +214,12 @@ A funcionalidade só poderá ser marcada como concluída depois de testes automa
 
 **Até a implementação e validação, os requisitos desta seção são planejamento e não alteram o funcionamento da versão estável.** Consulte a seção de instalação abaixo para o método que funciona hoje.
 
+## Novidades da 1.8.5
+
+<sub>Detalhes em [NOTAS-1.8.5](./docs/NOTAS-1.8.5.md).</sub>
+
+- **Rede privada com P2P nativo (opcional, experimental):** ICE/STUN no socket do túnel, relay TURN cifrado de ponta a ponta só como último recurso, PCP/NAT-PMP antes do UPnP e servidor de sinalização que você mesmo hospeda ([guia](./docs/REDE-PRIVADA-SERVIDOR.md)). A tela mostra o caminho real e nunca chama relay de direto. **Não testado entre dois PCs reais.**
+
 ## Novidades da 1.8.4
 
 <sub>Detalhes em [NOTAS-1.8.4](./docs/NOTAS-1.8.4.md).</sub>
@@ -446,6 +452,9 @@ Para publicar uma versão, crie uma tag no formato **vX.Y.Z** na branch principa
 - [Desenvolvimento e compilação](./docs/DEVELOPMENT.md)
 - [Decisões técnicas](./docs/TECHNICAL_DECISIONS.md)
 - [Solução de problemas](./docs/TROUBLESHOOTING.md)
+- [Notas da versão 1.8.5](./docs/NOTAS-1.8.5.md) (rede privada com P2P)
+- [Notas da versão 1.8.4](./docs/NOTAS-1.8.4.md)
+- [Notas da versão 1.8.3](./docs/NOTAS-1.8.3.md)
 - [Notas da versão 1.8.2](./docs/NOTAS-1.8.2.md) (correção da rede privada)
 - [Notas da versão 1.8.1](./docs/NOTAS-1.8.1.md) (rede privada, experimental)
 - [Notas da versão 1.8.0](./docs/NOTAS-1.8.0.md)
