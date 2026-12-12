@@ -9,8 +9,8 @@ namespace ScreenFlow.Infrastructure.Media;
 public static class VideoOutput
 {
 #if ANDROID
-    private static Android.Views.Surface? _surface;
-    public static Android.Views.Surface? Surface
+    private static global::Android.Views.Surface? _surface;
+    public static global::Android.Views.Surface? Surface
     {
         get => _surface;
         set { _surface = value; Version++; }

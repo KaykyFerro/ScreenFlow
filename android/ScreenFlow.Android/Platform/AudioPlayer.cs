@@ -1,6 +1,7 @@
 using Concentus;
 using ScreenFlow.Core.Media;
 using ScreenFlow.Core.Protocol;
+using AudioProfile = ScreenFlow.Core.Media.AudioProfile;
 #if ANDROID
 using Android.Media;
 #endif
