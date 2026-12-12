@@ -178,6 +178,28 @@ public sealed class RendezvousHubTests
         Assert.Null(options.TurnSecret);
         Assert.Contains(problems, p => p.Contains("curto"));
         Assert.Contains(problems, p => p.Contains("turns:"));
+        Assert.True(options.Misconfigured); // segredo fraco: o servidor não sobe
+    }
+
+    [Fact]
+    public void Unreadable_secret_file_stops_the_server_instead_of_running_without_relay_protection()
+    {
+        var env = new Dictionary<string, string?>
+        {
+            ["RV_TURN_URLS"] = "turn:turn1.exemplo.com.br:3478",
+            ["RV_TURN_SECRET_FILE"] = Path.Combine(Path.GetTempPath(), "nao-existe-" + Guid.NewGuid().ToString("N")),
+        };
+        var options = RendezvousConfig.FromEnvironment(k => env.GetValueOrDefault(k), out var problems);
+        Assert.True(options.Misconfigured);
+        Assert.Null(options.TurnSecret);
+        Assert.Contains(problems, p => p.Contains("RV_TURN_SECRET_FILE"));
+    }
+
+    [Fact]
+    public void Missing_secret_without_file_is_only_a_warning()
+    {
+        var options = RendezvousConfig.FromEnvironment(_ => null, out _);
+        Assert.False(options.Misconfigured); // sem TURN configurado: sinalização só com STUN é válida
     }
 
     [Theory]

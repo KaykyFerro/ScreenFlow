@@ -6,10 +6,18 @@ using ScreenFlow.Core.PrivateNetwork.Rendezvous;
 using ScreenFlow.Rendezvous;
 using P = ScreenFlow.Core.PrivateNetwork.Rendezvous.RendezvousProtocol;
 
+// "--health": verificação de saúde do contêiner (a imagem do ASP.NET não tem curl nem wget). Pergunta ao próprio servidor e sai 0/1.
+if (args.Contains("--health")) return await HealthCheck.RunAsync(Environment.GetEnvironmentVariable);
+
 var builder = WebApplication.CreateSlimBuilder(args);
 builder.Logging.SetMinimumLevel(LogLevel.Information);
 var options = RendezvousConfig.FromEnvironment(Environment.GetEnvironmentVariable, out var configProblems);
 foreach (var problem in configProblems) Console.Error.WriteLine($"[config] {problem}");
+if (options.Misconfigured)
+{
+    Console.Error.WriteLine("[config] Configuração inválida: o servidor não vai subir. Corrija e reinicie.");
+    return 1;
+}
 builder.Services.AddSingleton(options);
 builder.Services.AddSingleton<RendezvousHub>();
 // Atrás de um proxy TLS (Caddy/nginx) o endereço real vem no X-Forwarded-For; só confia nele se o proxy for local.
@@ -24,6 +32,23 @@ app.UseForwardedHeaders();
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(20) });
 RendezvousEndpoints.Map(app, app.Services.GetRequiredService<RendezvousHub>(), options);
 app.Run();
+return 0;
+
+/// <summary>O teste de saúde do contêiner: GET /health no próprio servidor (porta de ASPNETCORE_HTTP_PORTS, padrão 8080).</summary>
+public static class HealthCheck
+{
+    public static async Task<int> RunAsync(Func<string, string?> env)
+    {
+        var port = int.TryParse(env("ASPNETCORE_HTTP_PORTS")?.Split(';', ',')[0], out var p) && p is > 0 and < 65536 ? p : 8080;
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+            var body = await http.GetStringAsync($"http://127.0.0.1:{port}/health").ConfigureAwait(false);
+            return body.Trim() == "ok" ? 0 : 1;
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException) { return 1; }
+    }
+}
 
 /// <summary>As rotas do servidor (separadas do Program para os testes subirem o mesmo servidor).</summary>
 public static class RendezvousEndpoints
@@ -141,10 +166,20 @@ public static class RendezvousConfig
         }
         byte[]? secret = null;
         var secretText = env("RV_TURN_SECRET");
-        if (string.IsNullOrEmpty(secretText) && env("RV_TURN_SECRET_FILE") is { Length: > 0 } file && File.Exists(file)) secretText = File.ReadAllText(file).Trim();
+        var misconfigured = false;
+        if (string.IsNullOrEmpty(secretText) && env("RV_TURN_SECRET_FILE") is { Length: > 0 } file)
+        {
+            // Arquivo de segredo configurado e ilegível: não sobe (sem segredo o relay não pode ser oferecido com segurança).
+            try { secretText = File.ReadAllText(file).Trim(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                problems.Add($"RV_TURN_SECRET_FILE ({file}) não pôde ser lido ({(e is UnauthorizedAccessException ? "sem permissão para o usuário do contêiner" : "não existe ou erro de leitura")}). Veja as permissões em docs/REDE-PRIVADA-SERVIDOR.md.");
+                misconfigured = true;
+            }
+        }
         if (!string.IsNullOrEmpty(secretText))
         {
-            if (secretText.Length < 32) problems.Add("RV_TURN_SECRET curto demais (use 32+ caracteres aleatórios).");
+            if (secretText.Length < 32) { problems.Add("RV_TURN_SECRET curto demais (use 32+ caracteres aleatórios)."); misconfigured = true; }
             else secret = Encoding.UTF8.GetBytes(secretText);
         }
         if (turn.Count > 0 && secret is null) problems.Add("Há RV_TURN_URLS mas não há RV_TURN_SECRET: o relay não será oferecido.");
@@ -157,6 +192,7 @@ public static class RendezvousConfig
             TurnTtl = TimeSpan.FromSeconds(ttl),
             MaxConnections = int.TryParse(env("RV_MAX_CONNECTIONS"), out var max) ? Math.Clamp(max, 10, 1_000_000) : 5000,
             MaxConnectionsPerAddress = int.TryParse(env("RV_MAX_PER_ADDRESS"), out var perIp) ? Math.Clamp(perIp, 1, 10_000) : 16,
+            Misconfigured = misconfigured,
         };
     }
 

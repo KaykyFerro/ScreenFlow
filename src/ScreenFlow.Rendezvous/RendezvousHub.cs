@@ -19,6 +19,9 @@ public interface IRvPeer
 /// <summary>Configuração do servidor (variáveis de ambiente RV_*, ver docs/REDE-PRIVADA-SERVIDORES.md).</summary>
 public sealed record RendezvousOptions
 {
+    /// <summary>Segredo do TURN ilegível ou fraco: o servidor recusa subir (falha fechada) em vez de rodar sem proteção.</summary>
+    public bool Misconfigured { get; init; }
+
     public IReadOnlyList<string> StunUrls { get; init; } = [];
     /// <summary>"turn:host:porta" com a região (ex.: sa-east). Sem segredo, nenhum TURN é entregue.</summary>
     public IReadOnlyList<(string Url, string Region)> TurnUrls { get; init; } = [];
