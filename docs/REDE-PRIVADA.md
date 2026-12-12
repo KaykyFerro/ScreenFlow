@@ -249,7 +249,7 @@ menus varia com a versão do firmware. O texto do guia diz isso (`Variation`) e 
 | Ponto de curva inválido na rede | Rejeitado sem exceção, em Linux e Windows | Teste de ponto fora da curva (ver abaixo) |
 | Troca de versão | Hint de incompatibilidade claro, sem timeout mudo | Teste de versão incompatível |
 | Servidor de sinalização malicioso forja candidatos ou identidade | Sinais assinados de ponta a ponta + HMAC do convite; o túnel só aceita o handshake com a chave do convite | Testes de sinal adulterado, repetido e vencido |
-| Servidor de relay lê ou altera tráfego | Relay só vê pacotes `SF-NET-v1` cifrados (AES-GCM); alteração = descarte | Testes pelo relay simulado |
+| Servidor de relay lê ou altera tráfego | Relay só vê pacotes `SF-NET-v1` cifrados (AES-GCM); alteração = descarte | Testes de pacote adulterado do túnel (o mesmo pacote passa pelo relay sem mudança) |
 | Repetição de sinal antigo | Validade de ±2 min e registro de sinais já vistos | Teste de sinal repetido |
 | Abuso do servidor (enxurrada, mensagens grandes) | Limites por conexão, por IP e global, 8192 bytes, buffer fixo | Testes do hub |
 | Relay usado para alcançar redes internas | `denied-peer-ip` no coturn para faixas privadas/CGNAT/loopback/link-local | Alocação real no coturn 4.6 local |

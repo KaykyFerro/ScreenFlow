@@ -11,6 +11,10 @@ if [ -z "${TURN_REALM:-}" ]; then echo "coturn: defina TURN_REALM no .env" >&2; 
 conf=/tmp/turnserver.conf
 cp /etc/coturn/turnserver.conf "$conf"
 printf 'realm=%s\n' "$TURN_REALM" >> "$conf"
+# Teto de banda por sessão de relay, em bytes/s (padrão 6250000 = 50 Mbit/s; uma transmissão em alta qualidade passa de 10).
+max_bps=${TURN_MAX_BPS:-6250000}
+case "$max_bps" in ''|*[!0-9]*) echo "coturn: TURN_MAX_BPS precisa ser um número de bytes por segundo" >&2; exit 1;; esac
+printf 'max-bps=%s\n' "$max_bps" >> "$conf"
 if [ -n "${TURN_EXTERNAL_IP:-}" ]; then printf 'external-ip=%s\n' "$TURN_EXTERNAL_IP" >> "$conf"; fi
 printf 'static-auth-secret=%s\n' "$secret" >> "$conf"
 unset secret

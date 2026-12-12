@@ -56,6 +56,7 @@ services:
     environment:
       TURN_REALM: "${TURN_REALM}"
       TURN_EXTERNAL_IP: "${TURN_EXTERNAL_IP:-}"
+      TURN_MAX_BPS: "${TURN_MAX_BPS:-6250000}"
     volumes:
       - ./turnserver.conf:/etc/coturn/turnserver.conf:ro
       - ./coturn-start.sh:/usr/local/bin/coturn-start.sh:ro

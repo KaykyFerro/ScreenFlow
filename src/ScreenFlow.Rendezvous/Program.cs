@@ -24,6 +24,8 @@ builder.Services.AddSingleton<RendezvousHub>();
 builder.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>(o =>
 {
     o.ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto;
+    // Só o último salto (o que o Caddy acrescentou) vale: um X-Forwarded-For forjado pelo cliente não burla o limite por IP.
+    o.ForwardLimit = 1;
     foreach (var proxy in RendezvousConfig.TrustedProxies(Environment.GetEnvironmentVariable)) o.KnownProxies.Add(proxy);
 });
 

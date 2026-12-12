@@ -19,8 +19,8 @@ com AES-256-GCM pelas chaves que só os dois PCs têm.
 ## 1. Máquina
 
 Testado com Docker no container de desenvolvimento (ver "O que foi validado"). O alvo é **Ubuntu 24.04 LTS** numa VPS com IPv4
-público (e IPv6, se houver). 1 vCPU e 1 GB bastam para a sinalização; o TURN consome banda de verdade (cada relay ativo é
-limitado a 10 Mbit/s por `max-bps`).
+público (e IPv6, se houver). Estimativa, **não medida**: 1 vCPU e 1 GB devem bastar para a sinalização; o que pesa é a banda do
+TURN (cada relay ativo vai até `TURN_MAX_BPS`, padrão 50 Mbit/s).
 
 ```bash
 sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 ufw
@@ -89,6 +89,7 @@ cp .env.example .env
 | `TURN_REALM` | Realm do coturn (normalmente o domínio). Obrigatório |
 | `TURN_REGION` | Nome curto da região mostrado no diagnóstico (ex.: `sa-east`) |
 | `TURN_EXTERNAL_IP` | Só se a VPS tiver IP privado na interface (atrás de NAT do provedor): `IP_PUBLICO/IP_PRIVADO` |
+| `TURN_MAX_BPS` | Teto de banda por relay, em **bytes**/s (padrão 6250000 = 50 Mbit/s). Abaixo de ~20 Mbit/s uma transmissão em alta qualidade pode ser cortada pelo coturn (estimativa pelos bitrates do app, não medida), e o ScreenFlow lê isso como perda e baixa a qualidade |
 | `RV_TURN_TTL_SECONDS` | Validade das credenciais TURN (60–86400; padrão 600) |
 | `RV_MAX_CONNECTIONS` | Teto de conexões WebSocket simultâneas |
 | `RV_MAX_PER_ADDRESS` | Teto de conexões por IP de origem |
@@ -98,7 +99,7 @@ Variáveis que o rendezvous entende (o compose já preenche as que dependem do `
 | Variável | Uso |
 |---|---|
 | `RV_STUN_URLS` | Lista de `stun:host:porta` entregue aos PCs |
-| `RV_TURN_URLS` | Lista de `turn:host:porta#região` (só UDP). Várias regiões = vários itens; o PC aloca em paralelo e fica com a que responder primeiro |
+| `RV_TURN_URLS` | Lista de `turn:host:porta#região` (só UDP). Várias regiões = vários itens; o PC aloca em todas em paralelo e mantém as que responderem até 750 ms depois da primeira |
 | `RV_TURN_SECRET_FILE` / `RV_TURN_SECRET` | Segredo compartilhado com o coturn (prefira o arquivo) |
 | `RV_TRUSTED_PROXIES` | IPs de proxy cujo `X-Forwarded-For` é aceito (no compose, o Caddy) |
 | `RV_METRICS_ALLOW` | IPs que podem ler `/metrics` além do loopback |
@@ -123,7 +124,7 @@ Deve responder `ok`. `https://…/v1` sem WebSocket responde 426 e qualquer outr
 
 ## 7. Usar no ScreenFlow
 
-Na tela **Rede privada → Criar rede**, preencha "Servidor de sinalização" com `wss://sinal.seudominio.com.br/v1`. Os convites
+Na tela **Rede privada → Criar rede**, preencha "Servidor de sinalização para P2P (opcional)" com `wss://sinal.seudominio.com.br/v1`. Os convites
 passam a ser `SFN2` (levam esse endereço). Para desligar o P2P numa rede, escreva `nenhum`.
 
 Para medir de verdade entre dois PCs, use o `screenflow-netbench` (ver `docs/REDE-PRIVADA.md`, "Medição").
@@ -152,7 +153,7 @@ Os PCs reconectam sozinhos à sinalização; túneis já estabelecidos não depe
 ## Endurecimento que já vem no compose
 
 - Rendezvous: sistema de arquivos só leitura, `cap_drop: ALL`, `no-new-privileges`, usuário não-root, sem porta publicada.
-- Coturn: só UDP (`no-tcp-relay`, sem TLS/DTLS, sem CLI), cotas por usuário e total, `max-bps`, e **`denied-peer-ip`** para todas
+- Coturn: só UDP (`no-tcp-relay`, sem TLS/DTLS, sem CLI), cotas por usuário e total, `max-bps` (`TURN_MAX_BPS`), e **`denied-peer-ip`** para todas
   as faixas privadas, CGNAT, loopback, link-local, multicast, NAT64 e ULA: o relay não serve para alcançar a rede da VPS nem a
   de ninguém.
 - Caddy: HSTS e só `/v1` e `/health` expostos.
@@ -162,18 +163,21 @@ Os PCs reconectam sozinhos à sinalização; túneis já estabelecidos não depe
 - **Quem souber a sala de um host consegue credencial TURN enquanto o host estiver online.** A sala é derivada da chave pública
   do host e está em todo convite dele, inclusive nos revogados. Com a credencial a pessoa não entra na rede (o túnel exige o
   convite e o handshake `SF-NET-v1`), mas consegue usar banda do seu TURN. Mitigações: validade curta (`RV_TURN_TTL_SECONDS`),
-  cotas, `max-bps` e `denied-peer-ip`. Se isso virar problema, troque o segredo (todas as credenciais caem) ou recrie a rede
+  cotas, `TURN_MAX_BPS` e `denied-peer-ip`. Se isso virar problema, troque o segredo (todas as credenciais caem) ou recrie a rede
   (chave nova = sala nova).
+- `TURN_MAX_BPS` vale por sessão: com muitas pessoas no relay, a banda da VPS acaba antes. Acompanhe o consumo.
 - O servidor vê metadados: IPs dos PCs, horários e que salas existem.
 - TURN só por UDP: redes que bloqueiam UDP (algumas corporativas) não conseguem relay. TURN por TCP/TLS 443 **não** está
   implementado.
 
 ## O que foi validado (e o que não foi)
 
-Validado no container de desenvolvimento (Linux, Docker 27): imagem construída, rendezvous saudável como usuário não-root,
+Validado no container de desenvolvimento (Linux, Docker 29.9): imagem construída, rendezvous saudável como usuário não-root,
 `/health`, `/v1` (426), `/metrics` de fora (404), recusa com segredo ilegível, `caddy validate`, pilha completa com TLS interno
 do Caddy, `screenflow-netbench` através de `wss://localhost/v1` (40/40 sondas), e alocação TURN real no coturn 4.6 com o
 cliente do ScreenFlow (credencial válida aceita; senha errada, credencial vencida e peers em 10/8 e 169.254/16 recusados).
+Nas duas rodadas ponta a ponta o caminho escolhido foi direto (mesma máquina): **o tráfego pelo relay do coturn real não foi
+exercitado**, só a alocação e as permissões.
 
 **Não validado:** uma VPS real com Let's Encrypt, DNS e firewall de provedor; dois PCs em casas diferentes usando o servidor;
 relay ponta a ponta através da internet.
