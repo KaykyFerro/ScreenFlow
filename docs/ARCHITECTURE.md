@@ -8,6 +8,8 @@
 | `ScreenFlow.Infrastructure` | `net10.0-windows10.0.26100.0` | Captura de tela (WGC/DXGI) e de câmera (Windows.Media.Capture), conversão de cor na GPU, encoder/decoder FFmpeg, desenho do vídeo na GPU (D3D11), áudio WASAPI/Opus (com o loopback por processo), controles de mídia do Windows, sala da rede (chat, voz e arquivos), sessões host/viewer, Radmin (e o instalador dele), firewall, descoberta, hardware, atualização |
 | `ScreenFlow.App` | WPF, gera `ScreenFlow.exe` | Tema escuro/claro, menu lateral com o painel da voz e o seu perfil, telas (Visão geral, Transmissão, Assistir, Chat da rede, Monitoramento, Configurações, Atualizações), fotos e imagens (abrir, virar, diminuir), sininho de avisos, ícone na bandeja, player, telemetria, `--diagnostico`, `--autoteste`, `--capturas` |
 | `ScreenFlow.Server` | `net10.0`, gera `screenflow-servidor` (Linux x64/arm64 e Windows) | O programa do servidor ScreenFlow (1.4.1): opções da linha de comando e das variáveis `SCREENFLOW_*`, resumo no console e desligar com calma no Ctrl+C ou no `systemctl stop`. O servidor em si fica no Core (`Core/Server`), e o app usa o mesmo código no "Este PC é o servidor" |
+| `ScreenFlow.Rendezvous` | `net10.0` (ASP.NET Core), gera `screenflow-rendezvous` | Servidor de sinalização do P2P da rede privada (WebSocket `/v1`, `/health`, `/metrics`) e credenciais TURN temporárias. Imagem Docker e compose com Caddy e coturn em `deploy/rendezvous` (ver [REDE-PRIVADA-SERVIDOR.md](REDE-PRIVADA-SERVIDOR.md)) |
+| `ScreenFlow.NetBench` | `net10.0`, gera `screenflow-netbench` | Mede um caminho P2P real (RTT, jitter, perda, vazão) com o mesmo ICE da rede privada |
 | `ScreenFlow.Tests` | xUnit | Testes do Core (com o servidor de ponta a ponta no 127.0.0.1) |
 | `ScreenFlow.WindowsTests` | xUnit, `net10.0-windows` | Testes do que só existe no Windows (mixer, sons do app, ruído, clipes). Só rodam no Windows (veja [TESTES.md](TESTES.md)) |
 
@@ -350,3 +352,11 @@ viewer→host, com sequência) → canal TCP 47801. Host: `HostSession` abre →
 `Core/Control/RemoteControlRequests.cs` (pedidos), `RemoteControlHost.cs` e `RemoteInputGate.cs` (o que foi liberado, prazo,
 pânico) → `Infrastructure/Control/InputInjector.cs` (`SendInput`) e o controle virtual (`VirtualGamepad.cs`, ViGEm). Pedidos chegam à central de
 notificações. Regras em [CONTROLE-REMOTO.md](CONTROLE-REMOTO.md).
+
+## Rede privada P2P (em desenvolvimento)
+
+O túnel `SF-NET-v1` (`Core/PrivateNetwork`) ganhou um caminho P2P em `Core/PrivateNetwork/Ice`: `IceTransport` (um socket UDP para
+túnel, STUN, checagens e TURN), `IceCandidate` (coleta), `IceAgent` (checagens, nomeação com histerese, consentimento),
+`TurnAllocation`, `IceSignal` (sinais assinados) e `P2P` (amarra tudo ao rendezvous). O convidado tenta os endereços do convite e
+o P2P na mesma rodada; o túnel só aceita um caminho depois do handshake autenticado. Mapeamento de porta por PCP/NAT-PMP
+(`NatPmp.cs`) e UPnP. Detalhes, estados da tela, testes e limites em [REDE-PRIVADA.md](REDE-PRIVADA.md).

@@ -23,7 +23,7 @@
 
 ## O que é o ScreenFlow?
 
-O **ScreenFlow** é um aplicativo desktop para Windows que transmite a tela, a câmera e o áudio do PC diretamente para outras pessoas pela rede. Na versão atualmente disponível, a conexão entre computadores usa **Radmin VPN**, **Tailscale** ou uma rede local confiável. Desde a 1.8.1 há também uma **rede privada nativa P2P experimental**, administrada dentro do próprio ScreenFlow, sem exigir que os participantes instalem Hamachi, Radmin VPN ou Tailscale. Ela ainda **não foi validada entre dois PCs reais** e não conecta quem está atrás de CGNAT ou de NAT simétrico (não há hole punching nem relay): veja [docs/REDE-PRIVADA.md](./docs/REDE-PRIVADA.md) antes de depender dela. A distribuição do servidor independente para Windows/Linux foi pausada e está preservada separadamente.
+O **ScreenFlow** é um aplicativo desktop para Windows que transmite a tela, a câmera e o áudio do PC diretamente para outras pessoas pela rede. Na versão atualmente disponível, a conexão entre computadores usa **Radmin VPN**, **Tailscale** ou uma rede local confiável. Desde a 1.8.1 há também uma **rede privada nativa P2P experimental**, administrada dentro do próprio ScreenFlow, sem exigir que os participantes instalem Hamachi, Radmin VPN ou Tailscale. Ela ainda **não foi validada entre dois PCs reais**. O código em desenvolvimento (ainda não publicado em versão) acrescenta P2P com ICE/STUN e relay TURN de último recurso, que dependem de um servidor de sinalização/TURN que **você mesmo hospeda** (não há servidor público); sem ele, quem está atrás de CGNAT ou de NAT simétrico dos dois lados continua sem conexão. Veja [docs/REDE-PRIVADA.md](./docs/REDE-PRIVADA.md) antes de depender dela. A distribuição do servidor independente para Windows/Linux foi pausada e está preservada separadamente.
 
 Com GPU e rede compatíveis, a transmissão pode chegar a **4K (3840 × 2160) e 165 FPS**. O aplicativo também inclui uma sala de rede com chat, imagens, canais de voz e compartilhamento de áudio.
 
@@ -69,7 +69,7 @@ Uma rede virtual criada dentro do ScreenFlow, por link de convite (`screenflow:/
 
 - Túnel cifrado e autenticado dos dois lados (protocolo próprio, que ainda precisa de revisão criptográfica externa), só para o prefixo virtual: **não troca a rota padrão e não expõe a rede da sua casa**.
 - Um serviço do Windows pequeno cria o adaptador virtual (Wintun); ativar pede a permissão do Windows uma vez e o desinstalador remove tudo.
-- A tela mostra o **caminho real** (IPv6 direto, IPv4 direto ou desconectado) e um diagnóstico que diz, com grau de certeza, se há CGNAT, NAT duplo, IPv6 ou firewall no caminho. Quem está atrás de CGNAT ou de NAT simétrico **não conecta** nesta versão: não há furo de NAT (hole punching) nem relay.
+- A tela mostra o **caminho real** (IPv6 direto, IPv4 direto ou desconectado) e um diagnóstico que diz, com grau de certeza, se há CGNAT, NAT duplo, IPv6 ou firewall no caminho. Nas versões publicadas, quem está atrás de CGNAT ou de NAT simétrico **não conecta**. No código em desenvolvimento há P2P (ICE, STUN no socket do túnel, PCP/NAT-PMP/UPnP) e relay TURN cifrado de ponta a ponta, com um servidor próprio ([docs/REDE-PRIVADA-SERVIDOR.md](./docs/REDE-PRIVADA-SERVIDOR.md)); a tela mostra relay como relay, nunca como direto. Testado só com simulador de NAT e numa única máquina, **não entre dois PCs reais**.
 - Tutorial ilustrado para abrir a porta no roteador, com um roteiro para o modem Claro Fibra + ZTE ZXHN F6600P (descrito pelo que se sabe do modelo, não conferido num aparelho real). O ScreenFlow nunca pede a senha do modem nem manda usar DMZ ou desligar o firewall.
 
 ## Como funciona hoje
@@ -89,7 +89,7 @@ O modo direto atual não exige um servidor externo de mídia: os computadores pr
 
 <sub><strong>Status: planejamento técnico para implementação futura. Os recursos desta seção ainda não fazem parte da versão estável disponível e não devem ser tratados como funcionalidades prontas.</strong></sub>
 
-> A 1.8.1 traz uma primeira implementação (adaptador Wintun, serviço, tela, diagnóstico e tutorial; **sem** NAT traversal nem relay e **sem teste entre dois PCs reais**): veja [docs/REDE-PRIVADA.md](./docs/REDE-PRIVADA.md) para o que existe de verdade e o que falta. O que for descrito abaixo e não constar lá continua sendo planejamento.
+> A 1.8.1 traz uma primeira implementação (adaptador Wintun, serviço, tela, diagnóstico e tutorial; **sem teste entre dois PCs reais**). O P2P com ICE/STUN/TURN e servidor de sinalização próprio está no código em desenvolvimento, validado só com simulador de NAT e numa máquina: veja [docs/REDE-PRIVADA.md](./docs/REDE-PRIVADA.md) para o que existe de verdade e o que falta. O que for descrito abaixo e não constar lá continua sendo planejamento.
 
 A evolução planejada é permitir que cada usuário crie ou entre em uma rede privada diretamente no ScreenFlow. O objetivo é aproximar a experiência de uma LAN virtual entre computadores em casas diferentes, sem obrigar os participantes a instalar Radmin VPN, Hamachi, Tailscale ou outro cliente de VPN de terceiros.
 
@@ -436,6 +436,7 @@ Para publicar uma versão, crie uma tag no formato **vX.Y.Z** na branch principa
 - [Arquitetura técnica](./docs/ARCHITECTURE.md) (com o mapa dos fluxos de dados)
 - [Rede, portas e diagnóstico](./docs/REDE.md)
 - [Rede privada (ScreenFlow Network): estado real, protocolo, testes e o que falta](./docs/REDE-PRIVADA.md)
+- [Rede privada: como hospedar o servidor de sinalização e STUN/TURN](./docs/REDE-PRIVADA-SERVIDOR.md)
 - [Segurança](./docs/SEGURANCA.md)
 - [Central de notificações](./docs/NOTIFICACOES.md)
 - [Chamadas privadas](./docs/CHAMADAS.md)

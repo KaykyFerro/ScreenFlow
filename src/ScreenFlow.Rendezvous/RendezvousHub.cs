@@ -16,7 +16,7 @@ public interface IRvPeer
     void Close(string reason);
 }
 
-/// <summary>Configuração do servidor (variáveis de ambiente RV_*, ver docs/REDE-PRIVADA-SERVIDORES.md).</summary>
+/// <summary>Configuração do servidor (variáveis de ambiente RV_*, ver docs/REDE-PRIVADA-SERVIDOR.md).</summary>
 public sealed record RendezvousOptions
 {
     /// <summary>Segredo do TURN ilegível ou fraco: o servidor recusa subir (falha fechada) em vez de rodar sem proteção.</summary>

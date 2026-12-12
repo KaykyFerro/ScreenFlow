@@ -26,14 +26,20 @@ e os testes passam, mas ninguém abriu isso numa tela de verdade.
 | STUN, UPnP IGD, diagnóstico de CGNAT/NAT/IPv6/firewall (e o endereço IPv4 público que a pessoa pode informar) | Pronto **contra servidores simulados** | Testes com STUN e IGD falsos. **Nenhum roteador, NAT ou CGNAT real foi consultado** |
 | Guia por modelo (genérico e Claro Fibra + ZTE ZXHN F6600P) e ilustrações | Pronto (dados, imagens e tela) | Testes dos dados. **Não conferido num F6600P real** |
 | Persistência (`NetworkStore`: identidade cifrada, host, convites, membros) | Pronto | Só teste automático |
-| Hole punching / "NAT Traversal direto" | **Não existe** | — |
-| Relay | **Não existe** (decisão: fora desta etapa) | — |
+| P2P com ICE (RFC 8445), STUN no socket do túnel (RFC 8489), checagens com prioridade, nomeação com histerese, consentimento (RFC 7675) | Pronto | Testes com **simulador de NAT** (cone, restrito, simétrico, CGNAT, NAT duplo, IPv6 com firewall) e UDP real em loopback. **Nenhum NAT real atravessado** |
+| TURN (RFC 8656) como último recurso, IPv4↔IPv6, várias regiões com troca rápida, dados cifrados de ponta a ponta | Pronto | Simulador + alocação real num **coturn 4.6 local** (credencial válida, vencida e errada; peers privados recusados). **Relay pela internet não testado** |
+| Sinalização (`ScreenFlow.Rendezvous`, WebSocket, sinais assinados, limites, credenciais TURN temporárias) | Pronto | Testes do hub e de ponta a ponta; pilha Docker + Caddy (TLS) + coturn rodada **numa só máquina**. Servidor público: **não existe**, cada um sobe o seu ([REDE-PRIVADA-SERVIDOR.md](REDE-PRIVADA-SERVIDOR.md)) |
+| PCP (RFC 6887) e NAT-PMP (RFC 6886) antes do UPnP, com renovação e remoção | Pronto | Gateway falso nos testes. **Nenhum roteador real** |
+| Tela: mapeamento pedido × confirmado, WAN público × CGNAT, alcance de fora comprovado × não comprovado, relay nunca mostrado como direto | Pronto | Textos com teste (`NetworkTexts`). **Tela não vista rodando** |
+| `screenflow-netbench` (RTT, jitter, perda, vazão por um caminho P2P real) | Pronto | Rodado no mesmo PC (loopback e via `wss://localhost`). **Não rodado entre dois PCs** |
 
 Consequência prática: no PC onde o serviço estiver instalado e um host abrir a rede, os outros PCs que entrarem por convite
 recebem um adaptador virtual e enxergam o anfitrião pelo IP dele na rede (`10.x.y.1`). O ScreenFlow trata essa rede como uma rede
 local comum (aparece como "rede local" nas listas de redes, não como um tipo próprio). **Dois PCs de verdade em casas diferentes
-ainda não foram testados.** Quem estiver atrás de CGNAT ou NAT simétrico não conecta (o diagnóstico mostra isso), porque não há
-hole punching nem relay.
+ainda não foram testados.** Com um servidor de sinalização configurado na rede (convite `SFN2`), o convidado também tenta P2P
+(ICE) em paralelo com os endereços do convite; quem estiver atrás de CGNAT ou NAT simétrico dos dois lados só conecta pelo
+relay TURN desse servidor, e a tela mostra isso como relay. Sem servidor, vale o comportamento antigo: só os endereços do
+convite (LAN, IPv4/IPv6 alcançável, Radmin/Tailscale).
 
 ## O que a rede faz (e o que nunca faz)
 
@@ -68,8 +74,10 @@ Pacote de dados: `[5][índice u32][contador u64][AES-GCM(tipo ‖ carga) + tag d
 MTU interna 1300: o maior datagrama de mídia do ScreenFlow (1226) vira 1378 bytes na rede, que cabe em PPPoE (1492). Os
 datagramas da sala acima disso seriam fragmentados em IP.
 
-**Caminho real.** O campo de caminho só vira "IPv4 direto" ou "IPv6 direto" depois que chega um pacote autenticado por
-aquele caminho. Não existe "NAT Traversal direto" nem "Relay" no código porque nenhum dos dois foi implementado.
+**Caminho real.** O campo de caminho só vira "IPv4 direto", "IPv6 direto" ou "relay" depois que chega um pacote autenticado por
+aquele caminho. Relay nunca aparece como direto (o texto diz "não é direto"). O ICE só **sugere** endereços: o túnel continua
+decidindo pelo pacote autenticado, e um servidor de sinalização ou de relay não consegue se passar por um dos lados (ver
+"P2P").
 
 ## Adaptador, serviço e instalação
 
@@ -116,6 +124,75 @@ do convite, validade (até 30 dias) e se exige aprovação. O host guarda só o 
 exatamente `screenflow://network/join/<token>` com token base64url, sem campos extras. Convites podem ter de 1 a 100 usos e
 são revogáveis um a um ou todos de uma vez.
 
+## P2P: ICE, STUN, TURN e sinalização
+
+Implementação própria em C# gerenciado (`src/ScreenFlow.Core/PrivateNetwork/Ice`), seguindo as RFCs. Por que não uma biblioteca:
+o túnel `SF-NET-v1` já tem socket, criptografia e autenticação próprios; o ICE aqui só precisa achar e manter um par de
+endereços **no mesmo socket do túnel** (para a porta que o STUN vê ser a do túnel), sem DTLS/SRTP. SIPSorcery traria a pilha
+WebRTC inteira e libjuice exigiria binário nativo e um segundo socket. O que foi implementado é o subconjunto necessário e
+tem teste para cada regra.
+
+- **Um socket só** (`IceTransport`): túnel, STUN, checagens ICE e TURN dividem a mesma porta UDP; os pacotes são separados pelo
+  primeiro byte e por uma tabela de rotas. Pacote do túnel de origem desconhecida é descartado.
+- **Candidatos:** host (sem Radmin/Tailscale/loopback/link-local/Teredo/6to4), server-reflexive pelo STUN, porta mapeada
+  (PCP/NAT-PMP/UPnP) só se o roteador confirmou **e** o WAN dele é público, e relay TURN. As alocações TURN de várias regiões
+  correm em paralelo; depois da primeira que dá certo as demais têm 750 ms, e as que falham são liberadas.
+- **Papéis:** convidado controla (*controlling*), host é controlado. Checagens com prioridade RFC 8445, ritmo de 20 ms,
+  retransmissão de 200 ms, `USE-CANDIDATE` e resolução de conflito de papel.
+- **Escolha do caminho:** direto antes de relay, depois menor RTT. Trocar de par exige ganho de 30% **e** 15 ms, em 3 amostras
+  seguidas (histerese, para não ficar pulando). Pares de reserva continuam sendo sondados a cada 10 s.
+- **Consentimento** (RFC 7675): a cada 5 s; sem resposta por 30 s o par cai.
+- **Sinalização** (`ScreenFlow.Rendezvous`, protocolo v1): WebSocket, mensagens JSON de no máximo 8192 bytes. O host prova a
+  chave assinando o nonce do servidor; a sala é derivada da chave (ninguém ocupa a sala de outro host). O convidado pede a sala
+  que está no convite. O servidor só repassa sinais **dentro da mesma sala**, com limite por conexão, por IP e global,
+  ping/pong e tempo ocioso de 75 s. **Nunca passa mídia nem pacotes do túnel.**
+- **Sinal ICE** (`SFI1`): candidatos e credenciais ICE temporárias, assinados pela chave de quem manda (ECDSA) e, do lado do
+  convidado, autenticados com o HMAC do convite (sem gastar um uso). Validade de ±2 min e proteção contra repetição. O servidor
+  pode atrasar ou descartar sinais, mas não pode forjá-los.
+- **TURN** (RFC 8656): credenciais REST temporárias (`use-auth-secret` do coturn), entregues pelo rendezvous; permissões só para
+  o endereço do outro lado. O relay carrega pacotes `SF-NET-v1` já cifrados.
+- **Entrada do convidado:** os endereços do convite são tentados **na hora**; o P2P corre em paralelo e seus endereços entram na
+  mesma rodada quando ficam prontos. O primeiro caminho que responde com handshake válido vence; um P2P lento não atrasa quem já
+  tinha caminho (teste com P2P travado: < 5 s).
+- **Compatibilidade:** convites `SFN1` (sem servidor) continuam valendo. Radmin, Tailscale e LAN continuam funcionando como
+  endereços do convite; nada disso foi removido.
+
+### Estados na tela
+
+- **Porta UDP:** "não pedido", "pedido ao roteador sem resposta", "NÃO confirmado", "confirmada pelo roteador; WAN público;
+  alcance de fora ainda não comprovado" ou "o roteador confirmou, mas o WAN dele é CGNAT/privado: ninguém de fora chega"
+  (nesse caso o mapeamento é desfeito na hora, não fica abandonado).
+- **Alcance de fora (anfitrião):** só "comprovado" quando um membro online chegou **direto** a partir de um endereço da
+  internet (IPv4 público que não é Radmin, ou IPv6 global). Relay, LAN ou túnel de terceiros não contam.
+- **P2P:** etapa (sem servidor, sinalizando, aguardando resposta, coletando, checando, conectado, falhou), tipo de NAT, relays
+  disponíveis, qualidade (RTT/jitter/perda) e o problema da etapa que falhou.
+- **Caminho:** bolinha verde = direto, azul = relay (texto "não é direto"), âmbar = sem caminho confirmado.
+
+### Mapeamento de porta (PCP, NAT-PMP, UPnP)
+
+Com a opção ligada, o anfitrião pede ao gateway padrão, nesta ordem: **PCP** (MAP, com nonce conferido), **NAT-PMP** e só então
+**UPnP IGD**. O mapeamento só é mantido se o roteador confirmar e o WAN dele for público; renova na metade da concessão e é
+removido (concessão 0) ao fechar a rede, mesmo depois de uma renovação que falhou. CGNAT nunca é anunciado como endereço de
+contato.
+
+### Medição (`screenflow-netbench`)
+
+Ferramenta de linha de comando (`src/ScreenFlow.NetBench`) que mede um caminho P2P de verdade, com o mesmo ICE e o mesmo
+servidor:
+
+```bash
+screenflow-netbench eco --rendezvous wss://sinal.seudominio.com.br/v1
+```
+
+No outro PC, com o convite que o primeiro imprimiu:
+
+```bash
+screenflow-netbench medir <convite> --sondas 200 --rajada-kib 4096 --json
+```
+
+Mostra o tipo de caminho (direto/relay, IPv4/IPv6), RTT mínimo/mediano/p95, jitter, perda e vazão. Códigos de saída: 64 uso,
+65 convite inválido, 2 P2P falhou, 3 sem respostas.
+
 ## Diagnóstico de caminho
 
 O botão **Testar a conexão** da tela mede a conexão deste PC **sem mexer no roteador**:
@@ -123,15 +200,15 @@ O botão **Testar a conexão** da tela mede a conexão deste PC **sem mexer no r
 - **STUN** (RFC 5389) consulta dois servidores **pelo mesmo socket** e classifica o mapeamento: sem NAT (o endereço de fora é o
   local), independente do destino, dependente do destino (NAT simétrico) ou desconhecido. A medição usa um socket próprio, não o do
   túnel, então a porta que ela vê **não é** a do túnel (ver "O que falta").
-- **UPnP IGD**, no teste, só **lê** o endereço WAN do roteador (SSDP + `GetExternalIPAddress`); nunca cria mapeamento. Quem cria a
-  rede pode ligar **"Pedir ao roteador para abrir a porta sozinho (UPnP)"**: aí o anfitrião cria um mapeamento UDP "ScreenFlow
-  Network" só para a porta dele, **confere** com `GetSpecificPortMappingEntry`, renova na metade da concessão e remove ao fechar. A
-  resposta do roteador é validada (a URL de controle tem de ser do mesmo host; XML com DTD é recusado). Desligado por padrão.
+- **UPnP IGD**, no teste, só **lê** o endereço WAN do roteador (SSDP + `GetExternalIPAddress`); sem UPnP, lê pelo NAT-PMP
+  (opcode 0). Nunca cria mapeamento no teste. Quem cria a rede pode ligar **"Pedir ao roteador para abrir a porta sozinho
+  (PCP, NAT-PMP ou UPnP)"** (ver "Mapeamento de porta"); no UPnP o mapeamento é **conferido** com `GetSpecificPortMappingEntry`.
+  A resposta do roteador é validada (a URL de controle tem de ser do mesmo host; XML com DTD é recusado). Desligado por padrão.
 - O relatório tem **nível de certeza** (alta, média ou baixa) em cada achado. A regra de alcançável da internet é
   estrita: IPv4 público **e** mapeamento confirmado (ou o PC com o IP público direto). IPv6 global **não** conta como
   alcançável sem um teste de fora. CGNAT detectado nunca recebe a recomendação de abrir porta: o app diz que isso não
   resolve e sugere IPv6, IPv4 público pela operadora ou relay.
-- **Limite importante:** o CGNAT só é detectado pelo endereço WAN que o roteador informa via UPnP (100.64.0.0/10). Sem UPnP
+- **Limite importante:** o CGNAT só é detectado pelo endereço WAN que o roteador informa via UPnP ou NAT-PMP (100.64.0.0/10). Sem eles
   o STUN só enxerga o lado de fora e o app **não confirma nem descarta** CGNAT (há teste para isso); nesse caso o relatório
   diz que não sabe e mostra como conferir no modem.
 - A tela mostra as evidências com a bolinha de certeza, a lista de "próximas ações" e o guia do modem (abaixo). **Exportar
@@ -143,6 +220,8 @@ O botão **Testar a conexão** da tela mede a conexão deste PC **sem mexer no r
   loopback e afins são recusados na tela e, de novo, no serviço. **Atenção à porta:** o anfitrião tenta primeiro a UDP **47820**; se ela
   estiver ocupada, ele usa uma porta aleatória, e é essa que vai no convite junto com o endereço digitado, não a que a pessoa
   encaminhou no modem. A tela mostra a porta efetivamente usada; confira-a antes de encaminhar.
+- **Exportar diagnóstico** inclui, com a rede aberta, a seção de rede: caminho, mapeamento de porta, alcance de fora e o estado
+  do P2P (etapa, NAT, relays, qualidade e problemas), para dizer **em que etapa** falhou.
 - O relatório expõe o IP público só mascarado (`PublicIpv4Masked`).
 
 ## Tutorial por roteador
@@ -169,6 +248,12 @@ menus varia com a versão do firmware. O texto do guia diz isso (`Variation`) e 
 | Repetição ou adulteração de pacote | Janela de 2048 e AES-GCM | Testes de pacote repetido e adulterado |
 | Ponto de curva inválido na rede | Rejeitado sem exceção, em Linux e Windows | Teste de ponto fora da curva (ver abaixo) |
 | Troca de versão | Hint de incompatibilidade claro, sem timeout mudo | Teste de versão incompatível |
+| Servidor de sinalização malicioso forja candidatos ou identidade | Sinais assinados de ponta a ponta + HMAC do convite; o túnel só aceita o handshake com a chave do convite | Testes de sinal adulterado, repetido e vencido |
+| Servidor de relay lê ou altera tráfego | Relay só vê pacotes `SF-NET-v1` cifrados (AES-GCM); alteração = descarte | Testes pelo relay simulado |
+| Repetição de sinal antigo | Validade de ±2 min e registro de sinais já vistos | Teste de sinal repetido |
+| Abuso do servidor (enxurrada, mensagens grandes) | Limites por conexão, por IP e global, 8192 bytes, buffer fixo | Testes do hub |
+| Relay usado para alcançar redes internas | `denied-peer-ip` no coturn para faixas privadas/CGNAT/loopback/link-local | Alocação real no coturn 4.6 local |
+| **Uso de banda do TURN por quem conhece a sala** | A sala (hash da chave do host) está em todo convite, inclusive revogados; quem a souber obtém credencial TURN enquanto o host está online. **Não** entra na rede. Mitigado por validade curta, cotas e `max-bps` | Risco aceito e documentado |
 
 Fora do modelo: quem controla o PC do host, um host malicioso (o convidado só confia no que o convite disse), análise de
 tráfego (o tamanho dos pacotes aparece) e ataques à implementação do .NET.
@@ -253,9 +338,10 @@ Em 11/12/2026, o CI do Windows (`windows-build.yml`, runner `windows-latest`, ad
 
 - **Conta de administrador com UAC** (token filtrado, mesma conta que aprova o UAC) e **conta comum de verdade**: o app sem administrador
   do CI é um token restrito emulado, não uma sessão real.
-- Qualquer NAT, CGNAT, UPnP ou firewall **reais** (o único relato de PC real até agora: CGNAT da operadora com certeza alta, NAT que
-  mantém a mesma porta com certeza média e IPv6 global presente, **sem** prova de que o IPv6 é alcançável de fora; o caminho
-  possível ali é IPv6 com regra no modem, e o ScreenFlow ainda não faz hole punching nem relay). O container onde isto foi escrito e o runner do CI não têm como reproduzi-los.
+- Qualquer NAT, CGNAT, PCP/NAT-PMP/UPnP ou firewall **reais** (o único relato de PC real até agora: CGNAT da operadora com certeza
+  alta, NAT que mantém a mesma porta com certeza média e IPv6 global presente, **sem** prova de que o IPv6 é alcançável de fora).
+  O P2P (ICE/STUN/TURN) só foi exercitado com o **simulador de NAT** e em loopback; o relay TURN pela internet e um servidor de
+  sinalização numa VPS real não foram testados. O container onde isto foi escrito e o runner do CI não têm como reproduzi-los.
 - **Dois PCs em redes diferentes**, IPv6 real, o modem Claro + ZTE ZXHN F6600P real. O túnel só foi exercitado em loopback e o
   adaptador/serviço num único PC.
 - **Entrar como convidado** passando pelo serviço e pelo adaptador (o autoteste do serviço só exercitou o lado do anfitrião; o convidado só foi
@@ -264,21 +350,21 @@ Em 11/12/2026, o CI do Windows (`windows-build.yml`, runner `windows-latest`, ad
   Wintun, mas não abre uma transmissão sobre a rede privada.
 - A tela com um serviço real por trás, o clique no UAC, o instalador e o desinstalador de verdade e um link `screenflow://` abrindo
   o app pelo navegador.
-- Desempenho: não há medição de vazão, latência, CPU nem comparação com Radmin/Tailscale. O MTU 1300 foi escolhido por conta, sem
+- Desempenho entre dois PCs: o `screenflow-netbench` existe, mas só rodou no mesmo PC (≈0,5 ms, ≈160 Mbit/s em loopback, o que
+  **não** diz nada sobre a internet). Não há comparação com Radmin/Tailscale nem medição de CPU. O MTU 1300 foi escolhido por conta, sem
   sonda de MTU do caminho.
 - Revisão criptográfica externa e revisão de segurança independente do serviço.
 - Binários sem assinatura digital: o SmartScreen avisa.
 
 ## O que falta
 
-Para a rede funcionar quando os dois lados **não** têm caminho direto, e para dar para confiar nela:
-
-1. **Hole punching com rendezvous** e um simulador de NAT nos testes. Um NAT simétrico tem de terminar em "Desconectado / precisa
-   de relay", nunca em "direto". Só então entra "NAT Traversal direto" na interface (hoje o tipo nem existe no código).
-2. **Relay** (opcional pela especificação), com o custo e a privacidade dito na tela.
-3. STUN no **mesmo socket do túnel** (hoje a sonda usa um socket próprio, então a porta que ela vê não é a do túnel).
-4. Sonda de MTU do caminho e **medições de desempenho** com tráfego real.
-5. Reabrir a rede do anfitrião sozinho depois de reiniciar o PC (hoje é uma ação da pessoa, de propósito) e descoberta de sala **através**
-   do túnel (a descoberta por broadcast não atravessa o roteamento; os membros entram pelo IP do anfitrião).
-6. Testes em hardware real: dois PCs, IPv6, UPnP, o F6600P e uma conexão CGNAT.
-7. Assinatura digital dos binários e **revisão criptográfica externa** do `SF-NET-v1`.
+1. **Teste entre dois PCs reais** em redes diferentes, incluindo o caso do autor (Claro Fibra + ZTE F6600P, CGNAT no IPv4, IPv6
+   global): direto por IPv6, relay pelo IPv4, e o `screenflow-netbench` entre eles.
+2. Um servidor de sinalização/TURN no ar numa VPS real (o projeto não tem servidor público; ver
+   [REDE-PRIVADA-SERVIDOR.md](REDE-PRIVADA-SERVIDOR.md)).
+3. TURN por TCP/TLS na porta 443, para redes que bloqueiam UDP (hoje o TURN é só UDP).
+4. Testes com PCP, NAT-PMP e UPnP em roteadores reais.
+5. Sonda de MTU do caminho (o relay acrescenta cabeçalho; MTU 1300 foi escolhido por conta).
+6. Reabrir a rede do anfitrião sozinho depois de reiniciar o PC (hoje é uma ação da pessoa, de propósito) e descoberta de sala
+   **através** do túnel.
+7. Assinatura digital dos binários e **revisão criptográfica externa** do `SF-NET-v1` e do protocolo de sinalização.
